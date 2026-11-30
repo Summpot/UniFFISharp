@@ -23,11 +23,33 @@ public abstract class FfiConverterRustBuffer<TCsType> : FfiConverter<TCsType, Ru
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override RustBuffer Lower(TCsType value)
     {
+        var handles = new LoweredHandles();
+        try
+        {
+            return Lower(value, ref handles);
+        }
+        catch
+        {
+            handles.Release();
+            throw;
+        }
+    }
+
+    public RustBuffer Lower(TCsType value, ref LoweredHandles handles)
+    {
         var rbuf = Alloc(AllocationSize(value));
         try
         {
             var stream = rbuf.AsWriteableStream();
-            Write(value, ref stream);
+            stream.PendingHandles = handles;
+            try
+            {
+                Write(value, ref stream);
+            }
+            finally
+            {
+                handles = stream.PendingHandles.GetValueOrDefault();
+            }
             rbuf.len = checked((ulong)stream.Position);
             return rbuf;
         }
@@ -41,9 +63,9 @@ public abstract class FfiConverterRustBuffer<TCsType> : FfiConverter<TCsType, Ru
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override TCsType Lift(RustBuffer rbuf)
     {
-        var stream = rbuf.AsStream();
         try
         {
+            var stream = rbuf.AsStream();
             var item = Read(ref stream);
             if (stream.HasRemaining())
             {

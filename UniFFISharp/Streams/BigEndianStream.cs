@@ -4,16 +4,64 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using UniFFISharp.Exceptions;
 
 namespace UniFFISharp.Streams;
+
+/// <summary>Records handles embedded in wire buffers until Rust accepts ownership.</summary>
+public struct LoweredHandles
+{
+    private List<(ulong Handle, Action<ulong> Release)>? _entries;
+
+    internal void Add(ulong handle, Action<ulong> release)
+    {
+        (_entries ??= new()).Add((handle, release));
+    }
+
+    public void Release()
+    {
+        var entries = _entries;
+        _entries = null;
+        if (entries == null) return;
+        ExceptionDispatchInfo? failure = null;
+        while (entries.Count > 0)
+        {
+            int last = entries.Count - 1;
+            var entry = entries[last];
+            entries.RemoveAt(last);
+            try { entry.Release(entry.Handle); }
+            catch (Exception ex) { failure ??= ExceptionDispatchInfo.Capture(ex); }
+        }
+        failure?.Throw();
+    }
+}
 
 public unsafe ref struct BigEndianStream
 {
     private readonly byte* _ptr;
     private readonly long _len;
     private long _pos;
+    internal LoweredHandles? PendingHandles;
+
+    public void WriteOwnedHandle(ulong handle, Action<ulong> release)
+    {
+        try
+        {
+            WriteUInt64(handle);
+            if (handle != 0 && PendingHandles is { } handles)
+            {
+                handles.Add(handle, release);
+                PendingHandles = handles;
+            }
+        }
+        catch
+        {
+            if (handle != 0) release(handle);
+            throw;
+        }
+    }
 
     [DoesNotReturn]
     [MethodImpl(MethodImplOptions.NoInlining)]

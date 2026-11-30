@@ -399,60 +399,55 @@ public static class TypeHelper
     }
 
     public static bool TryGetFixedAllocationSize(UniFFIType type, ComponentInterface? ci, out int size)
+        => new FixedSizeResolver(ci).TryGetSize(type, out size);
+
+    internal sealed class FixedSizeResolver(ComponentInterface? component)
     {
-        switch (type.Kind)
+        private Dictionary<string, RecordMetadata>? _records;
+        private readonly Dictionary<string, int> _sizes = new(StringComparer.Ordinal);
+
+        public bool TryGetSize(UniFFIType type, out int size)
         {
-            case TypeKind.UInt8:
-            case TypeKind.Int8:
-            case TypeKind.Boolean:
-                size = 1;
-                return true;
-            case TypeKind.UInt16:
-            case TypeKind.Int16:
-                size = 2;
-                return true;
-            case TypeKind.UInt32:
-            case TypeKind.Int32:
-            case TypeKind.Float32:
-                size = 4;
-                return true;
-            case TypeKind.UInt64:
-            case TypeKind.Int64:
-            case TypeKind.Float64:
-            case TypeKind.Interface:
-            case TypeKind.CallbackInterface:
+            if (type.Kind is TypeKind.Interface or TypeKind.CallbackInterface)
+            {
                 size = 8;
                 return true;
-            case TypeKind.Timestamp:
-            case TypeKind.Duration:
-                size = 12;
-                return true;
-            case TypeKind.Enum when ci != null && ci.IsFlatEnum(type.Name):
+            }
+            if (type.Kind == TypeKind.Enum && component?.IsFlatEnum(type.Name) == true)
+            {
                 size = 4;
                 return true;
-            case TypeKind.Record when ci != null:
-                var rec = ci.Records.FirstOrDefault(r => r.Name == type.Name);
-                if (rec != null)
-                {
-                    int total = 0;
-                    foreach (var field in rec.Fields)
-                    {
-                        if (TryGetFixedAllocationSize(field.Type, ci, out int fieldSize))
-                        {
-                            total += fieldSize;
-                        }
-                        else
-                        {
-                            size = 0;
-                            return false;
-                        }
-                    }
-                    size = total;
-                    return true;
-                }
-                break;
+            }
+            if (type.Kind != TypeKind.Record || component == null)
+                return TryGetFixedAllocationSize(type, out size);
+
+            if (_sizes.TryGetValue(type.Name, out int cached))
+            {
+                size = Math.Max(cached, 0);
+                return cached >= 0;
+            }
+
+            if (_records == null)
+            {
+                _records = new Dictionary<string, RecordMetadata>(StringComparer.Ordinal);
+                foreach (var record in component.Records)
+                    if (!_records.ContainsKey(record.Name)) _records.Add(record.Name, record);
+            }
+
+            // A record encountered again on the current path has no finite fixed size.
+            _sizes[type.Name] = -1;
+            size = 0;
+            if (!_records.TryGetValue(type.Name, out var definition)) return false;
+
+            int total = 0;
+            foreach (var field in definition.Fields)
+            {
+                if (!TryGetSize(field.Type, out int fieldSize) || fieldSize > int.MaxValue - total)
+                    return false;
+                total += fieldSize;
+            }
+            _sizes[type.Name] = size = total;
+            return true;
         }
-        size = 0;
-        return false;
     }
 }

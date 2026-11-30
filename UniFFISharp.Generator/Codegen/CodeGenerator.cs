@@ -38,6 +38,7 @@ public static class CodeGenerator
     {
         options ??= new CodeGeneratorOptions();
         var cb = new CSharpCodeBuilder();
+        var sizes = new TypeHelper.FixedSizeResolver(ci);
         string rawNs = !string.IsNullOrEmpty(options.ResolvedNamespace) ? options.ResolvedNamespace! : ci.Namespace;
         string ns = string.IsNullOrEmpty(rawNs) ? TypeHelper.ToPascalCase(ci.CrateName) : TypeHelper.ToPascalCase(rawNs);
         string crateNorm = TypeHelper.SanitizeIdentifier(ci.CrateName.Replace('-', '_'));
@@ -73,13 +74,13 @@ public static class CodeGenerator
         // 1. Enums (Native unions first to keep offset minimal for partial union definitions)
         foreach (var enm in ci.Enums.OrderBy(e => (options.EffectiveUseNativeUnions && e.Shape == EnumShape.Enum && e.Variants.Any(v => v.Fields.Count > 0)) ? 0 : 1))
         {
-            GenerateEnum(cb, enm, crateNorm, ci, namespaceResolver, options);
+            GenerateEnum(cb, sizes, enm, crateNorm, ci, namespaceResolver, options);
         }
 
         // 2. Records
         foreach (var rec in ci.Records)
         {
-            GenerateRecord(cb, rec, crateNorm, ci, namespaceResolver, options);
+            GenerateRecord(cb, sizes, rec, crateNorm, ci, namespaceResolver, options);
         }
 
         // 3. Objects / Interfaces
@@ -104,7 +105,7 @@ public static class CodeGenerator
 
         // 7. Composite Converters (Option, Sequence, Map, Set)
         var compositeTypes = FindCompositeTypes(ci);
-        GenerateCompositeConverters(cb, compositeTypes, crateNorm, namespaceResolver, ci, options);
+        GenerateCompositeConverters(cb, sizes, compositeTypes, crateNorm, namespaceResolver, ci, options);
 
         // 8. _UniFFILib P/Invoke class
         GenerateLibraryClass(cb, ci, crateNorm, dllNameNoExt, namespaceResolver, options, callbackImplementations);
@@ -352,25 +353,25 @@ public static class CodeGenerator
         cb.AppendLine();
     }
 
-    private static void GenerateCompositeConverters(CSharpCodeBuilder cb, List<UniFFIType> compositeTypes, string crateNorm, Func<string, string>? namespaceResolver, ComponentInterface ci, CodeGeneratorOptions options)
+    private static void GenerateCompositeConverters(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, List<UniFFIType> compositeTypes, string crateNorm, Func<string, string>? namespaceResolver, ComponentInterface ci, CodeGeneratorOptions options)
     {
         foreach (var ty in compositeTypes)
         {
             if (ty.Kind == TypeKind.Option)
             {
-                GenerateOptionalConverter(cb, ty, crateNorm, namespaceResolver, ci, options);
+                GenerateOptionalConverter(cb, sizes, ty, crateNorm, namespaceResolver, ci, options);
             }
             else if (ty.Kind == TypeKind.Sequence)
             {
-                GenerateSequenceConverter(cb, ty, crateNorm, namespaceResolver, ci);
+                GenerateSequenceConverter(cb, sizes, ty, crateNorm, namespaceResolver, ci);
             }
             else if (ty.Kind == TypeKind.Map)
             {
-                GenerateMapConverter(cb, ty, crateNorm, namespaceResolver, ci);
+                GenerateMapConverter(cb, sizes, ty, crateNorm, namespaceResolver, ci);
             }
             else if (ty.Kind == TypeKind.Set)
             {
-                GenerateSetConverter(cb, ty, crateNorm, namespaceResolver, ci);
+                GenerateSetConverter(cb, sizes, ty, crateNorm, namespaceResolver, ci);
             }
         }
     }
@@ -392,7 +393,7 @@ public static class CodeGenerator
         };
     }
 
-    private static void GenerateOptionalConverter(CSharpCodeBuilder cb, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver, ComponentInterface ci, CodeGeneratorOptions options)
+    private static void GenerateOptionalConverter(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver, ComponentInterface ci, CodeGeneratorOptions options)
     {
         var inner = type.InnerType!;
         string innerCsType = TypeHelper.ToCSharpType(inner, crateNorm, namespaceResolver);
@@ -401,7 +402,7 @@ public static class CodeGenerator
         string readExpr = TypeHelper.ConverterReadExpr(inner, "stream", crateNorm, namespaceResolver);
         string convName = TypeHelper.ConverterClassName(type);
         bool isVal = IsValueType(inner, ci, options);
-        bool isFixed = TypeHelper.TryGetFixedAllocationSize(inner, ci, out int innerSize);
+        bool isFixed = sizes.TryGetSize(inner, out int innerSize);
 
         static string isValExpr(UniFFIType t, ComponentInterface comp, CodeGeneratorOptions opts) =>
             IsValueType(t, comp, opts) ? "value.Value" : "value!";
@@ -453,7 +454,7 @@ public static class CodeGenerator
         cb.AppendLine();
     }
 
-    private static void GenerateSequenceConverter(CSharpCodeBuilder cb, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver, ComponentInterface ci)
+    private static void GenerateSequenceConverter(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver, ComponentInterface ci)
     {
         var inner = type.InnerType!;
         string innerCsType = TypeHelper.ToCSharpType(inner, crateNorm, namespaceResolver);
@@ -470,7 +471,7 @@ public static class CodeGenerator
             if (TypeHelper.IsFfiPrimitive(inner))
             {
                 string typeIdent = TypeHelper.ToTypeIdentifier(inner);
-                TypeHelper.TryGetFixedAllocationSize(inner, ci, out int elemSize);
+                sizes.TryGetSize(inner, out int elemSize);
                 cb.AppendLine("[SkipLocalsInit]");
                 using (cb.Block($"public override int AllocationSize(List<{innerCsType}> value)"))
                 {
@@ -491,7 +492,7 @@ public static class CodeGenerator
             }
             else
             {
-                bool isFixed = TypeHelper.TryGetFixedAllocationSize(inner, ci, out int elemSize);
+                bool isFixed = sizes.TryGetSize(inner, out int elemSize);
                 string writeItemExpr = TypeHelper.ConverterWriteExpr(inner, "span[i]", "stream", crateNorm, namespaceResolver);
                 string readItemExpr = TypeHelper.ConverterReadExpr(inner, "stream", crateNorm, namespaceResolver);
                 cb.AppendLine("[SkipLocalsInit]");
@@ -571,7 +572,7 @@ public static class CodeGenerator
         cb.AppendLine();
     }
 
-    private static void GenerateMapConverter(CSharpCodeBuilder cb, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver, ComponentInterface ci)
+    private static void GenerateMapConverter(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver, ComponentInterface ci)
     {
         var key = type.KeyType!;
         var val = type.ValueType!;
@@ -585,8 +586,8 @@ public static class CodeGenerator
         string valReadExpr = TypeHelper.ConverterReadExpr(val, "stream", crateNorm, namespaceResolver);
         string convName = TypeHelper.ConverterClassName(type);
 
-        bool keyFixed = TypeHelper.TryGetFixedAllocationSize(key, ci, out int keySize);
-        bool valFixed = TypeHelper.TryGetFixedAllocationSize(val, ci, out int valSize);
+        bool keyFixed = sizes.TryGetSize(key, out int keySize);
+        bool valFixed = sizes.TryGetSize(val, out int valSize);
         bool isFixed = keyFixed && valFixed;
         int pairSize = isFixed ? (keySize + valSize) : 2;
         string keySizeExpr = keyFixed ? keySize.ToString() : $"{keyConverter}.AllocationSize(kv.Key)";
@@ -665,7 +666,7 @@ public static class CodeGenerator
         cb.AppendLine();
     }
 
-    private static void GenerateSetConverter(CSharpCodeBuilder cb, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver, ComponentInterface ci)
+    private static void GenerateSetConverter(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver, ComponentInterface ci)
     {
         var inner = type.InnerType!;
         string innerCsType = TypeHelper.ToCSharpType(inner, crateNorm, namespaceResolver);
@@ -674,7 +675,7 @@ public static class CodeGenerator
         string readItemExpr = TypeHelper.ConverterReadExpr(inner, "stream", crateNorm, namespaceResolver);
         string convName = TypeHelper.ConverterClassName(type);
 
-        bool isFixed = TypeHelper.TryGetFixedAllocationSize(inner, ci, out int elemSize);
+        bool isFixed = sizes.TryGetSize(inner, out int elemSize);
         int minBytes = isFixed ? elemSize : 1;
 
         using (cb.Block($"public sealed partial class {convName} : FfiConverterRustBuffer<HashSet<{innerCsType}>>"))
@@ -800,7 +801,7 @@ public static class CodeGenerator
             {
                 cb.AppendLine("var status = new UniffiRustCallStatus();");
                 cb.AppendLine($"var buf = ffi_{crateNorm}_rustbuffer_alloc((ulong)size, ref status);");
-                cb.AppendLine("if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status);");
+                cb.AppendLine("if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, NullCallStatusErrorHandler.INSTANCE, _UniFFILib.Free);");
                 cb.AppendLine("if (buf.data == IntPtr.Zero) ThrowNullBuffer(size);");
                 cb.AppendLine("return buf;");
             }
@@ -812,7 +813,7 @@ public static class CodeGenerator
                 cb.AppendLine("if (buffer.data == IntPtr.Zero && buffer.capacity == 0) return;");
                 cb.AppendLine("var status = new UniffiRustCallStatus();");
                 cb.AppendLine($"ffi_{crateNorm}_rustbuffer_free(buffer, ref status);");
-                cb.AppendLine("if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status);");
+                cb.AppendLine("if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, NullCallStatusErrorHandler.INSTANCE, _UniFFILib.Free);");
             }
             cb.AppendLine();
 
@@ -1573,13 +1574,13 @@ public static class CodeGenerator
             cb.AppendLine($"public override ulong Lower({ifaceName} value) => handleMap.Insert(value);");
             cb.AppendLine($"public override {ifaceName} Lift(ulong value) => handleMap.Get(value);");
             cb.AppendLine($"public override int AllocationSize({ifaceName} value) => 8;");
-            cb.AppendLine($"public override void Write({ifaceName} value, ref BigEndianStream stream) => stream.WriteUInt64(Lower(value));");
+            cb.AppendLine($"public override void Write({ifaceName} value, ref BigEndianStream stream) => stream.WriteOwnedHandle(Lower(value), static h => handleMap.Remove(h));");
             cb.AppendLine($"public override {ifaceName} Read(ref BigEndianStream stream) => Lift(stream.ReadUInt64());");
         }
         cb.AppendLine();
     }
 
-    private static void GenerateRecord(CSharpCodeBuilder cb, RecordMetadata rec, string crateNorm, ComponentInterface ci, Func<string, string>? namespaceResolver = null, CodeGeneratorOptions? options = null)
+    private static void GenerateRecord(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, RecordMetadata rec, string crateNorm, ComponentInterface ci, Func<string, string>? namespaceResolver = null, CodeGeneratorOptions? options = null)
     {
         string recordName = TypeHelper.ToPascalCase(rec.Name);
 
@@ -1621,7 +1622,7 @@ public static class CodeGenerator
             var dynamicFields = new List<FieldMetadata>();
             foreach (var field in rec.Fields)
             {
-                if (TypeHelper.TryGetFixedAllocationSize(field.Type, ci, out int fSize))
+                if (sizes.TryGetSize(field.Type, out int fSize))
                 {
                     staticSize += fSize;
                 }
@@ -1684,7 +1685,7 @@ public static class CodeGenerator
         cb.AppendLine();
     }
 
-    private static void GenerateEnum(CSharpCodeBuilder cb, EnumMetadata enm, string crateNorm, ComponentInterface ci, Func<string, string>? namespaceResolver = null, CodeGeneratorOptions? options = null)
+    private static void GenerateEnum(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, EnumMetadata enm, string crateNorm, ComponentInterface ci, Func<string, string>? namespaceResolver = null, CodeGeneratorOptions? options = null)
     {
         options ??= new CodeGeneratorOptions();
         string enumName = TypeHelper.ToPascalCase(enm.Name);
@@ -1890,7 +1891,7 @@ public static class CodeGenerator
                                 int fixedSum = 0;
                                 foreach (var f in v.Fields)
                                 {
-                                    if (TypeHelper.TryGetFixedAllocationSize(f.Type, ci, out int fSize))
+                                    if (sizes.TryGetSize(f.Type, out int fSize))
                                     {
                                         fixedSum += fSize;
                                     }
@@ -2066,7 +2067,7 @@ public static class CodeGenerator
                                 var dynTerms = new List<string>();
                                 foreach (var f in v.Fields)
                                 {
-                                    if (TypeHelper.TryGetFixedAllocationSize(f.Type, ci, out int fSize))
+                                    if (sizes.TryGetSize(f.Type, out int fSize))
                                     {
                                         fixedSum += fSize;
                                     }
@@ -2243,9 +2244,7 @@ public static class CodeGenerator
             cb.AppendLine("[SkipLocalsInit]");
             using (cb.Block("protected void FreeRustArcPtr()"))
             {
-                cb.AppendLine("var status = new UniffiRustCallStatus();");
-                cb.AppendLine($"_UniFFILib.uniffi_{crateNorm}_fn_free_{objLower}(_pointer, ref status);");
-                cb.AppendLine("if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status);");
+                cb.AppendLine($"FfiConverterType{objName}.ReleasePointer(_pointer);");
             }
             cb.AppendLine();
 
@@ -2256,7 +2255,7 @@ public static class CodeGenerator
                 cb.AppendLine("if (_pointer == IntPtr.Zero) ThrowDisposed();");
                 cb.AppendLine("var status = new UniffiRustCallStatus();");
                 cb.AppendLine($"var res = _UniFFILib.uniffi_{crateNorm}_fn_clone_{objLower}(_pointer, ref status);");
-                cb.AppendLine("if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status);");
+                cb.AppendLine("if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, NullCallStatusErrorHandler.INSTANCE, _UniFFILib.Free);");
                 cb.AppendLine("return res;");
             }
             cb.AppendLine();
@@ -2395,7 +2394,7 @@ public static class CodeGenerator
                         cb.AppendLine("static res => CreateInternal(res),");
                         cb.AppendLine($"{errorHandler},");
                         cb.AppendLine($"static (ulong f) => _UniFFILib.ffi_{crateNorm}_rust_future_cancel_u64(f),");
-                        cb.AppendLine("cancellationToken");
+                        cb.AppendLine("cancellationToken, _UniFFILib.Free");
                         cb.Unindent();
                         cb.AppendLine(");");
                     }
@@ -2409,7 +2408,7 @@ public static class CodeGenerator
                     {
                         cb.AppendLine("var status = new UniffiRustCallStatus();");
                         cb.AppendLine($"_pointer = _UniFFILib.uniffi_{crateNorm}_fn_constructor_{objLower}_{ctorLower}({string.Join(", ", callArgs)});");
-                        cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler});");
+                        cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
                     }
                 }
                 else
@@ -2421,7 +2420,7 @@ public static class CodeGenerator
                     {
                         cb.AppendLine("var status = new UniffiRustCallStatus();");
                         cb.AppendLine($"var ptr = _UniFFILib.uniffi_{crateNorm}_fn_constructor_{objLower}_{ctorLower}({string.Join(", ", callArgs)});");
-                        cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler});");
+                        cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
                         cb.AppendLine($"return CreateInternal(ptr);");
                     }
                 }
@@ -2440,7 +2439,8 @@ public static class CodeGenerator
                 string rawRetType = m.ReturnType != null ? TypeHelper.ToCSharpType(m.ReturnType, crateNorm, namespaceResolver) : "void";
                 string retType = m.IsAsync ? (m.ReturnType != null ? $"Task<{rawRetType}>" : "Task") : rawRetType;
                 var paramDecls = new List<string>();
-                var preLowerStmts = new List<string>();
+                bool hasEmbeddedHandles = false;
+                var lowered = new List<(string Type, string Name, string Lower, string? Release)>();
                 var callArgs = new List<string>();
                 foreach (var p in m.Inputs)
                 {
@@ -2454,7 +2454,20 @@ public static class CodeGenerator
                     else
                     {
                         string loweredVar = $"{TypeHelper.SanitizeIdentifier(TypeHelper.ToCamelCase(p.Name))}_lowered";
-                        preLowerStmts.Add($"var {loweredVar} = {TypeHelper.ConverterInstance(p.Type, crateNorm, namespaceResolver)}.Lower({pEscaped});");
+                        string converter = TypeHelper.ConverterClassName(p.Type, crateNorm, namespaceResolver);
+                        string ffiType = TypeHelper.ToFfiType(p.Type);
+                        string? release = p.Type.Kind switch
+                        {
+                            TypeKind.Interface => $"{converter}.ReleasePointer({loweredVar});",
+                            TypeKind.CallbackInterface => $"{converter}.handleMap.Remove({loweredVar});",
+                            TypeKind.String => $"_UniFFILib.Free({loweredVar});",
+                            _ when ffiType == "RustBuffer" => $"{converter}.INSTANCE.Free({loweredVar});",
+                            _ => null
+                        };
+                        bool canContainHandles = p.Type.Kind is TypeKind.Record or TypeKind.Enum or TypeKind.Sequence or TypeKind.Map or TypeKind.Set or TypeKind.Option;
+                        hasEmbeddedHandles |= canContainHandles;
+                        string tracking = canContainHandles ? ", ref __pendingHandles" : "";
+                        lowered.Add((ffiType, loweredVar, $"{converter}.INSTANCE.Lower({pEscaped}{tracking})", release));
                         callArgs.Add(loweredVar);
                     }
                 }
@@ -2477,6 +2490,53 @@ public static class CodeGenerator
                 string errorHandler = m.Throws != null ? TypeHelper.ConverterInstance(m.Throws, crateNorm, namespaceResolver) : "NullCallStatusErrorHandler.INSTANCE";
                 string argsPrefix = callArgs.Count > 0 ? ", " + string.Join(", ", callArgs) : "";
                 bool isStreamNext = streamDesc != null && ReferenceEquals(streamDesc.NextMethod, m);
+
+                void EmitObjectCall(string assignment, string statusArgument)
+                {
+                    string call = $"{assignment}_UniFFILib.uniffi_{crateNorm}_fn_method_{objLower}_{mLower}(selfPtr{argsPrefix}{statusArgument});";
+                    if (lowered.Count == 0)
+                    {
+                        cb.AppendLine("var selfPtr = CloneRustArcPtr();");
+                        cb.AppendLine(call);
+                        return;
+                    }
+
+                    if (hasEmbeddedHandles) cb.AppendLine("var __pendingHandles = new LoweredHandles();");
+                    foreach (var value in lowered) cb.AppendLine($"{value.Type} {value.Name} = default;");
+                    cb.AppendLine("IntPtr selfPtr = default;");
+                    using (cb.Block("try"))
+                    {
+                        foreach (var value in lowered) cb.AppendLine($"{value.Name} = {value.Lower};");
+                        cb.AppendLine("selfPtr = CloneRustArcPtr();");
+                        cb.AppendLine(call);
+                    }
+                    // A normal return (including an FFI error status) transfers ownership to Rust.
+                    using (cb.Block("catch"))
+                    {
+                        var releases = new List<string> { $"if (selfPtr != IntPtr.Zero) FfiConverterType{objName}.ReleasePointer(selfPtr);" };
+                        for (int i = lowered.Count - 1; i >= 0; i--)
+                        {
+                            var value = lowered[i];
+                            if (value.Release == null) continue;
+                            string resource = value.Type == "RustBuffer" ? value.Name + ".data" : value.Name;
+                            releases.Add($"if ({resource} != 0) {value.Release}");
+                        }
+                        if (hasEmbeddedHandles) releases.Add("__pendingHandles.Release();");
+                        EmitReleases(0);
+                        cb.AppendLine("throw;");
+
+                        void EmitReleases(int index)
+                        {
+                            if (index == releases.Count - 1)
+                            {
+                                cb.AppendLine(releases[index]);
+                                return;
+                            }
+                            using (cb.Block("try")) cb.AppendLine(releases[index]);
+                            using (cb.Block("finally")) EmitReleases(index + 1);
+                        }
+                    }
+                }
 
                 if (m.IsAsync)
                 {
@@ -2508,7 +2568,7 @@ public static class CodeGenerator
                             cb.AppendLine($"{liftExpr},");
                             cb.AppendLine($"{errorHandler},");
                             cb.AppendLine($"static (ulong f) => _UniFFILib.ffi_{crateNorm}_rust_future_cancel_{suffix}(f),");
-                            cb.AppendLine("cancellationToken");
+                            cb.AppendLine("cancellationToken, _UniFFILib.Free");
                             cb.Unindent();
                             cb.AppendLine(");");
                         }
@@ -2520,13 +2580,12 @@ public static class CodeGenerator
                         cb.AppendLine("[SkipLocalsInit]");
                         using (cb.Block($"public {partialMod}{retType} {methodName}({string.Join(", ", asyncParamDecls)})"))
                         {
-                            foreach (var stmt in preLowerStmts) cb.AppendLine(stmt);
+
                             cb.AppendLine("IncrementCallCounter();");
                             cb.AppendLine("ulong futureHandle;");
                             using (cb.Block("try"))
                             {
-                                cb.AppendLine("var selfPtr = CloneRustArcPtr();");
-                                cb.AppendLine($"futureHandle = _UniFFILib.uniffi_{crateNorm}_fn_method_{objLower}_{mLower}(selfPtr{argsPrefix});");
+                                EmitObjectCall("futureHandle = ", "");
                             }
                             using (cb.Block("finally"))
                             {
@@ -2542,7 +2601,7 @@ public static class CodeGenerator
                                 cb.AppendLine($"static (ulong f) => _UniFFILib.ffi_{crateNorm}_rust_future_free_{suffix}(f),");
                                 cb.AppendLine($"{errorHandler},");
                                 cb.AppendLine($"static (ulong f) => _UniFFILib.ffi_{crateNorm}_rust_future_cancel_{suffix}(f),");
-                                cb.AppendLine("cancellationToken");
+                                cb.AppendLine("cancellationToken, _UniFFILib.Free");
                                 cb.Unindent();
                                 cb.AppendLine(");");
                             }
@@ -2558,7 +2617,7 @@ public static class CodeGenerator
                                 cb.AppendLine($"{liftExpr},");
                                 cb.AppendLine($"{errorHandler},");
                                 cb.AppendLine($"static (ulong f) => _UniFFILib.ffi_{crateNorm}_rust_future_cancel_{suffix}(f),");
-                                cb.AppendLine("cancellationToken");
+                                cb.AppendLine("cancellationToken, _UniFFILib.Free");
                                 cb.Unindent();
                                 cb.AppendLine(");");
                             }
@@ -2571,21 +2630,21 @@ public static class CodeGenerator
                     cb.AppendLine("[SkipLocalsInit]");
                     using (cb.Block($"public {partialMod}{retType} {methodName}({string.Join(", ", paramDecls)})"))
                     {
-                        foreach (var stmt in preLowerStmts) cb.AppendLine(stmt);
+
                         cb.AppendLine("IncrementCallCounter();");
                         using (cb.Block("try"))
                         {
-                            cb.AppendLine("var selfPtr = CloneRustArcPtr();");
                             cb.AppendLine("var status = new UniffiRustCallStatus();");
                             if (m.ReturnType == null)
                             {
-                                cb.AppendLine($"_UniFFILib.uniffi_{crateNorm}_fn_method_{objLower}_{mLower}(selfPtr{argsPrefix}, ref status);");
-                                cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler});");
+                                EmitObjectCall("", ", ref status");
+                                cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
                             }
                             else
                             {
-                                cb.AppendLine($"var res = _UniFFILib.uniffi_{crateNorm}_fn_method_{objLower}_{mLower}(selfPtr{argsPrefix}, ref status);");
-                                cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler});");
+                                cb.AppendLine($"{TypeHelper.ToFfiType(m.ReturnType)} res;");
+                                EmitObjectCall("res = ", ", ref status");
+                                cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
                                 if (TypeHelper.IsFfiPrimitive(m.ReturnType))
                                 {
                                     cb.AppendLine("return res;");
@@ -2653,10 +2712,16 @@ public static class CodeGenerator
         {
             cb.AppendLine($"public static readonly FfiConverterType{objName} INSTANCE = new();");
             cb.AppendLine();
+            using (cb.Block("public static void ReleasePointer(IntPtr pointer)"))
+            {
+                cb.AppendLine("var status = new UniffiRustCallStatus();");
+                cb.AppendLine($"_UniFFILib.uniffi_{crateNorm}_fn_free_{objLower}(pointer, ref status);");
+                cb.AppendLine("if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, NullCallStatusErrorHandler.INSTANCE, _UniFFILib.Free);");
+            }
             cb.AppendLine($"public override IntPtr Lower({objName} value) => value != null ? value.ClonePointer() : IntPtr.Zero;");
             cb.AppendLine($"public override {objName} Lift(IntPtr value) => {objName}.CreateInternal(value);");
             cb.AppendLine($"public override int AllocationSize({objName} value) => 8;");
-            cb.AppendLine($"public override void Write({objName} value, ref BigEndianStream stream) => stream.WriteInt64(Lower(value).ToInt64());");
+            cb.AppendLine($"public override void Write({objName} value, ref BigEndianStream stream) => stream.WriteOwnedHandle(unchecked((ulong)Lower(value).ToInt64()), static h => ReleasePointer((IntPtr)unchecked((long)h)));");
             cb.AppendLine($"public override {objName} Read(ref BigEndianStream stream) => Lift((IntPtr)stream.ReadInt64());");
         }
         cb.AppendLine();
@@ -2742,7 +2807,7 @@ public static class CodeGenerator
                             cb.AppendLine($"static (ulong f) => _UniFFILib.ffi_{crateNorm}_rust_future_free_{suffix}(f),");
                             cb.AppendLine($"{errorHandler},");
                             cb.AppendLine($"static (ulong f) => _UniFFILib.ffi_{crateNorm}_rust_future_cancel_{suffix}(f),");
-                            cb.AppendLine("cancellationToken");
+                            cb.AppendLine("cancellationToken, _UniFFILib.Free");
                             cb.Unindent();
                             cb.AppendLine(");");
                         }
@@ -2758,7 +2823,7 @@ public static class CodeGenerator
                             cb.AppendLine($"{liftExpr},");
                             cb.AppendLine($"{errorHandler},");
                             cb.AppendLine($"static (ulong f) => _UniFFILib.ffi_{crateNorm}_rust_future_cancel_{suffix}(f),");
-                            cb.AppendLine("cancellationToken");
+                            cb.AppendLine("cancellationToken, _UniFFILib.Free");
                             cb.Unindent();
                             cb.AppendLine(");");
                         }
@@ -2775,12 +2840,12 @@ public static class CodeGenerator
                         if (fn.ReturnType == null)
                         {
                             cb.AppendLine($"_UniFFILib.uniffi_{crateNorm}_fn_func_{fnLower}({string.Join(", ", callArgs)});");
-                            cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler});");
+                            cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
                         }
                         else
                         {
                             cb.AppendLine($"var res = _UniFFILib.uniffi_{crateNorm}_fn_func_{fnLower}({string.Join(", ", callArgs)});");
-                            cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler});");
+                            cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
                             if (TypeHelper.IsFfiPrimitive(fn.ReturnType))
                             {
                                 cb.AppendLine("return res;");

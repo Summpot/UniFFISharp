@@ -28,35 +28,46 @@ public static class UniffiHelpers
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void ThrowCallStatus<E>(ref UniffiRustCallStatus status, CallStatusErrorHandler<E> errorHandler)
-        where E : Exception
+        where E : Exception => ThrowCallStatus(ref status, errorHandler, null);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void ThrowCallStatus<E>(ref UniffiRustCallStatus status, CallStatusErrorHandler<E> errorHandler,
+        Action<RustBuffer>? freeBuffer) where E : Exception
     {
-        if (status.IsError())
+        var buffer = status.error_buf;
+        if (freeBuffer != null) status.error_buf = default;
+        if (status.IsError() && errorHandler is not NullCallStatusErrorHandler)
         {
-            throw errorHandler.Lift(status.error_buf);
+            // A declared error converter takes ownership, including on decode failure.
+            throw errorHandler.Lift(buffer);
         }
 
-        if (status.IsPanic())
+        try
         {
-            string msg = "Rust panic";
-            if (status.error_buf.len > 0 && status.error_buf.data != IntPtr.Zero)
+            if (status.IsError()) throw errorHandler.Lift(buffer);
+            if (status.IsPanic())
             {
-                try
+                string message = "Rust panic";
+                if (buffer.len != 0)
                 {
-                    unsafe
+                    try
                     {
-                        var stream = status.error_buf.AsStream();
-                        msg = stream.ReadString();
+                        _ = buffer.AsStream(); // Validate the native pointer and length.
+                        message = Marshal.PtrToStringUTF8(buffer.data, checked((int)buffer.len))!;
+                    }
+                    catch (Exception ex)
+                    {
+                        message = $"Rust panic (failed to decode panic message: {ex.Message})";
                     }
                 }
-                catch (Exception ex)
-                {
-                    msg = $"Rust panic (failed to decode panic message: {ex.Message})";
-                }
+                throw new PanicException(message);
             }
-            throw new PanicException(msg);
+            throw new InternalException($"Unknown rust call status: {status.code}");
         }
-
-        throw new InternalException($"Unknown rust call status: {status.code}");
+        finally
+        {
+            if (buffer.data != IntPtr.Zero) freeBuffer?.Invoke(buffer);
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

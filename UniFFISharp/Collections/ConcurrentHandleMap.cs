@@ -13,11 +13,10 @@ namespace UniFFISharp.Collections;
 /// Guarantees:
 /// 1. O(1) lock-free read access via direct chunked array indexing (~0.8 ns).
 /// 2. Zero GC heap allocations on Insert and Remove once chunks are allocated.
-/// 3. Thread-local 4-slot free cache to bypass the global Treiber stack CAS on matched Insert/Remove threads.
-/// 4. Lock-free Treiber stack intrusive freelist with ABA-tagging.
-/// 5. Cache-line friendly 16-byte contiguous SlotEntry layout (Version + NextFree + Target).
-/// 6. Generational safety: stale or duplicate handles are rejected, preventing use-after-free.
-/// 7. Rust-compatible odd handle alignment (lowest bit is always 1).
+/// 3. Lock-free Treiber stack intrusive freelist with ABA-tagging.
+/// 4. Cache-line friendly 16-byte contiguous SlotEntry layout (Version + NextFree + Target).
+/// 5. Generational safety: stale or duplicate handles are rejected, preventing use-after-free.
+/// 6. Rust-compatible odd handle alignment (lowest bit is always 1).
 /// </summary>
 public sealed class ConcurrentHandleMap<T> where T : class
 {
@@ -26,7 +25,6 @@ public sealed class ConcurrentHandleMap<T> where T : class
     private const int ChunkMask = ChunkSize - 1;
     private const int MaxChunks = 1024;          // Up to 1,048,576 concurrent live handles
     private const int NoSlot = -1;
-    private const int TlsCacheCapacity = 4;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct SlotEntry
@@ -34,23 +32,6 @@ public sealed class ConcurrentHandleMap<T> where T : class
         public int Version;
         public int NextFree;
         public T? Target;
-    }
-
-    private struct TlsSlotEntry
-    {
-        public long MapId;
-        public int Slot;
-    }
-
-    [InlineArray(TlsCacheCapacity)]
-    private struct TlsSlotArray
-    {
-        private TlsSlotEntry _element0;
-    }
-
-    private sealed class TlsSlotCache
-    {
-        public TlsSlotArray Entries;
     }
 
     private sealed class SlotChunk
@@ -67,30 +48,24 @@ public sealed class ConcurrentHandleMap<T> where T : class
         }
     }
 
-    private static long s_nextMapId;
-
-    [ThreadStatic]
-    private static TlsSlotCache? t_slotCache;
-
-    private readonly long _mapId = Interlocked.Increment(ref s_nextMapId);
     private readonly SlotChunk?[] _chunks = new SlotChunk?[MaxChunks];
     private readonly SlotEntry[] _rootEntries;
     private int _allocatedSlots;
 
-#pragma warning disable CS0169
-    // Cache line padding (ensures _freeHead is isolated on a dedicated 64-byte cache line, avoiding false sharing)
-    private long _padBefore1, _padBefore2, _padBefore3, _padBefore4, _padBefore5, _padBefore6, _padBefore7;
+    // All threads can steal free slots, while independent producers normally update
+    // different cache lines. Each head contains the slot index and an ABA counter.
+    [StructLayout(LayoutKind.Sequential, Size = 64)]
+    private struct FreeList
+    {
+        public long Head;
+    }
 
-    // Packed 64-bit tagged pointer for lock-free Treiber stack:
-    // Upper 32 bits: monotonically increasing ABA tag
-    // Lower 32 bits: head slot index (signed int, -1 = NoSlot)
-    private long _freeHead = Pack(0, NoSlot);
-
-    private long _padAfter1, _padAfter2, _padAfter3, _padAfter4, _padAfter5, _padAfter6, _padAfter7;
-#pragma warning restore CS0169
+    private const int FreeListCount = 16;
+    private readonly FreeList[] _freeLists = new FreeList[FreeListCount];
 
     public ConcurrentHandleMap()
     {
+        foreach (ref var list in _freeLists.AsSpan()) list.Head = Pack(0, NoSlot);
         var firstChunk = new SlotChunk();
         _chunks[0] = firstChunk;
         _rootEntries = firstChunk.Entries;
@@ -133,56 +108,25 @@ public sealed class ConcurrentHandleMap<T> where T : class
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryPopSlotFromTls(out int slot)
+    private bool TryPopFreeSlot(out int slot)
     {
-        var cache = t_slotCache;
-        if (cache != null)
+        int preferred = Environment.CurrentManagedThreadId & (FreeListCount - 1);
+        for (int offset = 0; offset < FreeListCount; offset++)
         {
-            long mapId = _mapId;
-            for (int i = 0; i < TlsCacheCapacity; i++)
-            {
-                ref TlsSlotEntry cached = ref cache.Entries[i];
-                if (cached.MapId == mapId)
-                {
-                    slot = cached.Slot;
-                    cached.MapId = 0;
-                    return true;
-                }
-            }
+            ref long head = ref _freeLists[(preferred + offset) & (FreeListCount - 1)].Head;
+            if (TryPop(ref head, out slot)) return true;
         }
         slot = NoSlot;
         return false;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryPushSlotToTls(int slot)
+    private bool TryPop(ref long head, out int slot)
     {
-        var cache = t_slotCache ??= new TlsSlotCache();
-        for (int i = 0; i < TlsCacheCapacity; i++)
-        {
-            ref TlsSlotEntry cached = ref cache.Entries[i];
-            if (cached.MapId == 0)
-            {
-                cached.MapId = _mapId;
-                cached.Slot = slot;
-                return true;
-            }
-        }
-        return false;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryPopFreeSlot(out int slot)
-    {
-        if (TryPopSlotFromTls(out slot))
-        {
-            return true;
-        }
-
         var spinner = new SpinWait();
         while (true)
         {
-            long currentHead = Volatile.Read(ref _freeHead);
+            long currentHead = Volatile.Read(ref head);
             slot = UnpackSlot(currentHead);
             if (slot == NoSlot)
             {
@@ -193,7 +137,7 @@ public sealed class ConcurrentHandleMap<T> where T : class
             int next = GetNextFree(slot);
 
             long newHead = Pack(tag + 1, next);
-            if (Interlocked.CompareExchange(ref _freeHead, newHead, currentHead) == currentHead)
+            if (Interlocked.CompareExchange(ref head, newHead, currentHead) == currentHead)
             {
                 return true;
             }
@@ -205,22 +149,18 @@ public sealed class ConcurrentHandleMap<T> where T : class
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void PushFreeSlot(int slot)
     {
-        if (TryPushSlotToTls(slot))
-        {
-            return;
-        }
-
+        ref long head = ref _freeLists[Environment.CurrentManagedThreadId & (FreeListCount - 1)].Head;
         var spinner = new SpinWait();
         while (true)
         {
-            long currentHead = Volatile.Read(ref _freeHead);
+            long currentHead = Volatile.Read(ref head);
             int oldHead = UnpackSlot(currentHead);
             uint tag = UnpackTag(currentHead);
 
             SetNextFree(slot, oldHead);
 
             long newHead = Pack(tag + 1, slot);
-            if (Interlocked.CompareExchange(ref _freeHead, newHead, currentHead) == currentHead)
+            if (Interlocked.CompareExchange(ref head, newHead, currentHead) == currentHead)
             {
                 return;
             }
@@ -271,7 +211,7 @@ public sealed class ConcurrentHandleMap<T> where T : class
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGet(ulong handle, [NotNullWhen(true)] out T? result)
     {
-        if ((handle & 1UL) == 0)
+        if ((handle & 1UL) == 0 || (handle >> 32) == 0)
         {
             result = null;
             return false;
@@ -284,10 +224,10 @@ public sealed class ConcurrentHandleMap<T> where T : class
         if ((uint)slot < ChunkSize)
         {
             ref SlotEntry entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_rootEntries), slot);
-            if (entry.Version == version)
+            if (Volatile.Read(ref entry.Version) == version)
             {
-                T? target = entry.Target;
-                if (target != null && entry.Version == version)
+                T? target = Volatile.Read(ref entry.Target);
+                if (target != null && Volatile.Read(ref entry.Version) == version)
                 {
                     result = target;
                     return true;
@@ -307,10 +247,10 @@ public sealed class ConcurrentHandleMap<T> where T : class
             if (chunk != null)
             {
                 ref SlotEntry entry = ref chunk.Entries[offset];
-                if (entry.Version == version)
+                if (Volatile.Read(ref entry.Version) == version)
                 {
-                    T? target = entry.Target;
-                    if (target != null && entry.Version == version)
+                    T? target = Volatile.Read(ref entry.Target);
+                    if (target != null && Volatile.Read(ref entry.Version) == version)
                     {
                         result = target;
                         return true;
@@ -348,7 +288,7 @@ public sealed class ConcurrentHandleMap<T> where T : class
     /// </summary>
     public bool Remove(ulong handle, [NotNullWhen(true)] out T? result)
     {
-        if ((handle & 1UL) == 0)
+        if ((handle & 1UL) == 0 || (handle >> 32) == 0)
         {
             result = null;
             return false;
@@ -360,20 +300,7 @@ public sealed class ConcurrentHandleMap<T> where T : class
         if ((uint)slot < ChunkSize)
         {
             ref SlotEntry entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_rootEntries), slot);
-            if (Volatile.Read(ref entry.Version) == version)
-            {
-                T? target = Interlocked.Exchange(ref entry.Target, null);
-                if (target != null)
-                {
-                    // Interlocked.Exchange established exclusive slot ownership; release-write is sufficient before pushing to freelist.
-                    Volatile.Write(ref entry.Version, version + 1);
-                    PushFreeSlot(slot);
-                    result = target;
-                    return true;
-                }
-            }
-            result = null;
-            return false;
+            return TryRemoveSlot(ref entry, slot, version, out result);
         }
 
         int chunkIndex = slot >> ChunkShift;
@@ -385,22 +312,30 @@ public sealed class ConcurrentHandleMap<T> where T : class
             if (chunk != null)
             {
                 ref SlotEntry entry = ref chunk.Entries[offset];
-                if (Volatile.Read(ref entry.Version) == version)
-                {
-                    T? target = Interlocked.Exchange(ref entry.Target, null);
-                    if (target != null)
-                    {
-                        Volatile.Write(ref entry.Version, version + 1);
-                        PushFreeSlot(slot);
-                        result = target;
-                        return true;
-                    }
-                }
+                return TryRemoveSlot(ref entry, slot, version, out result);
             }
         }
 
         result = null;
         return false;
+    }
+
+    private bool TryRemoveSlot(ref SlotEntry entry, int slot, int version, [NotNullWhen(true)] out T? result)
+    {
+        // Claim this generation before clearing Target. A delayed duplicate removal
+        // must never clear the next occupant after a different thread reuses the slot.
+        if (Volatile.Read(ref entry.Target) == null ||
+            Interlocked.CompareExchange(ref entry.Version, 0, version) != version)
+        {
+            result = null;
+            return false;
+        }
+        result = entry.Target!;
+        Volatile.Write(ref entry.Target, null);
+        int nextVersion = unchecked(version + 1);
+        Volatile.Write(ref entry.Version, nextVersion == 0 ? 1 : nextVersion);
+        PushFreeSlot(slot);
+        return true;
     }
 
     public bool Remove(ulong handle)

@@ -231,9 +231,34 @@ public static class _UniFFIAsync
         Action<ulong>? cancelFunc = null,
         CancellationToken cancellationToken = default
     ) where E : Exception =>
+        UniffiRustCallAsync(rustFuture, pollFunc, completeFunc, freeFunc, liftFunc, errorHandler, cancelFunc, cancellationToken, null);
+
+    public static Task<T> UniffiRustCallAsync<T, F, E>(
+        ulong rustFuture,
+        Action<ulong, IntPtr, ulong> pollFunc,
+        CompleteFuncDelegate<F> completeFunc,
+        Action<ulong> freeFunc,
+        Func<F, T> liftFunc,
+        CallStatusErrorHandler<E> errorHandler,
+        Action<ulong>? cancelFunc,
+        CancellationToken cancellationToken,
+        Action<RustBuffer>? freeBuffer
+    ) where E : Exception =>
         UniffiRustCallValueTaskAsync(
-            rustFuture, pollFunc, completeFunc, freeFunc, liftFunc, errorHandler, cancelFunc, cancellationToken
+            rustFuture, pollFunc, completeFunc, freeFunc, liftFunc, errorHandler, cancelFunc, cancellationToken, freeBuffer
         ).AsTask();
+
+    public static ValueTask<T> UniffiRustCallValueTaskAsync<T, F, E>(
+        ulong rustFuture,
+        Action<ulong, IntPtr, ulong> pollFunc,
+        CompleteFuncDelegate<F> completeFunc,
+        Action<ulong> freeFunc,
+        Func<F, T> liftFunc,
+        CallStatusErrorHandler<E> errorHandler,
+        Action<ulong>? cancelFunc = null,
+        CancellationToken cancellationToken = default
+    ) where E : Exception =>
+        UniffiRustCallValueTaskAsync(rustFuture, pollFunc, completeFunc, freeFunc, liftFunc, errorHandler, cancelFunc, cancellationToken, null);
 
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<T> UniffiRustCallValueTaskAsync<T, F, E>(
@@ -243,8 +268,9 @@ public static class _UniFFIAsync
         Action<ulong> freeFunc,
         Func<F, T> liftFunc,
         CallStatusErrorHandler<E> errorHandler,
-        Action<ulong>? cancelFunc = null,
-        CancellationToken cancellationToken = default
+        Action<ulong>? cancelFunc,
+        CancellationToken cancellationToken,
+        Action<RustBuffer>? freeBuffer
     ) where E : Exception
     {
         var state = RentState(rustFuture, cancelFunc, cancellationToken);
@@ -276,7 +302,7 @@ public static class _UniFFIAsync
 
             var status = new UniffiRustCallStatus();
             var result = completeFunc(rustFuture, ref status);
-            if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, errorHandler);
+            if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, errorHandler, freeBuffer);
             return liftFunc(result);
         }
         finally
@@ -300,9 +326,32 @@ public static class _UniFFIAsync
         Action<ulong>? cancelFunc = null,
         CancellationToken cancellationToken = default
     ) where E : Exception =>
+        UniffiRustCallAsync(rustFuture, pollFunc, completeFunc, freeFunc, errorHandler, cancelFunc, cancellationToken, null);
+
+    public static Task UniffiRustCallAsync<E>(
+        ulong rustFuture,
+        Action<ulong, IntPtr, ulong> pollFunc,
+        CompleteActionDelegate completeFunc,
+        Action<ulong> freeFunc,
+        CallStatusErrorHandler<E> errorHandler,
+        Action<ulong>? cancelFunc,
+        CancellationToken cancellationToken,
+        Action<RustBuffer>? freeBuffer
+    ) where E : Exception =>
         UniffiRustCallValueTaskAsync(
-            rustFuture, pollFunc, completeFunc, freeFunc, errorHandler, cancelFunc, cancellationToken
+            rustFuture, pollFunc, completeFunc, freeFunc, errorHandler, cancelFunc, cancellationToken, freeBuffer
         ).AsTask();
+
+    public static ValueTask UniffiRustCallValueTaskAsync<E>(
+        ulong rustFuture,
+        Action<ulong, IntPtr, ulong> pollFunc,
+        CompleteActionDelegate completeFunc,
+        Action<ulong> freeFunc,
+        CallStatusErrorHandler<E> errorHandler,
+        Action<ulong>? cancelFunc = null,
+        CancellationToken cancellationToken = default
+    ) where E : Exception =>
+        UniffiRustCallValueTaskAsync(rustFuture, pollFunc, completeFunc, freeFunc, errorHandler, cancelFunc, cancellationToken, null);
 
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public static async ValueTask UniffiRustCallValueTaskAsync<E>(
@@ -311,8 +360,9 @@ public static class _UniFFIAsync
         CompleteActionDelegate completeFunc,
         Action<ulong> freeFunc,
         CallStatusErrorHandler<E> errorHandler,
-        Action<ulong>? cancelFunc = null,
-        CancellationToken cancellationToken = default
+        Action<ulong>? cancelFunc,
+        CancellationToken cancellationToken,
+        Action<RustBuffer>? freeBuffer
     ) where E : Exception
     {
         var state = RentState(rustFuture, cancelFunc, cancellationToken);
@@ -344,7 +394,7 @@ public static class _UniFFIAsync
 
             var status = new UniffiRustCallStatus();
             completeFunc(rustFuture, ref status);
-            if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, errorHandler);
+            if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, errorHandler, freeBuffer);
         }
         finally
         {
