@@ -70,6 +70,33 @@ public class UniFfiTypeTests
     }
 
     [Fact]
+    public void EnumClassificationFollowsTheCurrentMetadataAcrossGenerations()
+    {
+        var variant = new VariantMetadata { Name = "Ready" };
+        var definition = new EnumMetadata { Name = "State", Variants = { variant } };
+        var component = new ComponentInterface { CrateName = "test", Enums = { definition } };
+        var type = new UniFFIType { Kind = TypeKind.Enum, Name = "State" };
+        Assert.True(component.IsFlatEnum(type.Name));
+        Assert.False(component.IsFlatEnum("state"));
+        Assert.True(TypeHelper.TryGetFixedAllocationSize(type, component, out int size));
+        Assert.Equal(4, size);
+        Assert.Contains("public enum State", CodeGenerator.Generate(component, "test.dll"));
+
+        variant.Fields.Add(new FieldMetadata { Name = "id", Type = UniFFIType.Primitive(TypeKind.UInt64) });
+        Assert.False(component.IsFlatEnum(type.Name));
+        Assert.False(TypeHelper.TryGetFixedAllocationSize(type, component, out _));
+        Assert.False(TypeHelper.IsCSharpValueType(type, component));
+        Assert.True(TypeHelper.IsCSharpValueType(type, component, useNativeUnions: true));
+        Assert.Contains("public abstract partial record State", CodeGenerator.Generate(component, "test.dll"));
+
+        variant.Fields.Clear();
+        definition.Shape = EnumShape.ErrorFlat;
+        Assert.False(component.IsFlatEnum(type.Name));
+        Assert.False(TypeHelper.TryGetFixedAllocationSize(type, component, out _));
+        Assert.Contains("public partial class State : UniffiException", CodeGenerator.Generate(component, "test.dll"));
+    }
+
+    [Fact]
     public void CompositeConverterIdentifiersExcludeExternalNamespaces()
     {
         var other = new UniFFIType { Kind = TypeKind.Record, Name = "sample_id", ModulePath = "data-model::types" };

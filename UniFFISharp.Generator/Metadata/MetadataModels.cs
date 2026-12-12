@@ -133,6 +133,9 @@ public class VariantMetadata
 
 public class EnumMetadata
 {
+    internal bool IsError => Shape is EnumShape.ErrorFlat or EnumShape.ErrorComplex;
+    internal bool IsFlat => Shape == EnumShape.Enum && Variants.TrueForAll(static v => v.Fields.Count == 0);
+
     public string ModulePath { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? OrigName { get; set; }
@@ -200,35 +203,12 @@ public class ComponentInterface
                            Objects.Count == 0 &&
                            CallbackInterfaces.Count == 0;
 
-    private HashSet<string>? _flatEnumNames;
-
+    // Component models are mutable and can be reused between generator calls.
     public bool IsFlatEnum(string name)
     {
-        if (_flatEnumNames == null)
-        {
-            var set = new HashSet<string>(System.StringComparer.Ordinal);
-            foreach (var e in Enums)
-            {
-                if (e.Shape == EnumShape.Enum)
-                {
-                    bool allEmpty = true;
-                    foreach (var v in e.Variants)
-                    {
-                        if (v.Fields.Count > 0)
-                        {
-                            allEmpty = false;
-                            break;
-                        }
-                    }
-                    if (allEmpty)
-                    {
-                        set.Add(e.Name);
-                    }
-                }
-            }
-            _flatEnumNames = set;
-        }
-        return _flatEnumNames.Contains(name);
+        foreach (var e in Enums)
+            if (e.Name == name && e.IsFlat) return true;
+        return false;
     }
 }
 

@@ -72,7 +72,7 @@ public static partial class CodeGenerator
         cb.AppendLine();
 
         // 1. Enums (Native unions first to keep offset minimal for partial union definitions)
-        foreach (var enm in ci.Enums.OrderBy(e => (options.EffectiveUseNativeUnions && e.Shape == EnumShape.Enum && e.Variants.Any(v => v.Fields.Count > 0)) ? 0 : 1))
+        foreach (var enm in ci.Enums.OrderBy(e => (options.EffectiveUseNativeUnions && e.Shape == EnumShape.Enum && !e.IsFlat) ? 0 : 1))
         {
             GenerateEnum(cb, sizes, enm, crateNorm, ci, namespaceResolver, options);
         }
@@ -843,16 +843,14 @@ public static partial class CodeGenerator
     {
         options ??= new CodeGeneratorOptions();
         string enumName = TypeHelper.ToPascalCase(enm.Name);
-        bool suppressDecl = options.SuppressTypeDefinitions != null &&
-            enm.Shape != EnumShape.ErrorFlat && enm.Shape != EnumShape.ErrorComplex &&
-            (options.SuppressTypeDefinitions.Contains(enm.Name) || options.SuppressTypeDefinitions.Contains(enumName));
+        bool suppressDecl = !enm.IsError && IsTypeSuppressed(options, enm.Name, enumName);
 
         if (!suppressDecl)
         {
             AppendDocComment(cb, enm.Docstring);
         }
 
-        if (enm.Shape == EnumShape.Enum && enm.Variants.All(v => v.Fields.Count == 0))
+        if (enm.IsFlat)
         {
             if (!suppressDecl)
             {

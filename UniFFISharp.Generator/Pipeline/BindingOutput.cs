@@ -133,7 +133,7 @@ internal sealed class BindingOutput
         // UniFFI owns one-based flat enums and the exception hierarchy. Keep BoltFFI
         // decoders for errors and its tagged union declarations for data enums.
         var flat = new HashSet<string>(component.Enums
-            .Where(e => e.Shape == EnumShape.Enum && e.Variants.All(v => v.Fields.Count == 0))
+            .Where(e => e.IsFlat)
             .Select(e => e.Name), Names);
         declarations.RemoveAll(d => d.Kind == BoltFfiDeclKind.Enum && flat.Contains(d.DeclName));
         return true;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using UniFFISharp.Generator.Metadata;
 
@@ -220,6 +221,7 @@ public static class TypeHelper
 
     internal sealed class FixedSizeResolver(ComponentInterface? component)
     {
+        private HashSet<string>? _flatEnumNames;
         private Dictionary<string, RecordMetadata>? _records;
         private readonly Dictionary<string, int> _sizes = new(StringComparer.Ordinal);
 
@@ -230,10 +232,12 @@ public static class TypeHelper
                 size = 8;
                 return true;
             }
-            if (type.Kind == TypeKind.Enum && component?.IsFlatEnum(type.Name) == true)
+            if (type.Kind == TypeKind.Enum && component != null)
             {
-                size = 4;
-                return true;
+                _flatEnumNames ??= new HashSet<string>(
+                    component.Enums.Where(e => e.IsFlat).Select(e => e.Name), StringComparer.Ordinal);
+                size = _flatEnumNames.Contains(type.Name) ? 4 : 0;
+                return size != 0;
             }
             if (type.Kind != TypeKind.Record || component == null)
                 return TryGetFixedAllocationSize(type, out size);

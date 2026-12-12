@@ -26,7 +26,7 @@ internal sealed class CrateMap
             crateNamespaces[crate] = namespaces.ResolveNamespace(component.CrateName, isRootCrate: i == 0);
             foreach (var type in TypeNames(component)) Register(symbolOwners, type, crate);
             foreach (var fn in component.Functions) Register(symbolOwners, fn.Name, crate);
-            foreach (var error in component.Enums.Where(IsError))
+            foreach (var error in component.Enums.Where(e => e.IsError))
             {
                 ErrorEnums.Add(error.Name);
                 ErrorEnums.Add(BindingNames.ToPascalCase(error.Name));
@@ -40,13 +40,11 @@ internal sealed class CrateMap
         map[BindingNames.ToPascalCase(name)] = value;
     }
 
-    private static bool IsError(EnumMetadata e) => e.Shape is EnumShape.ErrorFlat or EnumShape.ErrorComplex;
-
     internal static IEnumerable<string> TypeNames(ComponentInterface component, bool includeErrors = true)
     {
         foreach (var record in component.Records) yield return record.Name;
         foreach (var e in component.Enums)
-            if (includeErrors || !IsError(e)) yield return e.Name;
+            if (includeErrors || !e.IsError) yield return e.Name;
         foreach (var obj in component.Objects) yield return obj.Name;
         foreach (var callback in component.CallbackInterfaces) yield return callback.Name;
     }
