@@ -1,7 +1,7 @@
 <Project>
 
   <PropertyGroup>
-    <_UniFFIWindowsLibraries>ws2_32.lib;iphlpapi.lib;userenv.lib;bcrypt.lib</_UniFFIWindowsLibraries>
+    <_UniFFIWindowsLibraries>ws2_32.lib;iphlpapi.lib;userenv.lib;bcrypt.lib;synchronization.lib</_UniFFIWindowsLibraries>
   </PropertyGroup>
 
   <Target Name="_UniFFICollectLocalNativeDependency"

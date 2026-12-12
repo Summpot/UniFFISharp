@@ -2,7 +2,7 @@
 # Build a private feed, then exercise a consumer that only sees the package.
 # The bridge deliberately has no Cargo configuration or package reference.
 [CmdletBinding()]
-param()
+param([switch] $NativeAot)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -64,9 +64,24 @@ foreach ($project in 'Bindings', 'Bridge', 'App') {
         throw "The transitive project $project unexpectedly imported direct build rules."
     }
     if ($IsWindows) {
-        foreach ($system in 'ws2_32.lib', 'iphlpapi.lib', 'userenv.lib', 'bcrypt.lib') {
+        foreach ($system in 'ws2_32.lib', 'iphlpapi.lib', 'userenv.lib', 'bcrypt.lib', 'synchronization.lib') {
             if (($files -eq $system).Count -ne 1) { throw "Expected one $system in $project." }
         }
     }
     Write-Host "Verified static inputs for $project."
+}
+
+if ($NativeAot) {
+    # Reuse the installed SDK's runtime packs, keeping the test package isolated.
+    $cache = Invoke-PackageCheck { dotnet msbuild "$root/UniFFISharp/UniFFISharp.csproj" -nologo -getProperty:NuGetPackageRoot }
+    $rid = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
+    $aot = $props + @("-p:RuntimeIdentifier=$rid", "-p:RestoreFallbackFolders=$cache",
+                      '-p:PublishAot=true', '-p:SelfContained=true', '-p:UniFFILinkMode=Static')
+    Invoke-PackageCheck { dotnet restore $app --source $feed --packages $packages @aot --nologo }
+    Invoke-PackageCheck { dotnet msbuild $app -nologo @aot '-t:Build;ComputeFilesToPublish' }
+    $native = Join-Path $dir "App/bin/Release/$tfm/$rid/native"
+    $executable = if ($IsWindows) { 'App.exe' } else { 'App' }
+    if (Test-Path -LiteralPath "$native/$dynamic") { throw "Unexpected dynamic library in $native" }
+    Invoke-PackageCheck { & "$native/$executable" }
+    Write-Host "Verified NativeAOT static linkage on $rid."
 }
