@@ -168,7 +168,8 @@ class must implement the native library's ownership contract.
 
 ## Verifying a local build
 
-The [verification guide](docs/refactoring.md#verification-loop) covers the
+The [source map](docs/refactoring.md#source-layout) pairs each module with
+its tests. The [verification guide](docs/refactoring.md#verification-loop) covers the
 test suite, API checks and local package consumers. The package checks also
 exercise transitive native library references. On Windows, the targets add
 `synchronization.lib` for the Rust address-wait functions when statically linking.

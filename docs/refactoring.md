@@ -14,7 +14,7 @@ Keep generated files and package baselines outside tracked sources.
 | Path | Owns | Boundary to preserve |
 | --- | --- | --- |
 | Runtime package, build and buildTransitive | Cargo invocation, RID, native dependencies, compiler-visible settings | Package paths, static vs dynamic linking, AdditionalFiles marker and path with optional ticks |
-| Generator PeParser and Metadata | PE, ELF, Mach-O and archive readers, UniFFI metadata, BoltFFI frames and JSON | File bounds, invalid input fallback, cache identity, declaration order |
+| Generator Binary and Metadata | PE, ELF, Mach-O and archive readers, UniFFI metadata, BoltFFI frames and JSON | File bounds, invalid input fallback, cache identity, declaration order |
 | Generator pipeline and Arbitration | Roslyn inputs, namespace mapping, coexisting crates, overrides, diagnostics | Hint names, incremental equality, UFFI0020 and UFFI0021, no writes to cached models |
 | Codegen | Managed declarations, converters, imports, calls, callbacks | Public overloads, escaping, generated partial signatures, entry points and ABI |
 | Runtime | Big-endian UniFFI and little-endian BoltFFI formats, buffers, handles, future lifetimes | Wire bytes, ownership, exactly-once cleanup, error and cancellation paths |
@@ -25,6 +25,37 @@ generator as a netstandard2.0 analyzer with embedded and packaged AsmResolver
 assemblies. Generated C# links against runtime types and native exports by name.
 Check reflection, string-emitted calls, MSBuild imports and package contents
 before removing any path. Publishing is outside the scope of local verification.
+
+## Source layout
+
+Start in [the generator](../UniFFISharp.Generator) or [the runtime](../UniFFISharp).
+Follow the same relative directory under [tests](../UniFFISharp.Tests).
+`UniFFI` and `BoltFFI` contain engine rules. `Shared` within a layer holds
+code both engines use and tests of their interaction.
+
+| Responsibility | Source | Tests |
+| --- | --- | --- |
+| File formats, sections and cache | [Binary](../UniFFISharp.Generator/Binary) | [Binary](../UniFFISharp.Tests/Binary) |
+| Decode and aggregate declarations | [Metadata](../UniFFISharp.Generator/Metadata) | [Metadata](../UniFFISharp.Tests/Metadata) |
+| Read compiler settings, files and user syntax | [Pipeline/Inputs](../UniFFISharp.Generator/Pipeline/Inputs) | [Pipeline/Inputs](../UniFFISharp.Tests/Pipeline/Inputs) |
+| Compare signatures and choose an engine | [Arbitration](../UniFFISharp.Generator/Arbitration) | [Arbitration](../UniFFISharp.Tests/Arbitration) |
+| Bind crates, types and methods, report diagnostics | [Pipeline/Bindings](../UniFFISharp.Generator/Pipeline/Bindings) | [Pipeline/Bindings](../UniFFISharp.Tests/Pipeline/Bindings) |
+| Emit `Calls`, `Callbacks` and `Types` | [Codegen](../UniFFISharp.Generator/Codegen) | [Codegen](../UniFFISharp.Tests/Codegen) |
+| Run `Calls` and encode or decode `Wire` data | [Runtime](../UniFFISharp/Runtime) | [Runtime](../UniFFISharp.Tests/Runtime) |
+
+For instance, change a BoltFFI native import in
+[Codegen/BoltFFI/Calls](../UniFFISharp.Generator/Codegen/BoltFFI/Calls/NativeImports.cs)
+and run [BoltFfiNativeImportTests](../UniFFISharp.Tests/Codegen/BoltFFI/Calls/BoltFfiNativeImportTests.cs).
+The [UniFFI imports](../UniFFISharp.Generator/Codegen/UniFFI/Calls/NativeImports.cs)
+and [their tests](../UniFFISharp.Tests/Codegen/UniFFI/Calls/UniFfiNativeImportTests.cs)
+can change independently. [Fixtures](../UniFFISharp.Tests/Fixtures) supplies
+test inputs. [Architecture](../UniFFISharp.Tests/Architecture) checks dependencies.
+
+Generator registration and analyzer loading stay at the project root.
+Project paths, public namespaces (including `PeParser`, `BoltFfi` and
+`Arbitration`) and NuGet `build` and `buildTransitive` paths remain stable
+for consumers. Workloads, generated vendor sources and package consumers
+retain their own layouts under `benchmarks` and `eng`.
 
 ## Review index
 
@@ -47,22 +78,32 @@ Each batch has a local commit. Undo dependent batches newest first.
 | Runtime | `85f30fc`, `77e95bb`, `3193af6`, `76eca61`, `83026fa` | Compared UniFFI and BoltFFI wire bytes on .NET 8 and 10. Filled and reused the handle table. Tested cancellation, bounds and simultaneous registrations. |
 | Packaging and analyzer loading | `f56590f`, `d9084ed`, `9034633`, `c3e7380` | Built local package consumers and a static Windows x64 NativeAOT executable. Tested legacy embedded loading and all seven combinations of older parser assemblies on .NET 10. |
 | Dependencies | `e0291ca`, `e32676d` | Compiled readers, selection and emitters separately. Injected cross-layer references failed the affected isolation tests even when the whole project built. |
+| Source layout | `b87e5d0`, `cea48b7`, `a3d92e7`, `cb223e1`, `bb26fdb` | Isolating the BoltFFI reader exposed calls into UniFFI extractors. Archive and ELF detection now live with the shared readers. Runtime isolation identified the two shared exception types. |
+| Test layout | `1204222`, `3cf2074`, `de864ad`, `c038599` | Grouped tests by the behavior under test. Retained existing xUnit class and method names, including partial classes spanning layers. |
 
 ### Measured scope
 
 * Tracked C#, project and build files in `UniFFISharp.Generator` and `UniFFISharp`
-  went from 17,966 lines in 47 files to 14,946 in 125. The three frequently
+  went from 17,966 lines in 47 files to 14,952 in 131. The three frequently
   edited files above went from 2,736, 1,341 and 2,864 lines to 185, 44 and 128.
   Smaller files alone do not demonstrate independent work. The two experiments
   below check which rules can change independently.
-* In Release, SDK 10.0.115 passed 723 tests at the final code change.
+* In Release, SDK 10.0.115 passed 723 tests at `e9f46f6`, before the layout changes.
   SDK 11.0.100 passed the same 723 IDs before the last syntax-only refactor.
-  Its final build succeeded. The two runtime targets and packaged analyzer
+  Its build at `e9f46f6` succeeded. The two runtime targets and packaged analyzer
   passed strict API comparison with a baseline built by the same SDK.
   Of 176 original test IDs, 168 remain. Four hand-written arbitration
   simulations now exercise actual output, one EditorConfig test was split,
   one parsing test moved classes and two local dumps were replaced by
   assertions on portable fixtures.
+* From `0220c3b` to `c038599`, 219 files moved byte for byte. MSBuild
+  included each of the 253 tracked C# files in the three projects once
+  and embedded all 106 sources used for isolated compilations. A static
+  Roslyn comparison retained all 392 test declarations with their signatures
+  and attributes and found five additions. This count excludes theory row
+  expansion. Only focused tests ran for these changes. Strict package API
+  comparisons passed on SDK 11.0.100 and all ten runtime, analyzer and
+  build asset paths matched.
 * During the shared codec work, two local 64-configuration compilation
   comparisons kept every successful build and added no diagnostics. Each
   removed 16 missing-member errors. Generated sources alone compiled in
@@ -95,10 +136,12 @@ Each batch has a local commit. Undo dependent batches newest first.
   engine. `SignatureShape` classifies the signature independently of export
   availability. Only `BindingOutput` formats diagnostics and deduplicates hints
   for one invocation.
-* `GeneratorBoundaryTests` compiles both metadata readers independently,
-  selection without emitters, and each emitter without the other engine,
-  selection or the pipeline. Runtime and analyzer assemblies never reference
-  one another. Shared source helpers must work in both isolated compilations.
+* `GeneratorBoundaryTests` compiles each metadata model independently,
+  selection without emitters, and each binary reader and emitter with only
+  its own metadata and shared dependencies. `RuntimeBoundaryTests` compiles
+  each runtime with `Runtime/Shared`. The test project embeds the corresponding
+  source directories recursively. Runtime and analyzer assemblies must
+  remain independent.
 
 ### Metadata and generated bindings
 
@@ -197,8 +240,8 @@ For changes to the existing rules, the following paths are independent.
 
 | Rule | Where to change it | Filter for dotnet test |
 | --- | --- | --- |
-| Which callbacks can run directly | CallbackCandidates resolves declarations, CallbackTargets handles ambiguity, CallbackDispatch owns the type guard and order for both engines | `FullyQualifiedName~CallbackSelectionTests\|FullyQualifiedName~CallbackDispatchTests` |
-| When a missing export warrants a warning | SignatureShape and InteropArbitrator classify the signature. MethodBindings.Decide applies the preference and warning scope. BindingOutput formats the diagnostic. | `FullyQualifiedName~Suboptimal\|FullyQualifiedName~MissingExportWarningDefaultsAndPreferenceScope` |
+| Which callbacks can run directly | [CallbackCandidates](../UniFFISharp.Generator/Pipeline/Inputs/CallbackCandidates.cs) resolves declarations. [CallbackTargets](../UniFFISharp.Generator/Pipeline/Bindings/CallbackTargets.cs) handles ambiguity. [CallbackDispatch](../UniFFISharp.Generator/Codegen/Shared/CallbackDispatch.cs) owns the type guard and order for both engines. | `FullyQualifiedName~CallbackSelectionTests\|FullyQualifiedName~CallbackDispatchTests` |
+| When a missing export warrants a warning | [Arbitration](../UniFFISharp.Generator/Arbitration) classifies the signature. [MethodBindings.Decide](../UniFFISharp.Generator/Pipeline/Bindings/MethodBindings.cs) applies the preference and warning scope. [BindingOutput](../UniFFISharp.Generator/Pipeline/Bindings/BindingOutput.cs) formats the diagnostic. | `FullyQualifiedName~Suboptimal\|FullyQualifiedName~MissingExportWarningDefaultsAndPreferenceScope` |
 
 The file comparison is a reading of history and present call sites. It does
 not replay the two features. Adding compiler inputs can still involve
@@ -232,7 +275,8 @@ test project and need no external Rust checkout.
 
 | Change | Focused checks |
 | --- | --- |
-| Dependency direction or analyzer loading | `GeneratorBoundaryTests`, `AnalyzerDependencyTests` |
+| Dependency direction or analyzer loading | `GeneratorBoundaryTests`, `RuntimeBoundaryTests`, `AnalyzerDependencyTests` |
+| File identification and extraction | `FormatDetectionTests`, `ArchiveMetadataExtractorRobustnessTests`, `BoltFfiMetadataExtractorTests` |
 | Input, cache or crate routing | `MetadataReaderRobustnessTests`, `MetadataCacheTests`, `BindingOutputTests` |
 | Preference, public signature or codec | `AsyncPartialTests`, `MethodBindingTests`, `SharedRecordTests`, `BoltFfiValuePlanTests` |
 | Ownership and cancellation | `FutureLifetimeTests`, `BoltFfiClassLifetimeTests`, `BoltFfiStreamLifetimeTests` |
