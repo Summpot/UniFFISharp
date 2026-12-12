@@ -198,12 +198,19 @@ internal sealed partial class BoltFfiEmitter(
         return names;
     }
 
+    private static ConstructorFields<BoltFfiFieldDecl> Fields(IReadOnlyList<BoltFfiFieldDecl> fields) =>
+        new(fields, static field => field.DefaultValue != null);
+
+    private string ReadVariant(BoltFfiEnumVariant variant, bool ownException = false) =>
+        Fields(variant.PayloadFields).ReadArguments(
+            f => ownException ? ToCamel(f.Name) : ToPascal(f.Name), f => WireReadExpr(f.Type));
+
     private void EmitRecord(StringBuilder sb, BoltFfiRecordDecl record)
     {
         string recordName = record.Name.ToPascalCase();
         if (string.IsNullOrEmpty(recordName)) return;
 
-        var orderedFields = record.Fields.OrderBy(f => f.DefaultValue != null ? 1 : 0).ToList();
+        var orderedFields = Fields(record.Fields).Parameters;
 
         AppendDocComment(sb, record.DocComment, "    ");
         foreach (var f in orderedFields)
@@ -341,19 +348,7 @@ internal sealed partial class BoltFfiEmitter(
                 long tag = v.Discriminant ?? tagIndex;
                 tagIndex = tag + 1;
                 string vName = ToPascal(v.Name);
-                if (v.PayloadFields.Count == 0)
-                {
-                    sb.AppendLine($"                {tag} => new {enumName}(new {vName}()),");
-                }
-                else
-                {
-                    var readArgs = new List<string>();
-                    foreach (var f in v.PayloadFields)
-                    {
-                        readArgs.Add(WireReadExpr(f.Type));
-                    }
-                    sb.AppendLine($"                {tag} => new {enumName}(new {vName}({string.Join(", ", readArgs)})),");
-                }
+                sb.AppendLine($"                {tag} => new {enumName}(new {vName}({ReadVariant(v)})),");
             }
             sb.AppendLine($"                uint tag => throw new global::System.InvalidOperationException($\"Invalid {enumName} tag: {{tag}}\")");
             sb.AppendLine("            };");
@@ -459,7 +454,7 @@ internal sealed partial class BoltFfiEmitter(
                 }
                 else
                 {
-                    var orderedFields = v.PayloadFields.OrderBy(f => f.DefaultValue != null ? 1 : 0).ToList();
+                    var orderedFields = Fields(v.PayloadFields).Parameters;
                     var paramList = new List<string>();
                     foreach (var f in orderedFields)
                     {
@@ -493,19 +488,7 @@ internal sealed partial class BoltFfiEmitter(
             long tag = v.Discriminant ?? tagIndex;
             tagIndex = tag + 1;
             string vName = ToPascal(v.Name);
-            if (v.PayloadFields.Count == 0)
-            {
-                sb.AppendLine($"                {tag} => new {vName}(),");
-            }
-            else
-            {
-                var readArgs = new List<string>();
-                foreach (var f in v.PayloadFields)
-                {
-                    readArgs.Add(WireReadExpr(f.Type));
-                }
-                sb.AppendLine($"                {tag} => new {vName}({string.Join(", ", readArgs)}),");
-            }
+            sb.AppendLine($"                {tag} => new {vName}({ReadVariant(v)}),");
         }
         sb.AppendLine($"                uint tag => throw new global::System.InvalidOperationException($\"Invalid {enumName} tag: {{tag}}\")");
         sb.AppendLine("            };");
@@ -557,7 +540,7 @@ internal sealed partial class BoltFfiEmitter(
             }
             else
             {
-                var orderedFields = v.PayloadFields.OrderBy(f => f.DefaultValue != null ? 1 : 0).ToList();
+                var orderedFields = Fields(v.PayloadFields).Parameters;
                 var paramList = new List<string>();
                 foreach (var f in orderedFields)
                 {
@@ -619,19 +602,7 @@ internal sealed partial class BoltFfiEmitter(
             tagIndex = tag + 1;
             string vName = ToPascal(v.Name);
 
-            if (v.PayloadFields.Count == 0)
-            {
-                sb.AppendLine($"                {tag} => new {enumName}.{vName}(),");
-            }
-            else
-            {
-                var readArgs = new List<string>();
-                foreach (var f in v.PayloadFields)
-                {
-                    readArgs.Add(WireReadExpr(f.Type));
-                }
-                sb.AppendLine($"                {tag} => new {enumName}.{vName}({string.Join(", ", readArgs)}),");
-            }
+            sb.AppendLine($"                {tag} => new {enumName}.{vName}({ReadVariant(v, ownException: true)}),");
         }
         sb.AppendLine($"                uint tag => throw new global::System.InvalidOperationException($\"Invalid {enumName} tag: {{tag}}\")");
         sb.AppendLine("            };");
@@ -685,7 +656,7 @@ internal sealed partial class BoltFfiEmitter(
             }
             else
             {
-                var orderedFields = v.PayloadFields.OrderBy(f => f.DefaultValue != null ? 1 : 0).ToList();
+                var orderedFields = Fields(v.PayloadFields).Parameters;
                 var paramDecls = new List<string>();
                 foreach (var f in orderedFields)
                 {
@@ -757,19 +728,7 @@ internal sealed partial class BoltFfiEmitter(
             tagIndex = tag + 1;
             string vName = ToPascal(v.Name);
 
-            if (v.PayloadFields.Count == 0)
-            {
-                sb.AppendLine($"                {tag} => new {enumName}.{vName}(),");
-            }
-            else
-            {
-                var readArgs = new List<string>();
-                foreach (var f in v.PayloadFields)
-                {
-                    readArgs.Add(WireReadExpr(f.Type));
-                }
-                sb.AppendLine($"                {tag} => new {enumName}.{vName}({string.Join(", ", readArgs)}),");
-            }
+            sb.AppendLine($"                {tag} => new {enumName}.{vName}({ReadVariant(v)}),");
         }
         sb.AppendLine($"                uint tag => throw new global::System.InvalidOperationException($\"Invalid {enumName} tag: {{tag}}\")");
         sb.AppendLine("            };");

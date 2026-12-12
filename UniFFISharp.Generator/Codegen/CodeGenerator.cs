@@ -734,6 +734,9 @@ public static partial class CodeGenerator
         cb.AppendLine();
     }
 
+    private static ConstructorFields<FieldMetadata> Fields(IReadOnlyList<FieldMetadata> fields) =>
+        new(fields, static field => field.DefaultValue != null);
+
     private static void GenerateRecord(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, RecordMetadata rec, string crateNorm, ComponentInterface ci, Func<string, string>? namespaceResolver = null, CodeGeneratorOptions? options = null)
     {
         string recordName = TypeHelper.ToPascalCase(rec.Name);
@@ -741,7 +744,7 @@ public static partial class CodeGenerator
         bool suppressDecl = options?.SuppressTypeDefinitions != null &&
             (options.SuppressTypeDefinitions.Contains(rec.Name) || options.SuppressTypeDefinitions.Contains(recordName));
 
-        var orderedFields = rec.Fields.OrderBy(f => f.DefaultValue != null ? 1 : 0).ToList();
+        var orderedFields = Fields(rec.Fields).Parameters;
 
         if (!suppressDecl)
         {
@@ -993,7 +996,7 @@ public static partial class CodeGenerator
                         }
                         else
                         {
-                            var orderedFields = v.Fields.OrderBy(f => f.DefaultValue != null ? 1 : 0).ToList();
+                            var orderedFields = Fields(v.Fields).Parameters;
                             var paramDecls = new List<string>();
                             foreach (var f in orderedFields)
                             {
@@ -1105,19 +1108,10 @@ public static partial class CodeGenerator
                             string vName = TypeHelper.ToPascalCase(v.Name);
                             using (cb.Block($"case {i + 1}:"))
                             {
-                                if (v.Fields.Count == 0)
-                                {
-                                    cb.AppendLine($"return new {enumName}.{vName}();");
-                                }
-                                else
-                                {
-                                    var argReads = new List<string>();
-                                    foreach (var f in v.Fields)
-                                    {
-                                        argReads.Add(TypeHelper.ConverterReadExpr(f.Type, "stream", crateNorm, namespaceResolver));
-                                    }
-                                    cb.AppendLine($"return new {enumName}.{vName}({string.Join(", ", argReads)});");
-                                }
+                                string args = Fields(v.Fields).ReadArguments(
+                                    f => TypeHelper.ToPascalCase(f.Name),
+                                    f => TypeHelper.ConverterReadExpr(f.Type, "stream", crateNorm, namespaceResolver));
+                                cb.AppendLine($"return new {enumName}.{vName}({args});");
                             }
                         }
                         using (cb.Block("default:"))
@@ -1149,7 +1143,7 @@ public static partial class CodeGenerator
                             }
                             else
                             {
-                                var orderedFields = v.Fields.OrderBy(f => f.DefaultValue != null ? 1 : 0).ToList();
+                                var orderedFields = Fields(v.Fields).Parameters;
                                 var paramDecls = new List<string>();
                                 foreach (var f in orderedFields)
                                 {
@@ -1178,7 +1172,7 @@ public static partial class CodeGenerator
                             }
                             else
                             {
-                                var orderedFields = v.Fields.OrderBy(f => f.DefaultValue != null ? 1 : 0).ToList();
+                                var orderedFields = Fields(v.Fields).Parameters;
                                 var paramDecls = new List<string>();
                                 foreach (var f in orderedFields)
                                 {
@@ -1294,7 +1288,7 @@ public static partial class CodeGenerator
                                 }
                                 else
                                 {
-                                    var orderedFields = v.Fields.OrderBy(f => f.DefaultValue != null ? 1 : 0).ToList();
+                                    var orderedFields = Fields(v.Fields).Parameters;
                                     foreach (var f in v.Fields)
                                     {
                                         cb.AppendLine($"var _{TypeHelper.ToCamelCase(f.Name).TrimStart('@')} = {TypeHelper.ConverterReadExpr(f.Type, "stream", crateNorm, namespaceResolver)};");
