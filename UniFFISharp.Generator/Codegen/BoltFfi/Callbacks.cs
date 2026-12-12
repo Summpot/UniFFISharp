@@ -94,7 +94,15 @@ internal sealed partial class BoltFfiEmitter
         sb.AppendLine("            *(VTable*)VTablePointer = table;");
         if (!string.IsNullOrEmpty(callback.RegisterSymbol))
         {
-            sb.AppendLine($"            NativeMethods.{callback.RegisterSymbol}(VTablePointer);");
+            sb.AppendLine("            try");
+            sb.AppendLine("            {");
+            sb.AppendLine($"                NativeMethods.{callback.RegisterSymbol}(VTablePointer);");
+            sb.AppendLine("            }");
+            sb.AppendLine("            catch");
+            sb.AppendLine("            {");
+            sb.AppendLine("                Marshal.FreeHGlobal(VTablePointer);");
+            sb.AppendLine("                throw;");
+            sb.AppendLine("            }");
         }
         sb.AppendLine("        }");
         sb.AppendLine();
@@ -108,7 +116,17 @@ internal sealed partial class BoltFfiEmitter
         sb.AppendLine("            ulong id = Handles.Insert(callback);");
         if (!string.IsNullOrEmpty(callback.CreateHandleSymbol))
         {
-            sb.AppendLine($"            return NativeMethods.{callback.CreateHandleSymbol}(id);");
+            // A missing entry point or an unregistered table leaves ownership here.
+            sb.AppendLine("            BoltFFICallbackHandle created = default;");
+            sb.AppendLine("            try");
+            sb.AppendLine("            {");
+            sb.AppendLine($"                created = NativeMethods.{callback.CreateHandleSymbol}(id);");
+            sb.AppendLine("                return created;");
+            sb.AppendLine("            }");
+            sb.AppendLine("            finally");
+            sb.AppendLine("            {");
+            sb.AppendLine("                if (created.IsNull) Handles.Remove(id);");
+            sb.AppendLine("            }");
         }
         else
         {
