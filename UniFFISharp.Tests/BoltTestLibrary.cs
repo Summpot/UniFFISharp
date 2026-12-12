@@ -36,9 +36,10 @@ internal sealed class BoltTestLibrary : IDisposable
     public GeneratorDriver CreateDriver(
         IReadOnlyDictionary<string, string> options,
         CSharpParseOptions? parseOptions = null,
-        bool trackSteps = false)
+        bool trackSteps = false,
+        string? stampSuffix = null)
     {
-        var stamp = new Stamp(Path.Combine(directory.FullName, "target.uniffi.stamp"), LibraryPath);
+        var stamp = new Stamp(Path.Combine(directory.FullName, "target.uniffi.stamp"), LibraryPath + stampSuffix);
         return CSharpGeneratorDriver.Create(
             generators: new[] { new UniFFIGenerator().AsSourceGenerator() },
             additionalTexts: new AdditionalText[] { stamp },
