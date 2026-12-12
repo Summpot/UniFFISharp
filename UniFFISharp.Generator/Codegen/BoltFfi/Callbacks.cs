@@ -144,10 +144,7 @@ internal sealed partial class BoltFfiEmitter
         sb.AppendLine("        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]");
         sb.AppendLine("        private static ulong Clone(ulong handle) => Handles.TryGet(handle, out var callback) ? Handles.Insert(callback) : 0;");
         sb.AppendLine();
-        var matchedImplementations = callbackImplementations?
-            .Where(impl => impl.ImplementedInterfaces.Any(i => i == ifaceName || i.EndsWith("." + ifaceName, StringComparison.Ordinal)))
-            .Select(impl => impl.FullyQualifiedTypeName)
-            .ToArray() ?? Array.Empty<string>();
+        var matchedImplementations = CallbackDispatch.Implementations(callbackImplementations, ifaceName);
 
         foreach (var method in methods) method.EmitBridge(sb, ifaceName, matchedImplementations);
         sb.AppendLine("    }");

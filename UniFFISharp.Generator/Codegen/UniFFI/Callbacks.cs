@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using UniFFISharp.Generator.Metadata;
 
 namespace UniFFISharp.Generator.Codegen;
@@ -17,9 +16,7 @@ public static partial class CodeGenerator
         string cbiName = TypeHelper.ToPascalCase(cbi.Name);
         string init = new NativeSymbols(crateNorm).InitCallback(cbi.Name);
         string ifaceName = $"I{cbiName}";
-        var matchedImplementations = callbackImplementations?
-            .Where(impl => impl.ImplementedInterfaces.Any(i => i == ifaceName || i.EndsWith("." + ifaceName, StringComparison.Ordinal)))
-            .ToList();
+        var matchedImplementations = CallbackDispatch.Implementations(callbackImplementations, ifaceName);
 
         // 1. VTable Struct (UniFFI 0.32 layout: uniffi_free, uniffi_clone first, then method pointers)
         using (cb.Block($"[StructLayout(LayoutKind.Sequential)] public unsafe partial struct UniFfiVTable{cbiName}"))
@@ -154,12 +151,12 @@ public static partial class CodeGenerator
                     cb.AppendLine($"{taskRetType} callbackTask;");
                     using (cb.Block("try"))
                     {
-                        if (matchedImplementations != null && matchedImplementations.Count > 0)
+                        if (matchedImplementations.Length > 0)
                         {
-                            for (int implIdx = 0; implIdx < matchedImplementations.Count; implIdx++)
+                            for (int implIdx = 0; implIdx < matchedImplementations.Length; implIdx++)
                             {
                                 string prefix = implIdx == 0 ? "if" : "else if";
-                                cb.AppendLine($"{prefix} (obj is {matchedImplementations[implIdx].FullyQualifiedTypeName} direct{implIdx})");
+                                cb.AppendLine($"{prefix} (obj is {matchedImplementations[implIdx]} direct{implIdx})");
                                 using (cb.Block(""))
                                 {
                                     cb.AppendLine($"callbackTask = direct{implIdx}.{methodName}({callArgsJoined});");
@@ -382,12 +379,12 @@ public static partial class CodeGenerator
                             cb.AppendLine($"TryDevirtualize_{cbiName}_{i}({devirtArgs});");
                             using (cb.Block("if (!handled)"))
                             {
-                                if (matchedImplementations != null && matchedImplementations.Count > 0)
+                                if (matchedImplementations.Length > 0)
                                 {
-                                    for (int implIdx = 0; implIdx < matchedImplementations.Count; implIdx++)
+                                    for (int implIdx = 0; implIdx < matchedImplementations.Length; implIdx++)
                                     {
                                         string prefix = implIdx == 0 ? "if" : "else if";
-                                        cb.AppendLine($"{prefix} (obj is {matchedImplementations[implIdx].FullyQualifiedTypeName} direct{implIdx}) direct{implIdx}.{methodName}({callArgsJoined});");
+                                        cb.AppendLine($"{prefix} (obj is {matchedImplementations[implIdx]} direct{implIdx}) direct{implIdx}.{methodName}({callArgsJoined});");
                                     }
                                     cb.AppendLine($"else obj.{methodName}({callArgsJoined});");
                                 }
@@ -406,12 +403,12 @@ public static partial class CodeGenerator
                             cb.AppendLine($"TryDevirtualize_{cbiName}_{i}({devirtArgs});");
                             using (cb.Block("if (!handled)"))
                             {
-                                if (matchedImplementations != null && matchedImplementations.Count > 0)
+                                if (matchedImplementations.Length > 0)
                                 {
-                                    for (int implIdx = 0; implIdx < matchedImplementations.Count; implIdx++)
+                                    for (int implIdx = 0; implIdx < matchedImplementations.Length; implIdx++)
                                     {
                                         string prefix = implIdx == 0 ? "if" : "else if";
-                                        cb.AppendLine($"{prefix} (obj is {matchedImplementations[implIdx].FullyQualifiedTypeName} direct{implIdx}) res = direct{implIdx}.{methodName}({callArgsJoined});");
+                                        cb.AppendLine($"{prefix} (obj is {matchedImplementations[implIdx]} direct{implIdx}) res = direct{implIdx}.{methodName}({callArgsJoined});");
                                     }
                                     cb.AppendLine($"else res = obj.{methodName}({callArgsJoined});");
                                 }
