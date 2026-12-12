@@ -38,7 +38,7 @@ public static class BoltFfiMetadataExtractor
         if (LibraryFiles.IsArchive(path))
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            if (ArchiveMetadataExtractor.IsArchive(fs)) return ExtractArchive(fs);
+            if (ArchiveReader.IsArchive(fs)) return ExtractArchive(fs);
         }
         return ExtractAll(File.ReadAllBytes(path));
     }
@@ -53,7 +53,7 @@ public static class BoltFfiMetadataExtractor
             return Array.Empty<BoltFfiMetadataEnvelope>();
         }
 
-        if (ArchiveMetadataExtractor.IsArchive(fileBytes))
+        if (ArchiveReader.IsArchive(fileBytes))
         {
             using var stream = new MemoryStream(fileBytes, false);
             return ExtractArchive(stream);

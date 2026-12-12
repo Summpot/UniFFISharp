@@ -22,6 +22,10 @@ internal readonly struct ElfLayout
         Names = names;
     }
 
+    internal static bool IsElf(ReadOnlySpan<byte> header) =>
+        header.Length >= 4 && header[0] == 0x7F &&
+        header[1] == (byte)'E' && header[2] == (byte)'L' && header[3] == (byte)'F';
+
     internal static bool TryRead(ReadOnlySpan<byte> header, int length, out ElfLayout layout)
     {
         layout = default;

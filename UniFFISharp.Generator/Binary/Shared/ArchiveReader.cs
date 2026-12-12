@@ -25,9 +25,27 @@ internal readonly struct ArchiveMember(Stream stream, long headerOffset, string 
 
 internal sealed class ArchiveReader(Stream stream)
 {
-    internal const int FirstHeader = 8;
+    private static readonly byte[] Magic = Encoding.ASCII.GetBytes("!<arch>\n");
+    internal static int FirstHeader => Magic.Length;
     private const int HeaderSize = 60;
     private readonly byte[] _header = new byte[HeaderSize];
+
+    internal static bool IsArchive(ReadOnlySpan<byte> header) => header.StartsWith(Magic);
+
+    internal static bool IsArchive(Stream stream)
+    {
+        if (stream == null || stream.Length < FirstHeader) return false;
+        long position = stream.Position;
+        var header = new byte[FirstHeader];
+        try
+        {
+            return ReadExactly(stream, header, header.Length) && IsArchive(header);
+        }
+        finally
+        {
+            stream.Position = position;
+        }
+    }
 
     internal IEnumerable<ArchiveMember> Members()
     {

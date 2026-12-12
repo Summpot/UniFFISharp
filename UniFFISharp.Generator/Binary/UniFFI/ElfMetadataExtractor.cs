@@ -12,15 +12,7 @@ namespace UniFFISharp.Generator.PeParser;
 /// </summary>
 public static class ElfMetadataExtractor
 {
-    public static bool IsElf(byte[] data)
-    {
-        return data != null &&
-               data.Length >= 4 &&
-               data[0] == 0x7F &&
-               data[1] == (byte)'E' &&
-               data[2] == (byte)'L' &&
-               data[3] == (byte)'F';
-    }
+    public static bool IsElf(byte[] data) => ElfLayout.IsElf(data);
 
     public static ComponentInterface? Extract(string filePath)
     {

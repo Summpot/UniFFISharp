@@ -8,6 +8,7 @@ using UniFFISharp.Generator.Arbitration;
 using UniFFISharp.Generator.Codegen;
 using UniFFISharp.Generator.Metadata;
 using UniFFISharp.Generator.Metadata.BoltFfi;
+using UniFFISharp.Generator.PeParser;
 using Xunit;
 
 namespace UniFFISharp.Tests;
@@ -19,6 +20,14 @@ public class GeneratorBoundaryTests
 
     [Fact]
     public void BoltFfiMetadataCompilesIndependently() => Compile(typeof(BoltFfiMetadataEnvelope), "BoltFFI");
+
+    [Fact]
+    public void UniFfiBinaryReaderNeedsOnlyItsOwnMetadata() =>
+        Compile(typeof(PeMetadataExtractor), "UniFFI", "Binary.Shared", "Binary.UniFFI");
+
+    [Fact]
+    public void BoltFfiBinaryReaderNeedsOnlyItsOwnMetadata() =>
+        Compile(typeof(BoltFfiMetadataExtractor), "BoltFFI", "Binary.Shared", "Binary.BoltFFI");
 
     [Fact]
     public void EngineSelectionNeedsOnlyMetadataAndNamingRules() =>
@@ -56,6 +65,17 @@ public class GeneratorBoundaryTests
         // The public generation options expose Roslyn's LanguageVersion.
         if (layers.Contains("Codegen"))
             isolated = isolated.AddReferences(MetadataReference.CreateFromFile(typeof(LanguageVersion).Assembly.Location));
+        if (layers.Contains("Binary.Shared"))
+        {
+            // Use the analyzer's own parser assemblies, even on hosts that preload another version.
+            var analyzer = entry.Assembly;
+            foreach (string parser in analyzer.GetManifestResourceNames().Where(n =>
+                n.StartsWith("AsmResolver.", StringComparison.Ordinal) && n.EndsWith(".dll", StringComparison.Ordinal)))
+            {
+                using var stream = analyzer.GetManifestResourceStream(parser)!;
+                isolated = isolated.AddReferences(MetadataReference.CreateFromStream(stream));
+            }
+        }
         Assert.NotNull(isolated.GetTypeByMetadataName(entry.FullName!));
         GeneratedBindings.AssertCompiles(isolated);
     }

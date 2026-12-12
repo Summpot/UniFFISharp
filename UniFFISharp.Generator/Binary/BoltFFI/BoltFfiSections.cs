@@ -11,7 +11,7 @@ internal static class BoltFfiSections
     internal static byte[]? Find(ObjectImage image, byte[] header)
     {
         if (image.Size < 20) return null;
-        if (ElfMetadataExtractor.IsElf(header)) return image.Size >= 64 ? Elf(image, header) : null;
+        if (ElfLayout.IsElf(header)) return image.Size >= 64 ? Elf(image, header) : null;
         if (MachOCommands.IsThin(header)) return MachO(image, header);
         if (MachOCommands.IsFat(header))
         {

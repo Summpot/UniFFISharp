@@ -12,38 +12,15 @@ namespace UniFFISharp.Generator.PeParser;
 /// </summary>
 public static class ArchiveMetadataExtractor
 {
-    private static readonly byte[] ArchiveMagic = Encoding.ASCII.GetBytes("!<arch>\n");
-
     /// <summary>
     /// Maximum allowed symbols or members in an archive linker member to prevent excessive memory allocation.
     /// Default is 1,000,000.
     /// </summary>
     public static int MaxArchiveSymbols { get; set; } = 1_000_000;
 
-    public static bool IsArchive(byte[] data)
-    {
-        if (data == null || data.Length < 8) return false;
-        for (int i = 0; i < 8; i++)
-        {
-            if (data[i] != ArchiveMagic[i]) return false;
-        }
-        return true;
-    }
+    public static bool IsArchive(byte[] data) => ArchiveReader.IsArchive(data);
 
-    public static bool IsArchive(Stream stream)
-    {
-        if (stream == null || stream.Length < 8) return false;
-        long origPos = stream.Position;
-        byte[] magic = new byte[8];
-        try
-        {
-            return ArchiveReader.ReadExactly(stream, magic, magic.Length) && IsArchive(magic);
-        }
-        finally
-        {
-            stream.Position = origPos;
-        }
-    }
+    public static bool IsArchive(Stream stream) => ArchiveReader.IsArchive(stream);
 
     public static ComponentInterface? Extract(string filePath)
     {
@@ -72,7 +49,7 @@ public static class ArchiveMetadataExtractor
 
     public static IReadOnlyList<ComponentInterface> ExtractAll(byte[] fileBytes)
     {
-        if (fileBytes == null || fileBytes.Length < 8) return Array.Empty<ComponentInterface>();
+        if (fileBytes == null || fileBytes.Length < ArchiveReader.FirstHeader) return Array.Empty<ComponentInterface>();
         using var ms = new MemoryStream(fileBytes, false);
         return ExtractAll(ms);
     }
