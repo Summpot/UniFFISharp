@@ -217,6 +217,69 @@ public class BindingOutputTests
         });
     }
 
+    private void AddSnakeCaseNames()
+    {
+        AddShape();
+        component.Enums[0].Name = "shape_kind";
+        component.Records.Add(new RecordMetadata { Name = "map_point" });
+        envelope.Bindings.Native!.Decls[0].Record!.Name.Parts.Insert(0, "map");
+        envelope.Bindings.Native.Decls[3].Function!.ReturnType!.CustomTypeName = "MapPoint";
+    }
+
+    [Fact]
+    public void PreferUniAvoidsDuplicateDeclarationsWithTheSameManagedName()
+    {
+        AddSnakeCaseNames();
+        Emit("PreferUniFFI");
+        var assembly = GeneratedBindings.Compile(Uni, Bolt);
+        var point = assembly.GetType("Geometry.Core.MapPoint", true);
+        var methods = assembly.GetType("Geometry.Core.GeometryCoreMethods", true)!;
+        Assert.Equal(point, methods.GetMethod("CreatePoint")!.ReturnType);
+        Assert.Contains("public enum ShapeKind", Uni);
+        Assert.DoesNotContain("public enum ShapeKind", Bolt);
+    }
+
+    [Fact]
+    public void ErrorReportsEachManagedTypeCollisionOnce()
+    {
+        AddSnakeCaseNames();
+        Emit("Error");
+        Assert.Collection(diagnostics,
+            d => Assert.Contains("'MapPoint'", d.GetMessage()),
+            d => Assert.Contains("'ShapeKind'", d.GetMessage()));
+        Assert.All(diagnostics, d => Assert.Equal("UFFI0020", d.Id));
+    }
+
+    [Theory]
+    [InlineData("PreferUniFFI")]
+    [InlineData("Error")]
+    public void NamesThatMatchOnlyAfterNormalizationCanRemainInDifferentNamespaces(string preference)
+    {
+        AddSnakeCaseNames();
+        Emit(preference, root: "my_sdk");
+        Assert.Empty(diagnostics);
+        var assembly = GeneratedBindings.Compile(Uni, Bolt);
+        foreach (string name in new[] { "MapPoint", "ShapeKind" })
+        {
+            Assert.NotNull(assembly.GetType($"MySdk.{name}"));
+            Assert.NotNull(assembly.GetType($"my_sdk.{name}"));
+        }
+    }
+
+    [Theory]
+    [InlineData("Auto")]
+    [InlineData("PreferBoltFFI")]
+    public void PreserveExplicitBoltTagsWhenTheFlatEnumMatchesOnlyByManagedName(string preference)
+    {
+        AddSnakeCaseNames();
+        envelope.Bindings.Native!.Decls[1].Enum!.Variants[1].Discriminant = 42;
+        Emit(preference);
+        var assembly = GeneratedBindings.Compile(Uni, Bolt);
+        var kind = assembly.GetType("Geometry.Core.ShapeKind", true)!;
+        Assert.Equal(42, kind.GetField("Square")!.GetRawConstantValue());
+        Assert.Contains("case ShapeKind.Square: stream.WriteInt32(2);", Uni);
+    }
+
     [Fact]
     public void UniOwnsFlatEnumAndItsOneBasedWireTagsEvenWhenBoltIsPreferred()
     {

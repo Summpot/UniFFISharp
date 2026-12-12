@@ -76,7 +76,8 @@ internal sealed class BindingOutput
             string ns = crates.Resolve(crate);
             if (component != null && Names.Equals(ns, target))
             {
-                (declarations, var suppress) = types.ForSharedNamespace(crate, ns, component, declarations, crates.ErrorEnums);
+                (declarations, var suppress) = types.ForSharedNamespace(crate, ns, component, declarations,
+                    crates.ErrorEnums, sameDeclarationNamespace: target == crates.ResolveReference(crate));
                 if (suppress != null)
                 {
                     var uni = options.Clone();

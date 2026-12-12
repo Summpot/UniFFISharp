@@ -22,40 +22,56 @@ internal sealed class TypeBindings(GeneratorSettings settings, Action<string, st
     // Filter into a new list only when needed. Input envelopes can be reused.
     internal (IReadOnlyList<BoltFfiDecl> BoltFFI, HashSet<string>? SuppressUniFFI) ForSharedNamespace(
         string crate, string ns, ComponentInterface component, IReadOnlyList<BoltFfiDecl> declarations,
-        HashSet<string> errorEnums)
+        HashSet<string> errorEnums, bool sameDeclarationNamespace)
     {
+        if (!settings.ReportCollisions && settings.PreferredEngine != InteropEngine.UniFFI)
+            return PreferBoltTypes(component, declarations, errorEnums);
+
+        // Preserve legacy metadata matches. Only a type with the exact same
+        // emitted C# name and namespace can create an additional collision.
+        var raw = new HashSet<string>(CrateMap.TypeNames(component, includeErrors: settings.ReportCollisions), Names);
+        var managed = sameDeclarationNamespace
+            ? new HashSet<string>(raw.Select(BindingNames.ToPascalCase), StringComparer.Ordinal)
+            : null;
+        bool Matches(string name, bool isType) => raw.Contains(name) || (isType && managed?.Contains(name) == true);
+
         if (settings.ReportCollisions)
         {
-            var uni = new HashSet<string>(CrateMap.TypeNames(component), Names);
-            var bolt = DeclaredNames(declarations);
-            bolt.Add(BindingNames.MethodsClass(BindingNames.ToPascalCase(crate)));
-            foreach (var name in bolt)
-                if (uni.Contains(name)) reportCollision(name, ns);
-            return (declarations, null);
-        }
-
-        if (settings.PreferredEngine == InteropEngine.UniFFI)
-        {
-            var owned = new HashSet<string>(CrateMap.TypeNames(component, includeErrors: false), Names);
-            if (owned.Count != 0)
-                declarations = declarations.Where(Keep).ToList();
+            var seen = new HashSet<string>(Names);
+            foreach (var decl in declarations) Report(decl.DeclName, IsType(decl));
+            Report(BindingNames.MethodsClass(BindingNames.ToPascalCase(crate)), true);
             return (declarations, null);
 
-            bool Keep(BoltFfiDecl decl)
+            void Report(string name, bool isType)
             {
-                string name = decl.DeclName;
-                if (!owned.Contains(name)) return true;
-                if (IsType(decl)) return false;
-
-                // Members live on the methods class. Restore an unrelated member
-                // without reintroducing a previously suppressed duplicate export.
-                string member = BindingNames.WithAsyncSuffix(name, decl.Function?.IsAsync == true);
-                return !component.Functions.Any(f => Names.Equals(BindingNames.UniFfiMethod(f.Name, f.IsAsync), member));
+                if (name.Length != 0 && Matches(name, isType) && seen.Add(name)) reportCollision(name, ns);
             }
         }
 
-        // UniFFI owns one-based flat enums and the exception hierarchy. Keep BoltFFI
-        // decoders for errors and its tagged union declarations for data enums.
+        if (raw.Count != 0)
+            declarations = declarations.Where(Keep).ToList();
+        return (declarations, null);
+
+        bool Keep(BoltFfiDecl decl)
+        {
+            string name = decl.DeclName;
+            bool isType = IsType(decl);
+            if (!Matches(name, isType)) return true;
+            if (isType) return false;
+
+            // Members live on the methods class. Restore an unrelated member
+            // without reintroducing a previously suppressed duplicate export.
+            string member = BindingNames.WithAsyncSuffix(name, decl.Function?.IsAsync == true);
+            return !component.Functions.Any(f => Names.Equals(BindingNames.UniFfiMethod(f.Name, f.IsAsync), member));
+        }
+    }
+
+    private static (IReadOnlyList<BoltFfiDecl>, HashSet<string>) PreferBoltTypes(
+        ComponentInterface component, IReadOnlyList<BoltFfiDecl> declarations, HashSet<string> errorEnums)
+    {
+        // Match flat enums by metadata name. For a managed-only match, existing
+        // consumers rely on BoltFFI discriminants. UniFFI still converts its own
+        // one-based wire tags. Error decoders extend the UniFFI hierarchy.
         var flat = new HashSet<string>(component.Enums.Where(e => e.IsFlat).Select(e => e.Name), Names);
         if (flat.Count != 0)
             declarations = declarations.Where(d => d.Kind != BoltFfiDeclKind.Enum || !flat.Contains(d.DeclName)).ToList();
