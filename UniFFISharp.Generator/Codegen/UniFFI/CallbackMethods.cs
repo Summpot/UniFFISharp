@@ -20,7 +20,7 @@ public static partial class CodeGenerator
             var arguments = new List<string>();
             foreach (var input in method.Inputs)
             {
-                string argument = TypeHelper.ToCamelCase(input.Name);
+                string argument = CallbackDispatch.Argument(arguments.Count);
                 if (!TypeHelper.IsFfiPrimitive(input.Type))
                 {
                     string lift = $"{Converter(input.Type)}.Lift({argument})";
@@ -69,12 +69,13 @@ public static partial class CodeGenerator
         internal void EmitSync(CallbackSlot slot)
         {
             var m = slot.Method;
-            var hook = new List<string> { $"{BindingNames.CallbackInterface(callback)} target" };
-            foreach (var input in m.Inputs)
-                hook.Add($"{ManagedType(input.Type)} {TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(input.Name))}");
-            if (m.ReturnType != null) hook.Add($"ref {ManagedType(m.ReturnType)} result");
-            hook.Add("ref bool handled");
-            cb.AppendLine($"static partial void TryDevirtualize_{slot.Id}({string.Join(", ", hook)});");
+            var names = ParameterNames.For(m.Inputs, static input => input.Name);
+            var inputs = new List<string>();
+            for (int i = 0; i < m.Inputs.Count; i++)
+                inputs.Add($"{ManagedType(m.Inputs[i].Type)} {names[i]}");
+            string hook = CallbackDispatch.HookParameters(BindingNames.CallbackInterface(callback),
+                string.Join(", ", inputs), m.ReturnType == null ? null : ManagedType(m.ReturnType), names);
+            cb.AppendLine($"static partial void TryDevirtualize_{slot.Id}({hook});");
             cb.AppendLine();
 
             using (slot.BeginImplementation(cb))

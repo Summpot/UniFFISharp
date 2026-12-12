@@ -32,8 +32,8 @@ public static partial class CodeGenerator
             }
 
             Add("ulong", "uniffiHandle");
-            foreach (var input in method.Inputs)
-                Add(TypeHelper.ToFfiType(input.Type), TypeHelper.ToCamelCase(input.Name));
+            for (int i = 0; i < method.Inputs.Count; i++)
+                Add(TypeHelper.ToFfiType(method.Inputs[i].Type), CallbackDispatch.Argument(i));
             if (method.IsAsync)
             {
                 Add("IntPtr", "uniffiFutureCallback");

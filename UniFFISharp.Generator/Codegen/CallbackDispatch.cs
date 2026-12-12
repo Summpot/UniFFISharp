@@ -8,6 +8,19 @@ namespace UniFFISharp.Generator.Codegen;
 // Keep direct dispatch candidates in declaration order for both callback ABIs.
 internal readonly struct CallbackDispatch(IReadOnlyList<CallbackImplementationInfo>? candidates, string targetNamespace)
 {
+    // Only the public interface and partial hook expose named inputs. Private
+    // Cdecl bridges can use the slot index without reserving any user names.
+    internal static string Argument(int index) => $"__arg{index}";
+
+    internal static string HookParameters(string contract, string inputs, string? resultType, ParameterNames names)
+    {
+        var parameters = new List<string> { $"{contract} {names.Generated("target")}" };
+        if (inputs.Length > 0) parameters.Add(inputs);
+        if (resultType != null) parameters.Add($"ref {resultType} {names.Generated("result")}");
+        parameters.Add($"ref bool {names.Generated("handled")}");
+        return string.Join(", ", parameters);
+    }
+
     internal readonly struct Target(string typeName, bool isSealed, int index)
     {
         internal string TypeName { get; } = typeName;
