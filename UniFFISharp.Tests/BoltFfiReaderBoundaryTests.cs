@@ -48,6 +48,36 @@ public class BoltFfiReaderBoundaryTests
     }
 
     [Fact]
+    public void APositiveCapacityLimitsEveryReadBeforeTheFirstByte()
+    {
+        var buffer = FfiBuf.FromBytes([65, 66, 67]);
+        try
+        {
+            // The backing allocation is deliberately large enough even on
+            // the old reader. Only the advertised capacity is inconsistent.
+            buffer.cap = 3;
+            Assert.Throws<EndOfStreamException>(() => new WireReader(buffer).Length);
+            Assert.Throws<EndOfStreamException>(() => buffer.ReadString());
+            Assert.Throws<EndOfStreamException>(() => buffer.ToArray());
+        }
+        finally { FfiBuf.Free(ref buffer); }
+    }
+
+    [Fact]
+    public unsafe void AViewWithoutCapacityKeepsTheExistingPointerAndLengthContract()
+    {
+        byte* data = stackalloc byte[5] { 1, 0, 0, 0, 65 };
+        var view = new FfiBuf { ptr = (nint)data, len = 5 };
+        Assert.Equal("A", view.ReadString());
+        Assert.Equal(new byte[] { 65 }, view.ToArray());
+        Assert.Equal("A", new WireReader(view).ReadString());
+        view.len = (nuint)int.MaxValue + 1;
+        Assert.Throws<OverflowException>(() => new WireReader(view).Length);
+        view.ptr = 0;
+        Assert.Equal(0, new WireReader(view).Length);
+    }
+
+    [Fact]
     public void PayloadIsLimitedByDeclaredLengthEvenWhenTheAllocationIsLarger()
     {
         var buffer = FfiBuf.FromBytes([65, 66, 67, 68]);

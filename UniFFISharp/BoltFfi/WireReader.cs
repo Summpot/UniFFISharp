@@ -17,7 +17,18 @@ public unsafe ref struct WireReader
     private int position;
 
     public WireReader(FfiBuf buf)
-        : this(buf.ptr == 0 ? default : new ReadOnlySpan<byte>((void*)buf.ptr, checked((int)buf.len))) { }
+        : this(BufferSpan(buf)) { }
+
+    private static ReadOnlySpan<byte> BufferSpan(FfiBuf buf)
+    {
+        if (buf.ptr == 0) return default;
+        int length = checked((int)buf.len);
+        // Callers can also supply a borrowed pointer and length with no
+        // capacity. Never read past a capacity that was supplied.
+        if (buf.cap != 0 && buf.len > buf.cap)
+            ThrowCorruptWireBuffer($"Corrupt wire buffer: length {buf.len} exceeds capacity {buf.cap}");
+        return new ReadOnlySpan<byte>((void*)buf.ptr, length);
+    }
 
     public WireReader(ReadOnlySpan<byte> span)
     {
