@@ -65,6 +65,24 @@ public class MetadataAggregatorTests
         Assert.Equal("umbrella", MetadataAggregator.GetCrateName(new NamespaceMetadata { CrateName = "umbrella" }));
     }
 
+    [Fact]
+    public void FirstDiscoveredCrateAndFirstNonEmptyCrateRetainTheirDistinctRoles()
+    {
+        var agg = new MetadataAggregator();
+        agg.AddItem(new NamespaceMetadata { CrateName = "umbrella", Name = "umbrella" });
+        agg.AddItem(new FnMetadata { ModulePath = "client-api::nested::api", Name = "login" });
+        agg.AddItem(new RecordMetadata { ModulePath = "CLIENT_API", Name = "Session" });
+
+        Assert.Equal("umbrella", agg.ComponentInterface.CrateName);
+        var emitted = Assert.Single(agg.BuildAll());
+        Assert.Same(emitted, agg.Build());
+        Assert.Equal("client_api", emitted.CrateName);
+        Assert.Single(emitted.Functions);
+        Assert.Single(emitted.Records);
+        Assert.Same(agg.DiscoveredSymbols, emitted.DiscoveredSymbols);
+        Assert.Same(agg.AllExports, emitted.AllExports);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

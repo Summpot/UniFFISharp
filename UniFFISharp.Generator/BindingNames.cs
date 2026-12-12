@@ -10,6 +10,12 @@ internal static class BindingNames
 {
     internal static string NormalizeCrate(string crate) => crate.Replace('-', '_');
 
+    internal static string CrateFromModulePath(string path)
+    {
+        int separator = path.IndexOf("::", StringComparison.Ordinal);
+        return NormalizeCrate(separator < 0 ? path : path.Substring(0, separator));
+    }
+
     internal static string MethodsClass(string pascalCrate) => pascalCrate + "Methods";
 
     internal static string CallbackInterface(string pascalName) => "I" + pascalName.TrimStart('@');

@@ -81,9 +81,7 @@ public static class TypeHelper
         if (string.IsNullOrEmpty(currentCrate) || string.IsNullOrEmpty(type.ModulePath))
             return string.Empty;
 
-        int idx = type.ModulePath.IndexOf("::", StringComparison.Ordinal);
-        string cratePart = idx >= 0 ? type.ModulePath.Substring(0, idx) : type.ModulePath;
-        string crate = BindingNames.NormalizeCrate(cratePart);
+        string crate = BindingNames.CrateFromModulePath(type.ModulePath);
         string curr = BindingNames.NormalizeCrate(currentCrate!);
         if (!string.Equals(crate, curr, StringComparison.OrdinalIgnoreCase))
         {
