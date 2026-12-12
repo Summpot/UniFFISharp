@@ -126,8 +126,8 @@ participate in selection. The generator uses the selected engine's future
 protocol. Method preferences on partial declarations take priority over
 type and project preferences during selection.
 
-[TypeBindings](UniFFISharp.Generator/Pipeline/TypeBindings.cs) assigns
-shared types separately from [method selection](UniFFISharp.Generator/Pipeline/MethodBindings.cs).
+[TypeBindings](UniFFISharp.Generator/Pipeline/Bindings/TypeBindings.cs) assigns
+shared types separately from [method selection](UniFFISharp.Generator/Pipeline/Bindings/MethodBindings.cs).
 When compatible records or data enums share a managed declaration,
 each engine retains its own wire field order and variant tags.
 `PreferUniFFI` keeps independent method generation for the two engines.

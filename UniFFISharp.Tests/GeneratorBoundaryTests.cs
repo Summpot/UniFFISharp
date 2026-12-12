@@ -16,38 +16,39 @@ namespace UniFFISharp.Tests;
 public class GeneratorBoundaryTests
 {
     [Fact]
-    public void UniFfiMetadataCompilesIndependently() => Compile(typeof(MetadataReader), "UniFFI");
+    public void UniFfiMetadataCompilesIndependently() => Compile(typeof(MetadataReader), "Metadata/UniFFI");
 
     [Fact]
-    public void BoltFfiMetadataCompilesIndependently() => Compile(typeof(BoltFfiMetadataEnvelope), "BoltFFI");
+    public void BoltFfiMetadataCompilesIndependently() => Compile(typeof(BoltFfiMetadataEnvelope), "Metadata/BoltFFI");
 
     [Fact]
     public void UniFfiBinaryReaderNeedsOnlyItsOwnMetadata() =>
-        Compile(typeof(PeMetadataExtractor), "UniFFI", "Binary.Shared", "Binary.UniFFI");
+        Compile(typeof(PeMetadataExtractor), "Metadata/UniFFI", "Binary/Shared", "Binary/UniFFI");
 
     [Fact]
     public void BoltFfiBinaryReaderNeedsOnlyItsOwnMetadata() =>
-        Compile(typeof(BoltFfiMetadataExtractor), "BoltFFI", "Binary.Shared", "Binary.BoltFFI");
+        Compile(typeof(BoltFfiMetadataExtractor), "Metadata/BoltFFI", "Binary/Shared", "Binary/BoltFFI");
 
     [Fact]
     public void EngineSelectionNeedsOnlyMetadataAndNamingRules() =>
-        Compile(typeof(InteropArbitrator), "UniFFI", "BoltFFI", "Arbitration");
+        Compile(typeof(InteropArbitrator), "Metadata/UniFFI", "Metadata/BoltFFI", "Arbitration");
 
     [Fact]
     public void UniFfiEmitterNeedsOnlyItsOwnMetadataAndSharedContracts() =>
-        Compile(typeof(CodeGenerator), "UniFFI", "Arbitration.Models", "Codegen", "UniFFIEmitter");
+        Compile(typeof(CodeGenerator), "Metadata/UniFFI", "Codegen/Shared", "Codegen/UniFFI");
 
     [Fact]
     public void BoltFfiEmitterNeedsOnlyItsOwnMetadataAndSharedContracts() =>
-        Compile(typeof(BoltFfiCodeGenerator), "BoltFFI", "Arbitration.Models", "Codegen", "BoltFFIEmitter");
+        Compile(typeof(BoltFfiCodeGenerator), "Metadata/BoltFFI", "Codegen/Shared", "Codegen/BoltFFI");
 
     private static void Compile(Type entry, params string[] layers)
     {
         var tests = typeof(GeneratorBoundaryTests).Assembly;
         var files = tests.GetManifestResourceNames();
-        var sources = layers.Prepend("Shared").SelectMany(layer =>
+        var sources = layers.Prepend("Metadata/Shared").SelectMany(layer =>
         {
-            var group = files.Where(name => name.StartsWith($"Boundary.{layer}.", StringComparison.Ordinal)).ToArray();
+            var group = files.Where(name =>
+                name.Replace('\\', '/').StartsWith($"Boundary/{layer}/", StringComparison.Ordinal)).ToArray();
             Assert.NotEmpty(group);
             return group;
         }).Select(name =>
@@ -63,9 +64,9 @@ public class GeneratorBoundaryTests
         var isolated = compilation.WithReferences(compilation.References.Where(reference =>
             Path.GetDirectoryName(reference.Display) == platform));
         // The public generation options expose Roslyn's LanguageVersion.
-        if (layers.Contains("Codegen"))
+        if (layers.Contains("Codegen/Shared"))
             isolated = isolated.AddReferences(MetadataReference.CreateFromFile(typeof(LanguageVersion).Assembly.Location));
-        if (layers.Contains("Binary.Shared"))
+        if (layers.Contains("Binary/Shared"))
         {
             // Use the analyzer's own parser assemblies, even on hosts that preload another version.
             var analyzer = entry.Assembly;

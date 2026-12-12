@@ -12,31 +12,16 @@
     <EmbeddedResource Include="..\UniFFISharp\build\UniFFISharp.props" LogicalName="UniFFISharp.props" />
   </ItemGroup>
 
-  <!-- Boundary tests compile each reader, the arbitration rules and each emitter in isolation. -->
+  <!-- Mirror source paths in boundary tests without a per-file list. -->
   <ItemGroup>
-    <EmbeddedResource Include="..\UniFFISharp.Generator\Metadata\Shared\**\*.cs"
-                      LogicalName="Boundary.Shared.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="..\UniFFISharp.Generator\Metadata\UniFFI\**\*.cs"
-                      LogicalName="Boundary.UniFFI.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="..\UniFFISharp.Generator\Metadata\BoltFFI\**\*.cs"
-                      LogicalName="Boundary.BoltFFI.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="..\UniFFISharp.Generator\Binary\Shared\**\*.cs"
-                      LogicalName="Boundary.Binary.Shared.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="..\UniFFISharp.Generator\Binary\UniFFI\**\*.cs"
-                      LogicalName="Boundary.Binary.UniFFI.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="..\UniFFISharp.Generator\Binary\BoltFFI\**\*.cs"
-                      LogicalName="Boundary.Binary.BoltFFI.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="..\UniFFISharp.Generator\Arbitration\ArbitrationModels.cs"
-                      LogicalName="Boundary.Arbitration.Models.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\UniFFISharp.Generator\Metadata\**\*.cs"
+                      LogicalName="Boundary/Metadata/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\UniFFISharp.Generator\Binary\**\*.cs"
+                      LogicalName="Boundary/Binary/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\UniFFISharp.Generator\Arbitration\**\*.cs"
-                      Exclude="..\UniFFISharp.Generator\Arbitration\ArbitrationModels.cs"
-                      LogicalName="Boundary.Arbitration.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="..\UniFFISharp.Generator\Codegen\Shared\**\*.cs"
-                      LogicalName="Boundary.Codegen.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="..\UniFFISharp.Generator\Codegen\UniFFI\**\*.cs"
-                      LogicalName="Boundary.UniFFIEmitter.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="..\UniFFISharp.Generator\Codegen\BoltFFI\**\*.cs"
-                      LogicalName="Boundary.BoltFFIEmitter.%(RecursiveDir)%(Filename)%(Extension)" />
+                      LogicalName="Boundary/Arbitration/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\UniFFISharp.Generator\Codegen\**\*.cs"
+                      LogicalName="Boundary/Codegen/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
