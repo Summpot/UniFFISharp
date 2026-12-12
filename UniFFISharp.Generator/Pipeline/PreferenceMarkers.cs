@@ -1,6 +1,9 @@
+using System;
 using System.Collections.Immutable;
 using System.Text;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 using UniFFISharp.Generator.Arbitration;
 
@@ -8,8 +11,29 @@ namespace UniFFISharp.Generator;
 
 internal static class PreferenceMarkers
 {
-    private const string Uni = "Prefer" + nameof(InteropEngine.UniFFI);
-    private const string Bolt = "Prefer" + nameof(InteropEngine.BoltFFI);
+    private const string Prefix = "Prefer";
+    private const string Uni = Prefix + nameof(InteropEngine.UniFFI);
+    private const string Bolt = Prefix + nameof(InteropEngine.BoltFFI);
+
+    internal static bool IsCandidate(ClassDeclarationSyntax type)
+    {
+        if (type.AttributeLists.Count == 0) return false;
+        // A methods class can use an alias from a global using in another file.
+        if (type.Modifiers.Any(SyntaxKind.PartialKeyword)) return true;
+
+        foreach (var list in type.AttributeLists)
+        {
+            foreach (var attribute in list.Attributes)
+            {
+                if (SyntaxNames.Identifier(attribute.Name) is string name &&
+                    (name.IndexOf(Prefix, StringComparison.Ordinal) >= 0 ||
+                     name.StartsWith(nameof(InteropEngine.UniFFI), StringComparison.Ordinal) ||
+                     name.StartsWith(nameof(InteropEngine.BoltFFI), StringComparison.Ordinal)))
+                    return true;
+            }
+        }
+        return false;
+    }
 
     // Make the markers available to semantic analysis even without a runtime reference.
     internal static void Emit(IncrementalGeneratorPostInitializationContext context)

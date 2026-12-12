@@ -14,8 +14,8 @@ internal static class UserDeclarations
     internal static IncrementalValueProvider<UserSyntaxSnapshot> Create(SyntaxValueProvider syntax) =>
         syntax
             .CreateSyntaxProvider(
-                predicate: static (node, _) => IsCandidatePartialSyntax(node),
-                transform: static (ctx, ct) => ExtractPartialDeclaration(ctx, ct))
+                predicate: static (node, _) => IsCandidate(node),
+                transform: static (ctx, ct) => Read(ctx, ct))
             .Where(static item => item != null)
             .Collect()
             .Select(static (items, _) =>
@@ -38,61 +38,13 @@ internal static class UserDeclarations
                     new EquatableArray<CallbackImplementationInfo>(callbackImpls.ToArray()));
             });
 
-    private static string? GetSimpleNameText(TypeSyntax type) => type switch
+    private static bool IsCandidate(SyntaxNode node) => node switch
     {
-        IdentifierNameSyntax id => id.Identifier.ValueText,
-        QualifiedNameSyntax q => q.Right.Identifier.ValueText,
-        GenericNameSyntax g => g.Identifier.ValueText,
-        AliasQualifiedNameSyntax a => a.Name.Identifier.ValueText,
-        _ => null
+        MethodDeclarationSyntax method => method.Modifiers.Any(SyntaxKind.PartialKeyword) &&
+                                          method.Body == null && method.ExpressionBody == null,
+        ClassDeclarationSyntax type => PreferenceMarkers.IsCandidate(type) || CallbackCandidates.IsCandidate(type),
+        _ => false
     };
-
-    private static bool IsCandidatePartialSyntax(SyntaxNode node)
-    {
-        if (node is MethodDeclarationSyntax m)
-        {
-            return m.Modifiers.Any(SyntaxKind.PartialKeyword) &&
-                   m.Body == null &&
-                   m.ExpressionBody == null;
-        }
-        if (node is ClassDeclarationSyntax c)
-        {
-            if (c.AttributeLists.Count > 0)
-            {
-                // A partial methods class can use a marker through an alias,
-                // including a global using in another file. Bind it by symbol.
-                if (c.Modifiers.Any(SyntaxKind.PartialKeyword)) return true;
-
-                foreach (var attrList in c.AttributeLists)
-                {
-                    foreach (var attr in attrList.Attributes)
-                    {
-                        string? name = GetSimpleNameText(attr.Name);
-                        if (name != null &&
-                            (name.IndexOf("Prefer", StringComparison.Ordinal) >= 0 ||
-                             name.StartsWith("UniFFI", StringComparison.Ordinal) ||
-                             name.StartsWith("BoltFFI", StringComparison.Ordinal)))
-                        {
-                            return true;
-                        }
-                    }
-                }
-            }
-
-            if (c.BaseList != null && c.BaseList.Types.Count > 0)
-            {
-                foreach (var baseType in c.BaseList.Types)
-                {
-                    string? simpleName = GetSimpleNameText(baseType.Type);
-                    if (simpleName != null && simpleName.Length >= 2 && simpleName[0] == 'I' && char.IsUpper(simpleName[1]))
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
-    }
 
     private static bool IsSuppressGCTransitionAttribute(AttributeData attr)
     {
@@ -104,7 +56,7 @@ internal static class UserDeclarations
     private static string NamespaceOf(ISymbol symbol) =>
         symbol.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : string.Empty;
 
-    private static object? ExtractPartialDeclaration(GeneratorSyntaxContext ctx, CancellationToken ct)
+    private static object? Read(GeneratorSyntaxContext ctx, CancellationToken ct)
     {
         if (ctx.Node is MethodDeclarationSyntax methodDecl)
         {

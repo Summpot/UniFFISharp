@@ -11,6 +11,18 @@ namespace UniFFISharp.Generator;
 
 internal static class CallbackCandidates
 {
+    internal static bool IsCandidate(ClassDeclarationSyntax type)
+    {
+        if (type.BaseList == null) return false;
+        foreach (var baseType in type.BaseList.Types)
+        {
+            if (SyntaxNames.Identifier(baseType.Type) is { Length: >= 2 } name &&
+                name[0] == 'I' && char.IsUpper(name[1]))
+                return true;
+        }
+        return false;
+    }
+
     internal static CallbackImplementationInfo? Read(SemanticModel model, ClassDeclarationSyntax declaration,
         INamedTypeSymbol symbol, CancellationToken ct)
     {
