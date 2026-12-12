@@ -33,7 +33,19 @@ internal sealed partial class BoltFfiEmitter
         Fields(variant.PayloadFields).ReadArguments(
             f => FieldParameterName(f, owner), f => WireReadExpr(f.Type));
 
-    // Inline the checked fill loop in the generated type to avoid a delegate per element.
+    private static string WriterParameter(bool byRef) => byRef ? "ref ValueWireWriter writer" : "WireWriter writer";
+
+    private void EmitFieldWrites(StringBuilder sb, List<BoltFfiFieldDecl> fields, string indent,
+        bool byRef, string prefix = "")
+    {
+        foreach (var field in fields)
+        {
+            string member = prefix + ToPascal(field.Name);
+            sb.AppendLine($"{indent}{WireWriteStatement(field.Type, member, isValueWriter: byRef)};");
+        }
+    }
+
+    // Inline the checked fill loop so the generated code avoids per-element delegate calls.
     private static void EmitListDecoder(StringBuilder sb, string typeName, bool direct = false)
     {
         sb.AppendLine("        [global::System.Runtime.CompilerServices.SkipLocalsInit]");
