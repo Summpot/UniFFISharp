@@ -1,10 +1,8 @@
 using System;
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace UniFFISharp.BoltFfi;
 
@@ -74,89 +72,50 @@ public unsafe ref struct ValueWireWriter
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteBool(bool val)
+    private void WriteNumber<T>(T value) where T : unmanaged
     {
-        EnsureCapacity(1);
-        Unsafe.Add(ref MemoryMarshal.GetReference(_buf), _pos++) = val ? (byte)1 : (byte)0;
+        int size = Unsafe.SizeOf<T>();
+        EnsureCapacity(size);
+        WireEncoding.Number(_buf.Slice(_pos, size), value);
+        _pos += size;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteI8(sbyte val)
-    {
-        EnsureCapacity(1);
-        Unsafe.Add(ref MemoryMarshal.GetReference(_buf), _pos++) = (byte)val;
-    }
+    public void WriteBool(bool val) => WriteU8(val ? (byte)1 : (byte)0);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void WriteI8(sbyte val) => WriteU8((byte)val);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteU8(byte val)
     {
         EnsureCapacity(1);
-        Unsafe.Add(ref MemoryMarshal.GetReference(_buf), _pos++) = val;
+        _buf[_pos++] = val;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteI16(short val)
-    {
-        EnsureCapacity(2);
-        if (BitConverter.IsLittleEndian)
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref MemoryMarshal.GetReference(_buf), _pos), val);
-        else
-            BinaryPrimitives.WriteInt16LittleEndian(_buf.Slice(_pos), val);
-        _pos += 2;
-    }
+    public void WriteI16(short val) => WriteNumber(val);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteU16(ushort val) => WriteI16((short)val);
+    public void WriteU16(ushort val) => WriteNumber(val);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteI32(int val)
-    {
-        EnsureCapacity(4);
-        if (BitConverter.IsLittleEndian)
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref MemoryMarshal.GetReference(_buf), _pos), val);
-        else
-            BinaryPrimitives.WriteInt32LittleEndian(_buf.Slice(_pos), val);
-        _pos += 4;
-    }
+    public void WriteI32(int val) => WriteNumber(val);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteU32(uint val) => WriteI32((int)val);
+    public void WriteU32(uint val) => WriteNumber(val);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteI64(long val)
-    {
-        EnsureCapacity(8);
-        if (BitConverter.IsLittleEndian)
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref MemoryMarshal.GetReference(_buf), _pos), val);
-        else
-            BinaryPrimitives.WriteInt64LittleEndian(_buf.Slice(_pos), val);
-        _pos += 8;
-    }
+    public void WriteI64(long val) => WriteNumber(val);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteU64(ulong val) => WriteI64((long)val);
+    public void WriteU64(ulong val) => WriteNumber(val);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteF32(float val)
-    {
-        EnsureCapacity(4);
-        if (BitConverter.IsLittleEndian)
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref MemoryMarshal.GetReference(_buf), _pos), val);
-        else
-            BinaryPrimitives.WriteSingleLittleEndian(_buf.Slice(_pos), val);
-        _pos += 4;
-    }
+    public void WriteF32(float val) => WriteNumber(val);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteF64(double val)
-    {
-        EnsureCapacity(8);
-        if (BitConverter.IsLittleEndian)
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref MemoryMarshal.GetReference(_buf), _pos), val);
-        else
-            BinaryPrimitives.WriteDoubleLittleEndian(_buf.Slice(_pos), val);
-        _pos += 8;
-    }
+    public void WriteF64(double val) => WriteNumber(val);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteNInt(nint val) => WriteI64(val);
@@ -166,69 +125,35 @@ public unsafe ref struct ValueWireWriter
 
     public void WriteString(string? str)
     {
-        if (string.IsNullOrEmpty(str))
-        {
-            WriteU32(0);
-            return;
-        }
-        int maxBytes = checked(4 + str.Length * 3);
-        EnsureCapacity(maxBytes);
-        int bytesWritten = Encoding.UTF8.GetBytes(str.AsSpan(), _buf.Slice(_pos + 4));
-        if (BitConverter.IsLittleEndian)
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref MemoryMarshal.GetReference(_buf), _pos), (uint)bytesWritten);
-        else
-            BinaryPrimitives.WriteUInt32LittleEndian(_buf.Slice(_pos, 4), (uint)bytesWritten);
-        _pos += 4 + bytesWritten;
+        EnsureCapacity(WireEncoding.StringCapacity(str));
+        _pos += WireEncoding.WriteString(_buf[_pos..], str);
     }
 
-    public void WriteBytes(byte[]? bytes)
-    {
-        if (bytes == null || bytes.Length == 0)
-        {
-            WriteU32(0);
-            return;
-        }
-        WriteBytes(bytes.AsSpan());
-    }
+    public void WriteBytes(byte[]? bytes) => WriteBytes(bytes.AsSpan());
 
     public void WriteBytes(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.IsEmpty)
-        {
-            WriteU32(0);
-            return;
-        }
-        EnsureCapacity(checked(4 + bytes.Length));
-        if (BitConverter.IsLittleEndian)
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref MemoryMarshal.GetReference(_buf), _pos), (uint)bytes.Length);
-        else
-            BinaryPrimitives.WriteUInt32LittleEndian(_buf.Slice(_pos, 4), (uint)bytes.Length);
-        _pos += 4;
-        bytes.CopyTo(_buf.Slice(_pos));
-        _pos += bytes.Length;
+        int needed = checked(sizeof(uint) + bytes.Length);
+        // Keep the source alive if growth will return the rented array it aliases.
+        if (_rented != null && needed > _buf.Length - _pos && bytes.Overlaps(_buf))
+            bytes = bytes.ToArray();
+        EnsureCapacity(needed);
+        _pos += WireEncoding.WriteBytes(_buf[_pos..], bytes);
     }
 
     public void WriteDuration(TimeSpan duration)
     {
-        long seconds = duration.Ticks / TimeSpan.TicksPerSecond;
-        int nanos = (int)((duration.Ticks % TimeSpan.TicksPerSecond) * 100);
+        var (seconds, nanos) = WireEncoding.Split(duration);
         WriteI64(seconds);
         WriteI32(nanos);
     }
 
-    public void WriteDateTime(DateTimeOffset dateTime)
-    {
-        long ticks = (dateTime - DateTimeOffset.UnixEpoch).Ticks;
-        long seconds = ticks / TimeSpan.TicksPerSecond;
-        int nanos = (int)((ticks % TimeSpan.TicksPerSecond) * 100);
-        WriteI64(seconds);
-        WriteI32(nanos);
-    }
+    public void WriteDateTime(DateTimeOffset dateTime) => WriteDuration(dateTime - DateTimeOffset.UnixEpoch);
 
     public void WriteGuid(Guid guid)
     {
         EnsureCapacity(16);
-        guid.TryWriteBytes(_buf.Slice(_pos, 16), bigEndian: true, out _);
+        WireEncoding.WriteGuid(_buf[_pos..], guid);
         _pos += 16;
     }
 
@@ -300,33 +225,13 @@ public unsafe ref struct ValueWireWriter
 
     public void WriteUnmanagedList<T>(IReadOnlyList<T>? items) where T : unmanaged
     {
-        if (items == null || items.Count == 0)
-        {
-            WriteU32(0);
-            return;
-        }
-        int count = items.Count;
+        int count = items?.Count ?? 0;
         WriteU32((uint)count);
-        int elemSize = Unsafe.SizeOf<T>();
-        int byteSize = checked(count * elemSize);
-        EnsureCapacity(byteSize);
-        if (items is List<T> list)
-        {
-            MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(list)).CopyTo(_buf.Slice(_pos, byteSize));
-        }
-        else if (items is T[] array)
-        {
-            MemoryMarshal.AsBytes(array.AsSpan()).CopyTo(_buf.Slice(_pos, byteSize));
-        }
-        else
-        {
-            for (int i = 0; i < count; i++)
-            {
-                T val = items[i];
-                MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in val)).CopyTo(_buf.Slice(_pos + i * elemSize, elemSize));
-            }
-        }
-        _pos += byteSize;
+        if (count == 0) return;
+        int bytes = checked(count * Unsafe.SizeOf<T>());
+        EnsureCapacity(bytes);
+        WireEncoding.CopyUnmanaged(_buf.Slice(_pos, bytes), items!, count);
+        _pos += bytes;
     }
 
     public void WriteMap<TKey, TValue>(Dictionary<TKey, TValue>? map, ValueWireWriterFunc<TKey> keyWriter, ValueWireWriterFunc<TValue> valueWriter)
