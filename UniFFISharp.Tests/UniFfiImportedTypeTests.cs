@@ -65,4 +65,48 @@ public class UniFfiImportedTypeTests
         Assert.True(TypeHelper.TryGetFixedAllocationSize(type, local, out var size));
         Assert.Equal(4, size);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NullableEnumUsesTheImportedRepresentation(bool importedIsFlat)
+    {
+        static EnumMetadata State(bool flat)
+        {
+            var variant = new VariantMetadata { Name = "ready" };
+            if (!flat) variant.Fields.Add(new() { Name = "code", Type = UniFFIType.Primitive(TypeKind.UInt8) });
+            return new EnumMetadata { Name = "state", Variants = { variant } };
+        }
+
+        local.Enums.Add(State(!importedIsFlat));
+        imported.Enums.Add(State(importedIsFlat));
+        var state = new UniFFIType { Kind = TypeKind.Enum, Name = "state", ModulePath = "data_model::api" };
+        var maybe = new UniFFIType { Kind = TypeKind.Option, InnerType = state };
+        local.Records.Add(new() { Name = "wrapper", Fields = { new() { Name = "status", Type = maybe } } });
+
+        string present = importedIsFlat ? "Data.State.Ready" : "new Data.State.Ready(3)";
+        var result = Run($$"""
+            using UniFFISharp.Streams;
+            public static class Probe
+            {
+                public static unsafe (int, long, bool) Run()
+                {
+                    var first = new Client.Wrapper(null);
+                    var second = new Client.Wrapper({{present}});
+                    var converter = Client.FfiConverterTypeWrapper.INSTANCE;
+                    byte* bytes = stackalloc byte[7];
+                    var stream = new BigEndianStream(bytes, 7);
+                    converter.Write(first, ref stream);
+                    converter.Write(second, ref stream);
+                    var size = converter.AllocationSize(first) + converter.AllocationSize(second);
+                    long written = stream.Position;
+                    stream.Position = 0;
+                    return (size, written, bytes[0] == 0 && bytes[1] == 1 &&
+                        converter.Read(ref stream) == first && converter.Read(ref stream) == second);
+                }
+            }
+            """);
+        int expected = importedIsFlat ? 6 : 7;
+        Assert.Equal((expected, (long)expected, true), result);
+    }
 }

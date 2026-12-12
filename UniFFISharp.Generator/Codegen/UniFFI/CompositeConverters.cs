@@ -7,7 +7,7 @@ namespace UniFFISharp.Generator.Codegen;
 public static partial class CodeGenerator
 {
     private static void GenerateCompositeConverters(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes,
-        ComponentInterface ci, string crateNorm, Func<string, string>? namespaceResolver, CodeGeneratorOptions options)
+        ComponentInterface ci, string crateNorm, Func<string, string>? namespaceResolver)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
@@ -24,7 +24,7 @@ public static partial class CodeGenerator
             switch (type.Kind)
             {
                 case TypeKind.Option:
-                    GenerateOptionalConverter(cb, sizes, type, crateNorm, namespaceResolver, ci, options);
+                    GenerateOptionalConverter(cb, sizes, type, crateNorm, namespaceResolver);
                     break;
                 case TypeKind.Sequence:
                     GenerateSequenceConverter(cb, sizes, type, crateNorm, namespaceResolver);
@@ -99,13 +99,14 @@ public static partial class CodeGenerator
         }
     }
 
-    private static void GenerateOptionalConverter(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver, ComponentInterface ci, CodeGeneratorOptions options)
+    private static void GenerateOptionalConverter(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver)
     {
         var inner = type.InnerType!;
         string innerCsType = TypeHelper.ToCSharpType(inner, crateNorm, namespaceResolver);
         string innerConverter = TypeHelper.ConverterInstance(inner, crateNorm, namespaceResolver);
-        string valExpr = TypeHelper.IsCSharpValueType(inner, ci, options.EffectiveUseNativeUnions) ? "value.Value" : "value!";
-        string writeExpr = TypeHelper.ConverterWriteExpr(inner, valExpr, "stream", crateNorm, namespaceResolver);
+        // A non-null pattern unwraps Nullable<T> and narrows reference types.
+        // Imported enums and custom types need no local representation guess.
+        string writeExpr = TypeHelper.ConverterWriteExpr(inner, "item", "stream", crateNorm, namespaceResolver);
         string readExpr = TypeHelper.ConverterReadExpr(inner, "stream", crateNorm, namespaceResolver);
         string convName = TypeHelper.ConverterClassName(type);
         bool isFixed = sizes.TryGetSize(inner, out int innerSize);
@@ -123,15 +124,15 @@ public static partial class CodeGenerator
                 }
                 else
                 {
-                    cb.AppendLine("if (value == null) return 1;");
-                    cb.AppendLine($"return 1 + {innerConverter}.AllocationSize({valExpr});");
+                    cb.AppendLine("if (value is not { } item) return 1;");
+                    cb.AppendLine($"return 1 + {innerConverter}.AllocationSize(item);");
                 }
             }
             cb.AppendLine();
             cb.AppendLine("[SkipLocalsInit]");
             using (cb.Block($"public override void Write({innerCsType}? value, ref BigEndianStream stream)"))
             {
-                using (cb.Block("if (value == null)"))
+                using (cb.Block("if (value is not { } item)"))
                 {
                     cb.AppendLine("stream.WriteUInt8(0);");
                     cb.AppendLine("return;");

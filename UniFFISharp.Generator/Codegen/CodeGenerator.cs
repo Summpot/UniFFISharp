@@ -103,7 +103,7 @@ public static partial class CodeGenerator
         GenerateBuiltinConverters(cb);
 
         // 7. Composite Converters (Option, Sequence, Map, Set)
-        GenerateCompositeConverters(cb, sizes, ci, crateNorm, namespaceResolver, options);
+        GenerateCompositeConverters(cb, sizes, ci, crateNorm, namespaceResolver);
 
         // 8. _UniFFILib P/Invoke class
         GenerateLibraryClass(cb, ci, crateNorm, dllNameNoExt, namespaceResolver, options, new CallbackDispatch(callbackImplementations, ns));

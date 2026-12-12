@@ -87,9 +87,7 @@ public class CSharp15UnionTests
         Assert.Contains("return new FlightCommand(new FlightCommand.Hover());", code);
         Assert.Contains("return new FlightCommand(new FlightCommand.FlyTo(", code);
 
-        // Optional converter treats native union as value type (value.Value)
-        Assert.Contains("FfiConverterTypeFlightCommand.INSTANCE.AllocationSize(value.Value)", code);
-        Assert.Contains("FfiConverterTypeFlightCommand.INSTANCE.Write(value.Value, ref stream)", code);
+        AssertOptionalCommandUsesUnwrappedValue(code);
     }
 
     [Fact]
@@ -113,9 +111,16 @@ public class CSharp15UnionTests
         Assert.Contains("return new FlightCommand.Hover();", code);
         Assert.Contains("return new FlightCommand.FlyTo(", code);
 
-        // Optional converter treats record class as reference type (value!)
-        Assert.Contains("FfiConverterTypeFlightCommand.INSTANCE.AllocationSize(value!)", code);
-        Assert.Contains("FfiConverterTypeFlightCommand.INSTANCE.Write(value!, ref stream)", code);
+        AssertOptionalCommandUsesUnwrappedValue(code);
+    }
+
+    private static void AssertOptionalCommandUsesUnwrappedValue(string code)
+    {
+        Assert.Contains("FfiConverterRustBuffer<FlightCommand?>", code);
+        Assert.Contains("if (value is not { } item) return 1;", code);
+        Assert.Contains("FfiConverterTypeFlightCommand.INSTANCE.AllocationSize(item)", code);
+        Assert.Equal(2, code.Split("if (value is not { } item)").Length - 1);
+        Assert.Contains("FfiConverterTypeFlightCommand.INSTANCE.Write(item, ref stream)", code);
     }
 
     [Fact]
