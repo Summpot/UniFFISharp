@@ -159,7 +159,7 @@ public static class TypeHelper
         return null;
     }
 
-    private static string? ContainerIdentifier(UniFFIType type) => type.Kind switch
+    internal static string? ContainerIdentifier(UniFFIType type) => type.Kind switch
     {
         TypeKind.Option => $"Optional{ToTypeIdentifier(type.InnerType!)}",
         TypeKind.Sequence => $"Sequence{ToTypeIdentifier(type.InnerType!)}",
