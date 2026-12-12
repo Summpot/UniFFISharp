@@ -29,7 +29,7 @@ public static partial class CodeGenerator
             using (cb.Block("public static RustBuffer Alloc(int size)"))
             {
                 cb.AppendLine("var status = new UniffiRustCallStatus();");
-                cb.AppendLine($"var buf = {symbols.Alloc}((ulong)size, ref status);");
+                cb.AppendLine($"var buf = {symbols.Alloc}(checked((ulong)size), ref status);");
                 cb.AppendLine("if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, NullCallStatusErrorHandler.INSTANCE, _UniFFILib.Free);");
                 cb.AppendLine("if (buf.data == IntPtr.Zero) ThrowNullBuffer(size);");
                 cb.AppendLine("return buf;");

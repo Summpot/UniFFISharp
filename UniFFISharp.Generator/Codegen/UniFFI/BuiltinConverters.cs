@@ -22,11 +22,9 @@ public static partial class CodeGenerator
             {
                 using (cb.Block("try"))
                 {
-                    cb.AppendLine("if (value.len == 0 || value.data == IntPtr.Zero) return string.Empty;");
-                    using (cb.Block("unsafe"))
-                    {
-                        cb.AppendLine("return Encoding.UTF8.GetString((byte*)value.data.ToPointer(), (int)value.len);");
-                    }
+                    cb.AppendLine("var stream = value.AsStream();");
+                    cb.AppendLine("if (stream.Length == 0) return string.Empty;");
+                    cb.AppendLine("return global::System.Runtime.InteropServices.Marshal.PtrToStringUTF8(value.data, checked((int)stream.Length))!;");
                 }
                 using (cb.Block("finally"))
                 {
@@ -37,41 +35,27 @@ public static partial class CodeGenerator
             cb.AppendLine("[SkipLocalsInit]");
             using (cb.Block("public override RustBuffer Lower(string value)"))
             {
-                cb.AppendLine("value ??= string.Empty;");
-                cb.AppendLine("int charLen = value.Length;");
-                using (cb.Block("if (charLen == 0)"))
+                cb.AppendLine("if (string.IsNullOrEmpty(value)) return _UniFFILib.Alloc(0);");
+                cb.AppendLine("Span<byte> utf8 = value.Length <= 256 ? stackalloc byte[value.Length * 3] : default;");
+                cb.AppendLine("int byteCount = utf8.IsEmpty ? Encoding.UTF8.GetByteCount(value) : Encoding.UTF8.GetBytes(value.AsSpan(), utf8);");
+                cb.AppendLine("var buffer = _UniFFILib.Alloc(byteCount);");
+                using (cb.Block("try"))
                 {
-                    cb.AppendLine("return _UniFFILib.Alloc(0);");
-                }
-                using (cb.Block("if (charLen <= 256)"))
-                {
-                    cb.AppendLine("Span<byte> utf8 = stackalloc byte[charLen * 3];");
-                    cb.AppendLine("int byteCount = Encoding.UTF8.GetBytes(value.AsSpan(), utf8);");
-                    cb.AppendLine("var rbuf = _UniFFILib.Alloc(byteCount);");
-                    using (cb.Block("if (byteCount > 0 && rbuf.data != IntPtr.Zero)"))
-                    {
-                        using (cb.Block("unsafe"))
-                        {
-                            cb.AppendLine("utf8.Slice(0, byteCount).CopyTo(new Span<byte>((void*)rbuf.data, byteCount));");
-                        }
-                        cb.AppendLine("rbuf.len = (ulong)byteCount;");
-                    }
-                    cb.AppendLine("return rbuf;");
-                }
-                cb.AppendLine("int longByteCount = Encoding.UTF8.GetByteCount(value);");
-                cb.AppendLine("var longBuf = _UniFFILib.Alloc(longByteCount);");
-                using (cb.Block("if (longByteCount > 0)"))
-                {
+                    cb.AppendLine("buffer.AsWriteableStream().CheckRemaining(byteCount);");
                     using (cb.Block("unsafe"))
                     {
-                        using (cb.Block("fixed (char* pChars = value)"))
-                        {
-                            cb.AppendLine("Encoding.UTF8.GetBytes(pChars, charLen, (byte*)longBuf.data.ToPointer(), longByteCount);");
-                        }
+                        cb.AppendLine("var destination = new Span<byte>((void*)buffer.data, byteCount);");
+                        cb.AppendLine("if (utf8.IsEmpty) Encoding.UTF8.GetBytes(value.AsSpan(), destination);");
+                        cb.AppendLine("else utf8.Slice(0, byteCount).CopyTo(destination);");
                     }
-                    cb.AppendLine("longBuf.len = (ulong)longByteCount;");
+                    cb.AppendLine("buffer.len = (ulong)byteCount;");
+                    cb.AppendLine("return buffer;");
                 }
-                cb.AppendLine("return longBuf;");
+                using (cb.Block("catch"))
+                {
+                    cb.AppendLine("_UniFFILib.Free(buffer);");
+                    cb.AppendLine("throw;");
+                }
             }
             cb.AppendLine();
             cb.AppendLine("public override int AllocationSize(string value) => 4 + Encoding.UTF8.GetByteCount(value ?? string.Empty);");
