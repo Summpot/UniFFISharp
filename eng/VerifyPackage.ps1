@@ -2,7 +2,7 @@
 # Build a private feed, then exercise a consumer that only sees the package.
 # The bridge deliberately has no Cargo configuration or package reference.
 [CmdletBinding()]
-param([switch] $NativeAot)
+param([switch] $NativeAot, [switch] $NativeUnions)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -32,7 +32,10 @@ Invoke-PackageCheck { dotnet pack "$root/UniFFISharp" -c Release -o $feed --nolo
 $version = (Get-Item "$feed/UniFFISharp.*.nupkg").BaseName.Substring('UniFFISharp.'.Length)
 $archive = (Get-Item -LiteralPath "$release/$static").FullName
 
-foreach ($tfm in 'net8.0', 'net10.0') {
+# Leave .NET 10 as the input to the MSBuild and optional NativeAOT checks below.
+$frameworks = @('net8.0', 'net10.0')
+if ($NativeUnions) { $frameworks = @('net11.0') + $frameworks }
+foreach ($tfm in $frameworks) {
     $dir = Join-Path $work $tfm
     Copy-Item -LiteralPath "$PSScriptRoot/PackageTests" -Destination $dir -Recurse
     $app = Join-Path $dir 'App/App.csproj'

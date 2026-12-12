@@ -97,6 +97,8 @@ at integration points. Each local commit is a rollback boundary.
 
 Run `pwsh ./eng/VerifyPackage.ps1` to build the Rust fixture and test the
 local package through an app, an unconfigured bridge and a bindings project.
-Add `-NativeAot` with the host toolchain and .NET 10 native packs available
+The default run checks nested tagged unions and scalar calls on .NET 8 and
+10. Add `-NativeUnions` with the .NET 11 SDK to exercise C# 15 unions against
+the same Rust exports. Add `-NativeAot` with the host toolchain and .NET 10 native packs available
 in the local NuGet cache. The static check links and runs under `obj/`.
 Neither path uploads the package.
