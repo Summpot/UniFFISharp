@@ -61,23 +61,11 @@ public static class InteropArbitrator
 
         var (optimalEngine, reason) = PredictOptimalEngine(uniffiFn, boltFn, ci);
 
-        InteropEngine selectedEngine;
-        if (uniffiFn != null && boltFn != null)
-        {
-            selectedEngine = overrideEngine != InteropEngine.Auto ? overrideEngine : optimalEngine;
-        }
-        else if (uniffiFn != null)
-        {
-            selectedEngine = InteropEngine.UniFFI;
-        }
-        else if (boltFn != null)
-        {
-            selectedEngine = InteropEngine.BoltFFI;
-        }
-        else
-        {
-            selectedEngine = InteropEngine.Auto;
-        }
+        // A preference only participates when both implementations exist.
+        var selectedEngine = uniffiFn == null ? InteropEngine.BoltFFI
+            : boltFn == null ? InteropEngine.UniFFI
+            : overrideEngine != InteropEngine.Auto ? overrideEngine
+            : optimalEngine;
 
         bool isSuboptimal = false;
         if (overrideEngine == InteropEngine.Auto)
@@ -155,7 +143,7 @@ public static class InteropArbitrator
         // BoltFFI direct Point3D roundtrip: 0.960 ns vs UniFFI 123.094 ns, both 0B allocated.
         // Complex record inputs are effectively tied (PassComplexEntities50: 16.48 us vs 16.46 us);
         // retain BoltFFI for encoding rather than extending the return-decoding heuristic to inputs.
-        if (HasRecordSignature(uniffiFn, boltFn))
+        if (HasTopLevelType(uniffiFn, boltFn, TypeKind.Record, BoltFfiTypeKind.Record))
         {
             return (InteropEngine.BoltFFI, "zero-copy C-ABI avoids record serialization (up to 99% lower latency)");
         }
@@ -164,7 +152,7 @@ public static class InteropArbitrator
         // BoltFFI direct handle table calls achieve ~4.2 ns vs optimized UniFFI ~18 ns
         // (optimized from unoptimized ~48.88 ns by eliminating redundant CloneRustArcPtr P/Invoke & CAS spin).
         // BoltFFI also allocates less memory on lifecycle creation (24 B vs 40 B).
-        if (HasClassSignature(uniffiFn, boltFn))
+        if (HasTopLevelType(uniffiFn, boltFn, TypeKind.Interface, BoltFfiTypeKind.Class))
         {
             return (InteropEngine.BoltFFI, "direct handle table calls avoid CAS spin and Arc clone overhead");
         }
@@ -172,7 +160,7 @@ public static class InteropArbitrator
         // 5. Byte arrays / Slices / Large Buffers (Vec<u8>, byte[]):
         // BoltFFI wins for inputs and managed byte[] returns (BytesPass64B: 30.413 ns vs 80.331 ns;
         // BytesReturn4KB: 241.134 ns vs 1692.989 ns; LargeBuffer1MB: 270.856 us vs 1568.729 us).
-        if (HasBytesSignature(uniffiFn, boltFn))
+        if (HasTopLevelType(uniffiFn, boltFn, TypeKind.Bytes, BoltFfiTypeKind.Bytes))
         {
             return (InteropEngine.BoltFFI, "zero-copy slice passing avoids buffer allocation (~70% lower latency)");
         }
@@ -287,67 +275,19 @@ public static class InteropArbitrator
     {
         return type.Kind switch
         {
-            TypeKind.Sequence or TypeKind.Set =>
+            TypeKind.Option or TypeKind.Sequence or TypeKind.Set =>
                 type.InnerType != null && (type.InnerType.Kind == TypeKind.Record || ContainsUniFFICollectionOfRecords(type.InnerType)),
             TypeKind.Map =>
                 (type.KeyType != null && (type.KeyType.Kind == TypeKind.Record || ContainsUniFFICollectionOfRecords(type.KeyType))) ||
                 (type.ValueType != null && (type.ValueType.Kind == TypeKind.Record || ContainsUniFFICollectionOfRecords(type.ValueType))),
-            TypeKind.Option =>
-                type.InnerType != null && (type.InnerType.Kind == TypeKind.Record || ContainsUniFFICollectionOfRecords(type.InnerType)),
             _ => false
         };
     }
 
-    private static bool HasRecordSignature(FnMetadata? uniffiFn, BoltFfiFunctionDecl? boltFn)
-    {
-        if (uniffiFn != null)
-        {
-            if (uniffiFn.Inputs.Any(p => p.Type.Kind == TypeKind.Record) ||
-                (uniffiFn.ReturnType != null && uniffiFn.ReturnType.Kind == TypeKind.Record))
-                return true;
-        }
-        if (boltFn != null)
-        {
-            if (boltFn.Parameters.Any(p => p.Type.Kind == BoltFfiTypeKind.Record) ||
-                boltFn.ReturnType.Kind == BoltFfiTypeKind.Record)
-                return true;
-        }
-        return false;
-    }
-
-    private static bool HasClassSignature(FnMetadata? uniffiFn, BoltFfiFunctionDecl? boltFn)
-    {
-        if (uniffiFn != null)
-        {
-            if (uniffiFn.Inputs.Any(p => p.Type.Kind == TypeKind.Interface) ||
-                (uniffiFn.ReturnType != null && uniffiFn.ReturnType.Kind == TypeKind.Interface))
-                return true;
-        }
-        if (boltFn != null)
-        {
-            if (boltFn.Parameters.Any(p => p.Type.Kind == BoltFfiTypeKind.Class) ||
-                boltFn.ReturnType.Kind == BoltFfiTypeKind.Class)
-                return true;
-        }
-        return false;
-    }
-
-    private static bool HasBytesSignature(FnMetadata? uniffiFn, BoltFfiFunctionDecl? boltFn)
-    {
-        if (uniffiFn != null)
-        {
-            if (uniffiFn.Inputs.Any(p => p.Type.Kind == TypeKind.Bytes) ||
-                (uniffiFn.ReturnType != null && uniffiFn.ReturnType.Kind == TypeKind.Bytes))
-                return true;
-        }
-        if (boltFn != null)
-        {
-            if (boltFn.Parameters.Any(p => p.Type.Kind == BoltFfiTypeKind.Bytes) ||
-                boltFn.ReturnType.Kind == BoltFfiTypeKind.Bytes)
-                return true;
-        }
-        return false;
-    }
+    private static bool HasTopLevelType(
+        FnMetadata? uniffiFn, BoltFfiFunctionDecl? boltFn, TypeKind uniffiKind, BoltFfiTypeKind boltKind) =>
+        (uniffiFn != null && (uniffiFn.Inputs.Any(p => p.Type.Kind == uniffiKind) || uniffiFn.ReturnType?.Kind == uniffiKind)) ||
+        (boltFn != null && (boltFn.Parameters.Any(p => p.Type.Kind == boltKind) || boltFn.ReturnType.Kind == boltKind));
 
     private static bool HasCollectionOrDataEnumSignature(FnMetadata? uniffiFn, BoltFfiFunctionDecl? boltFn)
     {
@@ -479,37 +419,6 @@ public static class InteropArbitrator
     /// <summary>
     /// Checks whether a BoltFFI function signature can hypothetically be bound by UniFFI.
     /// </summary>
-    public static bool CanHypotheticallyBindUniFfi(BoltFfiFunctionDecl fn)
-    {
-        if (!fn.Parameters.All(p => IsTypeSupportedByUniFfi(p.Type))) return false;
-        if (!IsTypeSupportedByUniFfi(fn.ReturnType, allowVoid: true)) return false;
-        return true;
-    }
-
-    private static bool IsTypeSupportedByUniFfi(BoltFfiType? type, bool allowVoid = false)
-    {
-        if (type == null) return allowVoid;
-        if (type.Kind == BoltFfiTypeKind.Void) return allowVoid;
-        return type.Kind switch
-        {
-            BoltFfiTypeKind.Bool or BoltFfiTypeKind.Int8 or BoltFfiTypeKind.UInt8 or
-            BoltFfiTypeKind.Int16 or BoltFfiTypeKind.UInt16 or BoltFfiTypeKind.Int32 or
-            BoltFfiTypeKind.UInt32 or BoltFfiTypeKind.Int64 or BoltFfiTypeKind.UInt64 or
-            BoltFfiTypeKind.Float32 or BoltFfiTypeKind.Float64 or
-            BoltFfiTypeKind.String or BoltFfiTypeKind.Bytes or
-            BoltFfiTypeKind.Duration or BoltFfiTypeKind.DateTime or
-            BoltFfiTypeKind.Guid or BoltFfiTypeKind.Uri or
-            BoltFfiTypeKind.Record or BoltFfiTypeKind.Enum or
-            BoltFfiTypeKind.Class or BoltFfiTypeKind.Callback => true,
-
-            BoltFfiTypeKind.Option or BoltFfiTypeKind.Sequence or BoltFfiTypeKind.Set =>
-                type.InnerType != null && IsTypeSupportedByUniFfi(type.InnerType),
-
-            BoltFfiTypeKind.Map =>
-                type.KeyType != null && type.ValueType != null &&
-                IsTypeSupportedByUniFfi(type.KeyType) && IsTypeSupportedByUniFfi(type.ValueType),
-
-            _ => false
-        };
-    }
+    public static bool CanHypotheticallyBindUniFfi(BoltFfiFunctionDecl fn) =>
+        BoltFfiSignature.HasSupportedTypes(fn);
 }

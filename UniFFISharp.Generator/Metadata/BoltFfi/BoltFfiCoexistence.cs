@@ -105,39 +105,8 @@ internal static class BoltFfiCoexistence
         return groups.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Value).ToArray();
     }
 
-    internal static bool CanBind(BoltFfiFunctionDecl function)
-    {
-        if (string.IsNullOrEmpty(function.Symbol)) return false;
-        if (!function.Parameters.All(p => IsSupported(p.Type))) return false;
-        if (!IsSupported(function.ReturnType, allowVoid: true)) return false;
-        return true;
-    }
-
-    private static bool IsSupported(BoltFfiType? type, bool allowVoid = false)
-    {
-        if (type == null) return false;
-        if (type.Kind == BoltFfiTypeKind.Void) return allowVoid;
-
-        return type.Kind switch
-        {
-            BoltFfiTypeKind.Bool or BoltFfiTypeKind.Int8 or BoltFfiTypeKind.UInt8 or
-            BoltFfiTypeKind.Int16 or BoltFfiTypeKind.UInt16 or BoltFfiTypeKind.Int32 or
-            BoltFfiTypeKind.UInt32 or BoltFfiTypeKind.Int64 or BoltFfiTypeKind.UInt64 or
-            BoltFfiTypeKind.Float32 or BoltFfiTypeKind.Float64 or
-            BoltFfiTypeKind.String or BoltFfiTypeKind.Bytes or
-            BoltFfiTypeKind.Duration or BoltFfiTypeKind.DateTime or
-            BoltFfiTypeKind.Guid or BoltFfiTypeKind.Uri or
-            BoltFfiTypeKind.Record or BoltFfiTypeKind.Enum or
-            BoltFfiTypeKind.Class or BoltFfiTypeKind.Callback => true,
-
-            BoltFfiTypeKind.Option or BoltFfiTypeKind.Sequence or BoltFfiTypeKind.Set =>
-                type.InnerType != null && IsSupported(type.InnerType),
-
-            BoltFfiTypeKind.Map =>
-                type.KeyType != null && type.ValueType != null &&
-                IsSupported(type.KeyType) && IsSupported(type.ValueType),
-
-            _ => false
-        };
-    }
+    internal static bool CanBind(BoltFfiFunctionDecl function) =>
+        !string.IsNullOrEmpty(function.Symbol) &&
+        function.ReturnType != null &&
+        BoltFfiSignature.HasSupportedTypes(function);
 }
