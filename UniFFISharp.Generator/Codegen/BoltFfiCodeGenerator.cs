@@ -193,13 +193,6 @@ internal sealed partial class BoltFfiEmitter(
         return names;
     }
 
-    private static ConstructorFields<BoltFfiFieldDecl> Fields(IReadOnlyList<BoltFfiFieldDecl> fields) =>
-        new(fields, static field => field.DefaultValue != null);
-
-    private string ReadVariant(BoltFfiEnumVariant variant, bool ownException = false) =>
-        Fields(variant.PayloadFields).ReadArguments(
-            f => ownException ? ToCamel(f.Name) : ToPascal(f.Name), f => WireReadExpr(f.Type));
-
     private void EmitRecord(StringBuilder sb, BoltFfiRecordDecl record)
     {
         string recordName = record.Name.ToPascalCase();
@@ -244,24 +237,7 @@ internal sealed partial class BoltFfiEmitter(
         sb.AppendLine("        }");
 
         sb.AppendLine();
-        sb.AppendLine("        [global::System.Runtime.CompilerServices.SkipLocalsInit]");
-        sb.AppendLine($"        internal static global::System.Collections.Generic.List<{recordName}> DecodeList(ref WireReader reader)");
-        sb.AppendLine("        {");
-        sb.AppendLine("            int count = checked((int)reader.ReadU32());");
-        sb.AppendLine($"            if (count == 0) return new global::System.Collections.Generic.List<{recordName}>(0);");
-        sb.AppendLine("            if (count > reader.Length - reader.Position)");
-        sb.AppendLine("            {");
-        sb.AppendLine("                throw new global::System.IO.EndOfStreamException($\"Corrupt wire buffer: list count {count} exceeds remaining buffer bytes {reader.Length - reader.Position}\");");
-        sb.AppendLine("            }");
-        sb.AppendLine($"            var list = new global::System.Collections.Generic.List<{recordName}>(count);");
-        sb.AppendLine("            global::System.Runtime.InteropServices.CollectionsMarshal.SetCount(list, count);");
-        sb.AppendLine("            var dest = global::System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list);");
-        sb.AppendLine("            for (int i = 0; i < dest.Length; i++)");
-        sb.AppendLine("            {");
-        sb.AppendLine(record.IsDirect ? $"                dest[i] = reader.ReadUnmanaged<{recordName}>();" : "                dest[i] = Decode(ref reader);");
-        sb.AppendLine("            }");
-        sb.AppendLine("            return list;");
-        sb.AppendLine("        }");
+        EmitListDecoder(sb, recordName, record.IsDirect);
 
         // Encode
         sb.AppendLine();
@@ -349,24 +325,7 @@ internal sealed partial class BoltFfiEmitter(
             sb.AppendLine("            };");
             sb.AppendLine();
 
-            sb.AppendLine("        [global::System.Runtime.CompilerServices.SkipLocalsInit]");
-            sb.AppendLine($"        internal static global::System.Collections.Generic.List<{enumName}> DecodeList(ref WireReader reader)");
-            sb.AppendLine("        {");
-            sb.AppendLine("            int count = checked((int)reader.ReadU32());");
-            sb.AppendLine($"            if (count == 0) return new global::System.Collections.Generic.List<{enumName}>(0);");
-            sb.AppendLine("            if (count > reader.Length - reader.Position)");
-            sb.AppendLine("            {");
-            sb.AppendLine("                throw new global::System.IO.EndOfStreamException($\"Corrupt wire buffer: list count {count} exceeds remaining buffer bytes {reader.Length - reader.Position}\");");
-            sb.AppendLine("            }");
-            sb.AppendLine($"            var list = new global::System.Collections.Generic.List<{enumName}>(count);");
-            sb.AppendLine("            global::System.Runtime.InteropServices.CollectionsMarshal.SetCount(list, count);");
-            sb.AppendLine("            var dest = global::System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list);");
-            sb.AppendLine("            for (int i = 0; i < dest.Length; i++)");
-            sb.AppendLine("            {");
-            sb.AppendLine("                dest[i] = Decode(ref reader);");
-            sb.AppendLine("            }");
-            sb.AppendLine("            return list;");
-            sb.AppendLine("        }");
+            EmitListDecoder(sb, enumName);
             sb.AppendLine();
 
             // Encode
@@ -489,24 +448,7 @@ internal sealed partial class BoltFfiEmitter(
         sb.AppendLine("            };");
         sb.AppendLine();
 
-        sb.AppendLine("        [global::System.Runtime.CompilerServices.SkipLocalsInit]");
-        sb.AppendLine($"        internal static global::System.Collections.Generic.List<{enumName}> DecodeList(ref WireReader reader)");
-        sb.AppendLine("        {");
-        sb.AppendLine("            int count = checked((int)reader.ReadU32());");
-        sb.AppendLine($"            if (count == 0) return new global::System.Collections.Generic.List<{enumName}>(0);");
-        sb.AppendLine("            if (count > reader.Length - reader.Position)");
-        sb.AppendLine("            {");
-        sb.AppendLine("                throw new global::System.IO.EndOfStreamException($\"Corrupt wire buffer: list count {count} exceeds remaining buffer bytes {reader.Length - reader.Position}\");");
-        sb.AppendLine("            }");
-        sb.AppendLine($"            var list = new global::System.Collections.Generic.List<{enumName}>(count);");
-        sb.AppendLine("            global::System.Runtime.InteropServices.CollectionsMarshal.SetCount(list, count);");
-        sb.AppendLine("            var dest = global::System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list);");
-        sb.AppendLine("            for (int i = 0; i < dest.Length; i++)");
-        sb.AppendLine("            {");
-        sb.AppendLine("                dest[i] = Decode(ref reader);");
-        sb.AppendLine("            }");
-        sb.AppendLine("            return list;");
-        sb.AppendLine("        }");
+        EmitListDecoder(sb, enumName);
         sb.AppendLine();
 
         // Encode abstract method
@@ -603,24 +545,7 @@ internal sealed partial class BoltFfiEmitter(
         sb.AppendLine("            };");
         sb.AppendLine();
 
-        sb.AppendLine("        [global::System.Runtime.CompilerServices.SkipLocalsInit]");
-        sb.AppendLine($"        internal static global::System.Collections.Generic.List<{enumName}> DecodeList(ref WireReader reader)");
-        sb.AppendLine("        {");
-        sb.AppendLine("            int count = checked((int)reader.ReadU32());");
-        sb.AppendLine($"            if (count == 0) return new global::System.Collections.Generic.List<{enumName}>(0);");
-        sb.AppendLine("            if (count > reader.Length - reader.Position)");
-        sb.AppendLine("            {");
-        sb.AppendLine("                throw new global::System.IO.EndOfStreamException($\"Corrupt wire buffer: list count {count} exceeds remaining buffer bytes {reader.Length - reader.Position}\");");
-        sb.AppendLine("            }");
-        sb.AppendLine($"            var list = new global::System.Collections.Generic.List<{enumName}>(count);");
-        sb.AppendLine("            global::System.Runtime.InteropServices.CollectionsMarshal.SetCount(list, count);");
-        sb.AppendLine("            var dest = global::System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list);");
-        sb.AppendLine("            for (int i = 0; i < dest.Length; i++)");
-        sb.AppendLine("            {");
-        sb.AppendLine("                dest[i] = Decode(ref reader);");
-        sb.AppendLine("            }");
-        sb.AppendLine("            return list;");
-        sb.AppendLine("        }");
+        EmitListDecoder(sb, enumName);
         sb.AppendLine();
 
         // Encode abstract method
@@ -728,24 +653,7 @@ internal sealed partial class BoltFfiEmitter(
         sb.AppendLine($"                uint tag => throw new global::System.InvalidOperationException($\"Invalid {enumName} tag: {{tag}}\")");
         sb.AppendLine("            };");
         sb.AppendLine();
-        sb.AppendLine("        [global::System.Runtime.CompilerServices.SkipLocalsInit]");
-        sb.AppendLine($"        internal static global::System.Collections.Generic.List<{enumName}> DecodeList(ref WireReader reader)");
-        sb.AppendLine("        {");
-        sb.AppendLine("            int count = checked((int)reader.ReadU32());");
-        sb.AppendLine($"            if (count == 0) return new global::System.Collections.Generic.List<{enumName}>(0);");
-        sb.AppendLine("            if (count > reader.Length - reader.Position)");
-        sb.AppendLine("            {");
-        sb.AppendLine("                throw new global::System.IO.EndOfStreamException($\"Corrupt wire buffer: list count {count} exceeds remaining buffer bytes {reader.Length - reader.Position}\");");
-        sb.AppendLine("            }");
-        sb.AppendLine($"            var list = new global::System.Collections.Generic.List<{enumName}>(count);");
-        sb.AppendLine("            global::System.Runtime.InteropServices.CollectionsMarshal.SetCount(list, count);");
-        sb.AppendLine("            var dest = global::System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list);");
-        sb.AppendLine("            for (int i = 0; i < dest.Length; i++)");
-        sb.AppendLine("            {");
-        sb.AppendLine("                dest[i] = Decode(ref reader);");
-        sb.AppendLine("            }");
-        sb.AppendLine("            return list;");
-        sb.AppendLine("        }");
+        EmitListDecoder(sb, enumName);
         sb.AppendLine("    }");
         sb.AppendLine();
     }
