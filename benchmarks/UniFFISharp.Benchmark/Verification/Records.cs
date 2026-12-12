@@ -21,7 +21,7 @@ public static partial class Program
         double dDist = DiplomatOps.BenchPassPoint(dPoint);
         double cDist = CsBindgen.cs_bench_pass_point(cPoint);
         double iDist = Interoptopus.interop_bench_pass_point(iPoint);
-        Require(Math.Abs(uDist - dDist) < 1e-6 && Math.Abs(uDist - bDist) < 1e-6 && Math.Abs(uDist - cDist) < 1e-6 && Math.Abs(uDist - iDist) < 1e-6, "PassPoint mismatch");
+        Require(Math.Abs(uDist - 14) < 1e-6 && Math.Abs(uDist - dDist) < 1e-6 && Math.Abs(uDist - bDist) < 1e-6 && Math.Abs(uDist - cDist) < 1e-6 && Math.Abs(uDist - iDist) < 1e-6, "PassPoint mismatch");
         Console.WriteLine($"[✓] PassPoint: UniFFISharp (UniFFI)={uDist}, UniFFISharp (BoltFFI)={bDist}, Diplomat={dDist}, CsBindgen={cDist}, Interoptopus={iDist}");
 
         // Roundtrip Point3D
@@ -30,6 +30,7 @@ public static partial class Program
         var dRtPoint = DiplomatOps.BenchRoundtripPoint(dPoint, 10.0, 20.0, 30.0);
         var cRtPoint = CsBindgen.cs_bench_roundtrip_point(cPoint, 10.0, 20.0, 30.0);
         var iRtPoint = Interoptopus.interop_bench_roundtrip_point(iPoint, 10.0, 20.0, 30.0);
+        Require(uRtPoint.X == 11 && uRtPoint.Y == 22 && uRtPoint.Z == 33, "RoundtripPoint coordinates mismatch");
         Require(uRtPoint.X == dRtPoint.X && uRtPoint.Y == dRtPoint.Y && uRtPoint.Z == dRtPoint.Z, "RoundtripPoint mismatch");
         Require(uRtPoint.X == bRtPoint.X && uRtPoint.Y == bRtPoint.Y && uRtPoint.Z == bRtPoint.Z, "RoundtripPoint BoltFFI mismatch");
         Require(uRtPoint.X == cRtPoint.x && uRtPoint.Y == cRtPoint.y && uRtPoint.Z == cRtPoint.z, "RoundtripPoint csbindgen mismatch");
@@ -47,7 +48,7 @@ public static partial class Program
         ulong dUserRes = DiplomatOps.BenchPassUserInfo(dUser);
         ulong cUserRes = CsBindgen.cs_bench_pass_user_info(cUser);
         ulong iUserRes = Interoptopus.interop_bench_pass_user_info(iUser);
-        Require(uUserRes == dUserRes && uUserRes == bUserRes && uUserRes == cUserRes && uUserRes == iUserRes, "PassUserInfo mismatch");
+        Require(uUserRes == 12468 && uUserRes == dUserRes && uUserRes == bUserRes && uUserRes == cUserRes && uUserRes == iUserRes, "PassUserInfo mismatch");
         Console.WriteLine($"[✓] PassUserInfo: UniFFISharp (UniFFI)={uUserRes}, UniFFISharp (BoltFFI)={bUserRes}, Diplomat={dUserRes}, CsBindgen={cUserRes}, Interoptopus={iUserRes}");
     }
 }

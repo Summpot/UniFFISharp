@@ -33,7 +33,7 @@ public static partial class Program
         double dMath = DiplomatOps.BenchScalarMath(10, 20, 30.5f, 40.5, true);
         double cMath = CsBindgen.cs_bench_scalar_math(10, 20, 30.5f, 40.5, true);
         double iMath = Interoptopus.interop_bench_scalar_math(10, 20, 30.5f, 40.5, true);
-        Require(Math.Abs(uMath - dMath) < 1e-6 && Math.Abs(uMath - bMath) < 1e-6 && Math.Abs(uMath - cMath) < 1e-6 && Math.Abs(uMath - iMath) < 1e-6, "ScalarMath mismatch");
+        Require(Math.Abs(uMath - 202) < 1e-6 && Math.Abs(uMath - dMath) < 1e-6 && Math.Abs(uMath - bMath) < 1e-6 && Math.Abs(uMath - cMath) < 1e-6 && Math.Abs(uMath - iMath) < 1e-6, "ScalarMath mismatch");
         Console.WriteLine($"[✓] ScalarMath: UniFFISharp (UniFFI)={uMath}, UniFFISharp (BoltFFI)={bMath}, Diplomat={dMath}, CsBindgen={cMath}, Interoptopus={iMath}");
     }
 }

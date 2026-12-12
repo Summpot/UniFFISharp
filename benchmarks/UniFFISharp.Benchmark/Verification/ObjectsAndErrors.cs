@@ -24,9 +24,16 @@ public static partial class Program
         ulong dCounterVal = dCounter.Get();
 
         var cCounter = CsBindgen.cs_bench_counter_new(100);
-        CsBindgen.cs_bench_counter_increment(cCounter, 50);
-        ulong cCounterVal = CsBindgen.cs_bench_counter_get(cCounter);
-        CsBindgen.cs_bench_counter_destroy(cCounter);
+        ulong cCounterVal;
+        try
+        {
+            CsBindgen.cs_bench_counter_increment(cCounter, 50);
+            cCounterVal = CsBindgen.cs_bench_counter_get(cCounter);
+        }
+        finally
+        {
+            CsBindgen.cs_bench_counter_destroy(cCounter);
+        }
 
         using var iCounter = InteroptopusBench.BenchCounter.Create(100);
         iCounter.Increment(50);

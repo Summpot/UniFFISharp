@@ -24,7 +24,7 @@ public static partial class Program
         }
         using var iUtf8 = InteroptopusBench.Utf8String.From(testStr);
         ulong iLen = Interoptopus.interop_bench_string_length(iUtf8);
-        Require(uLen == dLen && uLen == bLen && uLen == cLen && uLen == iLen, $"StringLength mismatch: {uLen} vs {bLen} vs {dLen} vs {cLen} vs {iLen}");
+        Require(uLen == (ulong)testStrBytes.Length && uLen == dLen && uLen == bLen && uLen == cLen && uLen == iLen, $"StringLength mismatch: {uLen} vs {bLen} vs {dLen} vs {cLen} vs {iLen}");
         Console.WriteLine($"[✓] StringLength: UniFFISharp (UniFFI)={uLen}, UniFFISharp (BoltFFI)={bLen}, Diplomat={dLen}, CsBindgen={cLen}, Interoptopus={iLen}");
 
         // String Greeting
@@ -35,14 +35,12 @@ public static partial class Program
         string cGreeting;
         fixed (byte* p = worldBytes)
         {
-            var buf = CsBindgen.cs_bench_string_greeting(p, (nuint)worldBytes.Length);
-            cGreeting = Encoding.UTF8.GetString(buf.ptr, (int)buf.len);
-            CsBindgen.cs_bench_free_byte_buffer(buf);
+            cGreeting = ReadOwnedString(CsBindgen.cs_bench_string_greeting(p, (nuint)worldBytes.Length));
         }
         using var iWorld = InteroptopusBench.Utf8String.From("World");
         using var iGreetingUtf8 = Interoptopus.interop_bench_string_greeting(iWorld);
         string iGreeting = iGreetingUtf8.String;
-        Require(uGreeting == dGreeting && uGreeting == bGreeting && uGreeting == cGreeting && uGreeting == iGreeting, $"Greeting mismatch: {uGreeting} vs {bGreeting} vs {cGreeting} vs {iGreeting}");
+        Require(uGreeting == "Hello, World!" && uGreeting == dGreeting && uGreeting == bGreeting && uGreeting == cGreeting && uGreeting == iGreeting, $"Greeting mismatch: {uGreeting} vs {bGreeting} vs {cGreeting} vs {iGreeting}");
         Console.WriteLine($"[✓] StringGreeting: UniFFISharp (UniFFI)={uGreeting}, UniFFISharp (BoltFFI)={bGreeting}, Diplomat={dGreeting}, CsBindgen={cGreeting}, Interoptopus={iGreeting}");
 
         // String Roundtrip
@@ -53,14 +51,12 @@ public static partial class Program
         string cEcho;
         fixed (byte* p = echoBytes)
         {
-            var buf = CsBindgen.cs_bench_string_roundtrip(p, (nuint)echoBytes.Length);
-            cEcho = Encoding.UTF8.GetString(buf.ptr, (int)buf.len);
-            CsBindgen.cs_bench_free_byte_buffer(buf);
+            cEcho = ReadOwnedString(CsBindgen.cs_bench_string_roundtrip(p, (nuint)echoBytes.Length));
         }
         using var iEchoUtf8 = InteroptopusBench.Utf8String.From("UniFFI-Diplomat");
         using var iEchoRes = Interoptopus.interop_bench_string_roundtrip(iEchoUtf8);
         string iEcho = iEchoRes.String;
-        Require(uEcho == dEcho && uEcho == bEcho && uEcho == cEcho && iEcho.Contains("UniFFI-Diplomat"), "Echo mismatch");
+        Require(uEcho == "echo: UniFFI-Diplomat" && uEcho == dEcho && uEcho == bEcho && uEcho == cEcho && uEcho == iEcho, "Echo mismatch");
         Console.WriteLine($"[✓] StringRoundtrip: UniFFISharp (UniFFI)={uEcho}, UniFFISharp (BoltFFI)={bEcho}, Diplomat={dEcho}, CsBindgen={cEcho}, Interoptopus={iEcho}");
 
         // Sum Bytes
@@ -75,17 +71,44 @@ public static partial class Program
         }
         using var iSlice = InteroptopusBench.SliceByte.From(bytes);
         ulong iSum = Interoptopus.interop_bench_sum_bytes(iSlice);
-        Require(uSum == dSum && uSum == bSum && uSum == cSum && uSum == iSum, $"SumBytes mismatch: {uSum} vs {bSum} vs {cSum} vs {iSum}");
+        Require(uSum == 75 && uSum == dSum && uSum == bSum && uSum == cSum && uSum == iSum, $"SumBytes mismatch: {uSum} vs {bSum} vs {cSum} vs {iSum}");
         Console.WriteLine($"[✓] SumBytes: UniFFISharp (UniFFI)={uSum}, UniFFISharp (BoltFFI)={bSum}, Diplomat={dSum}, CsBindgen={cSum}, Interoptopus={iSum}");
 
         // Generate Bytes
-        byte[] uGen = UniFfiBench.BenchGenerateBytes(32);
-        byte[] bGen = BoltBench.BenchGenerateBytes(32);
-        using var dGen = DiplomatOps.BenchGenerateBytes(32);
-        using var iVec = Interoptopus.interop_bench_generate_bytes(32);
-        var cBuf = CsBindgen.cs_bench_generate_bytes(32);
-        CsBindgen.cs_bench_free_byte_buffer(cBuf);
-        Require(uGen.Length == 32 && bGen.Length == 32 && dGen.Length == 32 && cBuf.len == 32 && iVec.Count == 32, "GenerateBytes length mismatch");
-        Console.WriteLine($"[✓] GenerateBytes: UniFFISharp (UniFFI)={uGen.Length}, UniFFISharp (BoltFFI)={bGen.Length}, Diplomat={dGen.Length}, CsBindgen={cBuf.len}, Interoptopus={iVec.Count}");
+        const int size = 32;
+        byte[] uGen = UniFfiBench.BenchGenerateBytes(size);
+        byte[] bGen = BoltBench.BenchGenerateBytes(size);
+        using var dGen = DiplomatOps.BenchGenerateBytes(size);
+        using var iVec = Interoptopus.interop_bench_generate_bytes(size);
+        var cBuf = CsBindgen.cs_bench_generate_bytes(size);
+        try
+        {
+            Require(uGen.Length == size && bGen.Length == size && dGen.Length == size && cBuf.len == size && iVec.Count == size, "GenerateBytes length mismatch");
+            Require(cBuf.ptr != null, "GenerateBytes returned a null buffer");
+            byte[] diplomatBytes = dGen.Clone();
+            const byte expected = 42;
+            for (int i = 0; i < size; i++)
+            {
+                Require(uGen[i] == expected && bGen[i] == expected && diplomatBytes[i] == expected &&
+                    cBuf.ptr[i] == expected && iVec[i] == expected, $"GenerateBytes content mismatch at index {i}");
+            }
+            Console.WriteLine($"[✓] GenerateBytes: UniFFISharp (UniFFI)={uGen.Length}, UniFFISharp (BoltFFI)={bGen.Length}, Diplomat={dGen.Length}, CsBindgen={cBuf.len}, Interoptopus={iVec.Count}");
+        }
+        finally
+        {
+            CsBindgen.cs_bench_free_byte_buffer(cBuf);
+        }
+    }
+
+    private static unsafe string ReadOwnedString(CsBindgenBench.ByteBuffer buffer)
+    {
+        try
+        {
+            return Encoding.UTF8.GetString(buffer.ptr, checked((int)buffer.len));
+        }
+        finally
+        {
+            CsBindgen.cs_bench_free_byte_buffer(buffer);
+        }
     }
 }
