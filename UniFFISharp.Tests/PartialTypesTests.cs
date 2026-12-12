@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -265,29 +264,6 @@ public partial class SimpleError
 }
 ";
 
-        var tree1 = CSharpSyntaxTree.ParseText(generatedCode);
-        var tree2 = CSharpSyntaxTree.ParseText(userExtensionCode);
-
-        var references = AppDomain.CurrentDomain.GetAssemblies()
-            .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
-            .Select(a => MetadataReference.CreateFromFile(a.Location))
-            .Cast<MetadataReference>()
-            .ToList();
-
-        var compilation = CSharpCompilation.Create(
-            "PartialCompilationTest",
-            new[] { tree1, tree2 },
-            references,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
-
-        using var ms = new MemoryStream();
-        var emitResult = compilation.Emit(ms);
-
-        var errors = emitResult.Diagnostics
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .Select(d => d.ToString())
-            .ToList();
-
-        Assert.True(emitResult.Success, string.Join(Environment.NewLine, errors));
+        GeneratedBindings.AssertCompiles(generatedCode, userExtensionCode);
     }
 }

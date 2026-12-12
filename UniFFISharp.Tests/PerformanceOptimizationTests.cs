@@ -76,7 +76,7 @@ public class PerformanceOptimizationTests
             }
             """;
         using var image = new MemoryStream();
-        var emit = CreateCompilation(new[] { source }).Emit(image);
+        var emit = GeneratedBindings.Preview(source).Emit(image);
         Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics));
         var fixture = System.Reflection.Assembly.Load(image.ToArray()).GetType("Probe.Fixture")!;
         Assert.Equal(new[] { 2, 1 }, (int[])fixture.GetMethod("Run")!.Invoke(null, null)!);
@@ -321,7 +321,7 @@ public class PerformanceOptimizationTests
             Assert.Contains("SkipLocalsInit", src);
         }
 
-        var compilation = CreateCompilation(new[] { u1, u2, b1, b2 });
+        var compilation = GeneratedBindings.Preview(u1, u2, b1, b2);
         var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
         Assert.Empty(errors);
     }
@@ -542,7 +542,7 @@ public class PerformanceOptimizationTests
         var treePartial = CSharpSyntaxTree.ParseText(userPartial, parseOptions, path: "IncPkgMethods.cs");
         var treeUnrelatedV1 = CSharpSyntaxTree.ParseText(unrelatedSourceV1, parseOptions, path: "MathHelper.cs");
 
-        var compilationV1 = CreateCompilation(Array.Empty<string>(), new[] { treePartial, treeUnrelatedV1 });
+        var compilationV1 = GeneratedBindings.Create(treePartial, treeUnrelatedV1);
 
         var driver = library.CreateDriver(new Dictionary<string, string>
         {
@@ -592,38 +592,5 @@ public class PerformanceOptimizationTests
         Assert.Equal("orig_ns", cachedCi.Namespace);
         Assert.Single(cachedCi.Objects);
         Assert.Single(cachedCi.CallbackInterfaces);
-    }
-
-    private static CSharpCompilation CreateCompilation(IEnumerable<string> generatedSources, IEnumerable<SyntaxTree>? existingTrees = null)
-    {
-        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
-        var trees = new List<SyntaxTree>();
-        if (existingTrees != null)
-        {
-            trees.AddRange(existingTrees);
-        }
-        foreach (string src in generatedSources)
-        {
-            trees.Add(CSharpSyntaxTree.ParseText(src, parseOptions));
-        }
-
-        var refs = new List<MetadataReference>();
-        if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is string tpa)
-        {
-            foreach (string asm in tpa.Split(Path.PathSeparator))
-            {
-                if (!string.IsNullOrEmpty(asm))
-                {
-                    refs.Add(MetadataReference.CreateFromFile(asm));
-                }
-            }
-        }
-        refs.Add(MetadataReference.CreateFromFile(typeof(ValueWireWriter).Assembly.Location));
-
-        return CSharpCompilation.Create(
-            "PerfTestAssembly",
-            syntaxTrees: trees,
-            references: refs,
-            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
     }
 }
