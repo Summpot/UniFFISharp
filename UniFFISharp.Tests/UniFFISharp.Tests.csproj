@@ -11,6 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\UniFFISharp\build\UniFFISharp.props" LogicalName="UniFFISharp.props" />
     <CompilerVisibleProperty Include="UniFFINamespace" />
     <CompilerVisibleProperty Include="_UniFFINamespaceEncoded" />
   </ItemGroup>

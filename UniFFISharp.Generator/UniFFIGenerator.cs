@@ -124,109 +124,12 @@ namespace UniFFISharp
             })
             .Select((pair, cancellationToken) => ReadStamp(pair.Left, cancellationToken));
 
-        var namespaceProvider = context.AnalyzerConfigOptionsProvider
-            .Select((options, _) =>
-            {
-                if (options.GlobalOptions.TryGetValue("build_property._UniFFINamespaceEncoded", out var encoded) &&
-                    !string.IsNullOrWhiteSpace(encoded))
-                {
-                    return encoded.Trim();
-                }
-
-                if (options.GlobalOptions.TryGetValue("build_property.UniFFINamespace", out var ns) &&
-                    !string.IsNullOrWhiteSpace(ns))
-                {
-                    return ns.Trim();
-                }
-
-                return string.Empty;
-            });
-
-        var boltNamespaceProvider = context.AnalyzerConfigOptionsProvider
-            .Select((options, _) =>
-            {
-                if (options.GlobalOptions.TryGetValue("build_property._BoltFFINamespaceEncoded", out var encoded) &&
-                    !string.IsNullOrWhiteSpace(encoded))
-                {
-                    return encoded.Trim();
-                }
-
-                if (options.GlobalOptions.TryGetValue("build_property.BoltFFINamespace", out var ns) &&
-                    !string.IsNullOrWhiteSpace(ns))
-                {
-                    return ns.Trim();
-                }
-
-                return string.Empty;
-            });
-
-        var engineProvider = context.AnalyzerConfigOptionsProvider
-            .Select((options, _) =>
-            {
-                if (options.GlobalOptions.TryGetValue("build_property.UniFFIEngine", out var engine) &&
-                    !string.IsNullOrWhiteSpace(engine))
-                {
-                    return engine.Trim();
-                }
-                return "Auto";
-            });
-
-        var preferProvider = context.AnalyzerConfigOptionsProvider
-            .Select((options, _) =>
-            {
-                if (options.GlobalOptions.TryGetValue("build_property.UniFFIEnginePrefer", out var prefer) &&
-                    !string.IsNullOrWhiteSpace(prefer))
-                {
-                    return prefer.Trim();
-                }
-                return "Auto";
-            });
-
-        var useNativeUnionsProvider = context.AnalyzerConfigOptionsProvider
-            .Select((options, _) =>
-            {
-                if (options.GlobalOptions.TryGetValue("build_property.UniFFIUseNativeUnions", out var raw) &&
-                    !string.IsNullOrWhiteSpace(raw))
-                {
-                    if (bool.TryParse(raw.Trim(), out var parsed))
-                    {
-                        return (bool?)parsed;
-                    }
-                }
-                return null;
-            });
-
-        var warnSuboptimalProvider = context.AnalyzerConfigOptionsProvider
-            .Select((options, _) =>
-            {
-                if (options.GlobalOptions.TryGetValue("build_property.UniFFIWarnSuboptimalEngine", out var raw) &&
-                    !string.IsNullOrWhiteSpace(raw))
-                {
-                    if (bool.TryParse(raw.Trim(), out var parsed))
-                    {
-                        return (bool?)parsed;
-                    }
-                }
-                return null;
-            });
-
-        var skipChecksumsProvider = context.AnalyzerConfigOptionsProvider
-            .Select((options, _) =>
-            {
-                if (options.GlobalOptions.TryGetValue("build_property.UniFFISkipChecksums", out var raw) &&
-                    !string.IsNullOrWhiteSpace(raw))
-                {
-                    if (bool.TryParse(raw.Trim(), out var parsed))
-                    {
-                        return parsed;
-                    }
-                }
-                return false;
-            });
+        var settingsProvider = context.AnalyzerConfigOptionsProvider
+            .Select(static (options, _) => new GeneratorSettings(options.GlobalOptions));
 
         // Separate extraction provider depending only on stamp and engine configuration
         var libraryMetadataProvider = stampProvider
-            .Combine(engineProvider)
+            .Combine(settingsProvider.Select(static (settings, _) => settings.Engine))
             .Select(static (pair, _) =>
             {
                 var (stamp, engineMode) = pair;
@@ -236,8 +139,8 @@ namespace UniFFISharp
                     return new ExtractedLibraryMetadata(stamp, libPath ?? string.Empty, Array.Empty<ComponentInterface>(), Array.Empty<BoltFfiMetadataEnvelope>());
                 }
 
-                bool enableUniFFI = !string.Equals(engineMode, "BoltFFI", StringComparison.OrdinalIgnoreCase);
-                bool enableBoltFFI = !string.Equals(engineMode, "UniFFI", StringComparison.OrdinalIgnoreCase);
+                bool enableUniFFI = engineMode != InteropEngine.BoltFFI;
+                bool enableBoltFFI = engineMode != InteropEngine.UniFFI;
 
                 IReadOnlyList<ComponentInterface> ciList = Array.Empty<ComponentInterface>();
                 IReadOnlyList<BoltFfiMetadataEnvelope> boltEnvelopes = Array.Empty<BoltFfiMetadataEnvelope>();
@@ -292,9 +195,6 @@ namespace UniFFISharp
         var langVersionProvider = context.ParseOptionsProvider
             .Select((options, _) => options is CSharpParseOptions csOptions ? csOptions.LanguageVersion : LanguageVersion.Default);
 
-        var unionSupportProvider = langVersionProvider
-            .Select(static (langVersion, _) => (int)langVersion >= 1500 || langVersion == LanguageVersion.Preview);
-
         var userSyntaxProvider = context.SyntaxProvider
             .CreateSyntaxProvider(
                 predicate: static (node, _) => IsCandidatePartialSyntax(node),
@@ -327,24 +227,15 @@ namespace UniFFISharp
                     callbackImpls.Count > 0 ? new EquatableArray<CallbackImplementationInfo>(callbackImpls.ToArray()) : EquatableArray<CallbackImplementationInfo>.Empty);
             });
 
-        var configProvider = namespaceProvider
-            .Combine(boltNamespaceProvider)
-            .Combine(engineProvider)
-            .Combine(preferProvider)
-            .Combine(useNativeUnionsProvider)
-            .Combine(warnSuboptimalProvider.Combine(skipChecksumsProvider));
-
-        var langAndSupportProvider = langVersionProvider
-            .Combine(unionSupportProvider);
-
-        var combinedProvider = libraryMetadataProvider
-            .Combine(configProvider)
-            .Combine(langAndSupportProvider)
+        var inputs = libraryMetadataProvider
+            .Combine(settingsProvider)
+            .Combine(langVersionProvider)
             .Combine(userSyntaxProvider);
 
-        context.RegisterSourceOutput(combinedProvider, (productionContext, pair) =>
+        context.RegisterSourceOutput(inputs, static (productionContext, pair) =>
         {
-            var (((libraryMetadatas, (((((customNamespace, boltNamespace), engineMode), preferMode), useNativeUnions), (warnSuboptimal, skipChecksums))), (langVersion, hasUnionSupport)), userSyntaxSnapshot) = pair;
+            var (((libraryMetadatas, settings), langVersion), userSyntaxSnapshot) = pair;
+            var warnSuboptimal = settings.WarnSuboptimal;
             var generatedUniFFICrates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var generatedBoltFFICrates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -353,16 +244,9 @@ namespace UniFFISharp
             var callbackImplementations = userSyntaxSnapshot.CallbackImplementations;
             var crateCiOptions = new Dictionary<string, CodeGeneratorOptions>(StringComparer.OrdinalIgnoreCase);
 
-            var nsConfig = new NamespaceConfig(customNamespace);
-            var boltNsConfig = string.IsNullOrWhiteSpace(boltNamespace) ? nsConfig : new NamespaceConfig(boltNamespace);
-
-            var codeGenOptions = new CodeGeneratorOptions
-            {
-                LanguageVersion = langVersion,
-                HasUnionAttributeSupport = hasUnionSupport,
-                UseNativeUnions = useNativeUnions,
-                SkipChecksums = skipChecksums
-            };
+            var nsConfig = new NamespaceConfig(settings.Namespace);
+            var boltNsConfig = settings.BoltNamespace.Length == 0 ? nsConfig : new NamespaceConfig(settings.BoltNamespace);
+            var codeGenOptions = settings.CreateOptions(langVersion);
 
             foreach (var metadata in libraryMetadatas)
             {
@@ -466,7 +350,7 @@ namespace UniFFISharp
                             bool sameNamespace = string.Equals(matchedCiNs, boltTargetNs, StringComparison.OrdinalIgnoreCase);
                             if (sameNamespace)
                             {
-                                if (string.Equals(preferMode, "Error", StringComparison.OrdinalIgnoreCase))
+                                if (settings.ReportCollisions)
                                 {
                                     var uniffiSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                                     foreach (var r in matchedCi.Records) uniffiSymbols.Add(r.Name);
@@ -486,7 +370,7 @@ namespace UniFFISharp
                                         }
                                     }
                                 }
-                                else if (string.Equals(preferMode, "PreferUniFFI", StringComparison.OrdinalIgnoreCase))
+                                else if (settings.PreferredEngine == InteropEngine.UniFFI)
                                 {
                                     var uniffiSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                                     foreach (var r in matchedCi.Records) uniffiSymbols.Add(r.Name);
@@ -596,11 +480,11 @@ namespace UniFFISharp
                                         {
                                             overrideEngine = classPref.Engine;
                                         }
-                                        else if (string.Equals(preferMode, "PreferBoltFFI", StringComparison.OrdinalIgnoreCase))
+                                        else if (settings.PreferredEngine == InteropEngine.BoltFFI)
                                         {
                                             overrideEngine = InteropEngine.BoltFFI;
                                         }
-                                        else if (string.Equals(preferMode, "PreferUniFFI", StringComparison.OrdinalIgnoreCase))
+                                        else if (settings.PreferredEngine == InteropEngine.UniFFI)
                                         {
                                             overrideEngine = InteropEngine.UniFFI;
                                         }
@@ -718,7 +602,7 @@ namespace UniFFISharp
                                     {
                                         overrideEngine = classPref.Engine;
                                     }
-                                    else if (string.Equals(preferMode, "PreferBoltFFI", StringComparison.OrdinalIgnoreCase))
+                                    else if (settings.PreferredEngine == InteropEngine.BoltFFI)
                                     {
                                         overrideEngine = InteropEngine.BoltFFI;
                                     }
@@ -872,7 +756,7 @@ namespace UniFFISharp
                                 {
                                     overrideEngine = classPref.Engine;
                                 }
-                                else if (string.Equals(preferMode, "PreferUniFFI", StringComparison.OrdinalIgnoreCase))
+                                else if (settings.PreferredEngine == InteropEngine.UniFFI)
                                 {
                                     overrideEngine = InteropEngine.UniFFI;
                                 }
@@ -1211,122 +1095,5 @@ internal sealed class ExtractedLibraryMetadata : IEquatable<ExtractedLibraryMeta
             hash = (hash * 397) ^ BoltEnvelopes.Count;
             return hash;
         }
-    }
-}
-
-internal sealed class NamespaceConfig
-{
-    public string RootNamespace { get; }
-    public Dictionary<string, string> CrateMappings { get; } = new(StringComparer.OrdinalIgnoreCase);
-
-    public NamespaceConfig(string rawConfig)
-    {
-        RootNamespace = string.Empty;
-        if (string.IsNullOrWhiteSpace(rawConfig)) return;
-
-        rawConfig = DecodeRawConfig(rawConfig.Trim());
-
-        var tokens = rawConfig.Split(new[] { ',', '|', ';' }, StringSplitOptions.RemoveEmptyEntries);
-        foreach (var token in tokens)
-        {
-            var trimmed = token.Trim();
-            if (trimmed.Length == 0) continue;
-
-            int eqIndex = trimmed.IndexOf('=');
-            if (eqIndex < 0)
-            {
-                if (string.IsNullOrEmpty(RootNamespace))
-                {
-                    RootNamespace = trimmed;
-                }
-            }
-            else
-            {
-                string crateKey = trimmed.Substring(0, eqIndex).Trim().Replace('-', '_');
-                string nsVal = trimmed.Substring(eqIndex + 1).Trim();
-                CrateMappings[crateKey] = nsVal;
-            }
-        }
-    }
-
-    public string ResolveNamespace(string crateName, bool isRootCrate)
-    {
-        string crateNorm = crateName.Replace('-', '_');
-        if (CrateMappings.TryGetValue(crateNorm, out var mappedVal))
-        {
-            if (mappedVal.StartsWith("global::", StringComparison.OrdinalIgnoreCase))
-            {
-                return mappedVal.Substring("global::".Length).Trim();
-            }
-            if (string.IsNullOrEmpty(mappedVal))
-            {
-                return RootNamespace;
-            }
-            if (!string.IsNullOrEmpty(RootNamespace))
-            {
-                return $"{RootNamespace}.{mappedVal.TrimStart('.')}";
-            }
-            return mappedVal.TrimStart('.');
-        }
-
-        if (isRootCrate)
-        {
-            return !string.IsNullOrEmpty(RootNamespace) ? RootNamespace : BindingNames.ToPascalCase(crateName);
-        }
-
-        string subNs = BindingNames.ToPascalCase(crateName);
-        return !string.IsNullOrEmpty(RootNamespace) ? $"{RootNamespace}.{subNs}" : subNs;
-    }
-
-    private static string DecodeRawConfig(string raw)
-    {
-        if (raw.StartsWith("base64:", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var base64Part = raw.Substring("base64:".Length).Trim();
-                var bytes = Convert.FromBase64String(base64Part);
-                return System.Text.Encoding.UTF8.GetString(bytes);
-            }
-            catch
-            {
-                return raw;
-            }
-        }
-
-        if (raw.StartsWith("hex:", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var hexPart = raw.Substring("hex:".Length).Trim();
-                if (hexPart.Length % 2 == 0)
-                {
-                    var bytes = new byte[hexPart.Length / 2];
-                    for (int i = 0; i < bytes.Length; i++)
-                    {
-                        bytes[i] = Convert.ToByte(hexPart.Substring(i * 2, 2), 16);
-                    }
-                    return System.Text.Encoding.UTF8.GetString(bytes);
-                }
-            }
-            catch
-            {
-                return raw;
-            }
-        }
-
-        if (raw.IndexOf('%') >= 0)
-        {
-            try
-            {
-                return Uri.UnescapeDataString(raw);
-            }
-            catch
-            {
-                return raw;
-            }
-        }
-
-        return raw;
     }
 }
