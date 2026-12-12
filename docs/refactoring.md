@@ -66,21 +66,28 @@ and CodeGenerator changed 24, 17 and 16 times.
 | Done | UniFFI layout traversal (`e5b9824`). A local probe checked 31,250 widths and 25 generated bindings. A 50,000-level graph finished on three small stacks. |
 | Done | UTF-8 transfer and allocation bounds (`a94acc9` through `6ee19b4`). Tests cover a failed write, signed lengths, checked field and collection totals, and mixed map widths. A valid five-byte entry with an empty record previously failed. |
 | Done | Callback discovery and dispatch (`9102d17`, `dd6ec47`). Both Cdecl bridges returned 1, 1, 1 when a derived class reimplemented its interface. Both now return 1, 2, 1. All 533 tests passed. |
-| Next | Review type ownership, namespace handling and collisions between public parameters and generated code. Repeat integration checks. |
+| Done | Type ownership and namespaces (`3a03768`, `557b4d8`). Four preferences retain the input list on repeated use. Five tests first failed on global aliases. The dual bindings now compile into one namespace. |
+| Done | UniFFI parameters and both callback bridges (`06fc505` through `9636f87`). Named calls reached all seven original positions. Cdecl tests cover an input shadowing the receiver, the partial hook, direct dispatch and the async reply. |
+| Done | BoltFFI call state and parameters (`9964189` through `e2e8209`). Two tests cover 17 parameter names. A temporary dual-engine Rust library first failed C# compilation. 25 rounds then verified named arguments and cancellation parameters on both engines, plus BoltFFI errors. |
+| Done | Constructor reads (`8c0ca5e`). An encoded field named reader failed compilation. Tested a re-ordered external constructor and read/write bytes. 555 tests passed, plus the .NET 11 union and both native fixtures. |
+| Next | Check async partial declarations, review remaining ownership boundaries and rerun the integration suite. |
 
 ### Decisions
 
 The Roslyn entry point owns registration and the analyzer dependency loader.
 `LibraryInputs` owns library invalidation. `GeneratorSettings` and
 `UserDeclarations` normalize independent inputs. `BindingOutput` deduplicates
-per invocation. `CrateMap` scopes names to a library. `MethodBindings` matches
+per invocation. `CrateMap` scopes names to a library. `TypeBindings` filters
+coexisting declarations without editing its inputs. `MethodBindings` matches
 declarations and passes preferences to `InteropArbitrator`. Emitters never
 change cached metadata. Generated hints, source encoding, SHA-256, diagnostic
 IDs and public entry points remain stable.
 
 ConstructorFields preserves declaration order for decoding even when required
-C# constructor parameters precede optional ones. NumericBinding owns integer
-and float widths. WireEncoding writes the same bytes to the BoltFFI heap and
+C# constructor parameters precede optional ones. Use named read arguments
+for records even when the local order matches. An externally supplied
+constructor can declare its parameters in another order.
+NumericBinding owns integer and float widths. WireEncoding writes the same bytes to the BoltFFI heap and
 span writers. Each writer retains its storage and growth policy. The two
 native async ABIs have independent callback signatures and handle maps.
 FutureContinuation owns the poll gate, token registration and pool eligibility.
@@ -115,6 +122,10 @@ fallible class output uses BoltFFI's native u64 carrier. Existing object,
 release and future imports use pointer-sized handles. Any wider change to
 32-bit interop needs a native target and a compatible migration.
 
+ParameterNames preserves user names and disambiguates synthetic parameters
+and locals. Only private callback bridges use positional names. MethodSignature
+keeps BoltFFI parameters in declaration order across imports, wrappers and
+callbacks. CallBody keeps a single method's results and temporaries in scope.
 CallArguments scopes pins and rentals to the initial native call. Calls owns
 success conversion across sync and async forms. A callback bridge frees
 a vtable only before publication and removes its managed root when native
