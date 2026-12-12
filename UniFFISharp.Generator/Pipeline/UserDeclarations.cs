@@ -193,7 +193,8 @@ internal static class UserDeclarations
             string? name = model.GetTypeInfo(baseType.Type, ct).Type switch
             {
                 null or { TypeKind: TypeKind.Error } => baseType.Type.ToString(),
-                INamedTypeSymbol { TypeKind: TypeKind.Interface, IsGenericType: false } iface =>
+                INamedTypeSymbol { TypeKind: TypeKind.Interface, IsGenericType: false } iface
+                    when CanExtendGeneratedInterface(iface, ct) =>
                     iface.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
                 _ => null
             };
@@ -217,6 +218,14 @@ internal static class UserDeclarations
         return interfaces.Count == 0 ? null : new CallbackImplementationInfo(
             symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), symbol.Name, symbol.IsSealed, interfaces);
     }
+
+    // A bound interface can only be part of a generated contract via a
+    // top-level partial declaration in this compilation. Framework interfaces
+    // and ordinary user interfaces should never invalidate binding output.
+    private static bool CanExtendGeneratedInterface(INamedTypeSymbol iface, CancellationToken ct) =>
+        iface.ContainingType == null && !iface.IsFileLocal && iface.DeclaringSyntaxReferences.Any(reference =>
+            reference.GetSyntax(ct) is InterfaceDeclarationSyntax declaration &&
+            declaration.Modifiers.Any(SyntaxKind.PartialKeyword));
 
     private static bool TryResolveEngine(AttributeData attr, out InteropEngine engine)
     {

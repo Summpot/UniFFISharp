@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using UniFFISharp.Generator;
 using UniFFISharp.Generator.Arbitration;
 using UniFFISharp.Generator.Metadata;
@@ -84,5 +86,34 @@ public class CallbackSelectionTests
         Assert.Equal(new[] { "global::First.IEventSink", "IObserver" }, filtered.ImplementedInterfaces);
         Assert.Same(candidate, Assert.Single(CallbackTargets.Select([candidate], [first])));
         Assert.Equal(3, candidate.ImplementedInterfaces.Count);
+    }
+
+    [Theory]
+    [InlineData("public sealed class Helper : System.IDisposable { public void Dispose() { } }")]
+    [InlineData("public interface ITask { } public class Helper : ITask { }")]
+    public void RenamingAnUnrelatedImplementationKeepsTheOutputCached(string helper)
+    {
+        using var library = new BoltTestLibrary(Library("jobs"));
+        var candidate = CSharpSyntaxTree.ParseText(
+            "namespace Jobs; public class Sink : IObserver { public int Run(int x) => x; }");
+        var before = CSharpSyntaxTree.ParseText(helper);
+        var after = CSharpSyntaxTree.ParseText(helper.Replace("Helper", "Other"));
+        var input = GeneratedBindings.Create(candidate, before);
+        var driver = library.CreateDriver(Options, trackSteps: true).RunAndCompile(input);
+        var renamed = input.ReplaceSyntaxTree(before, after);
+        driver = driver.RunAndCompile(renamed);
+
+        var result = Assert.Single(driver.GetRunResult().Results);
+        Assert.Contains(".Sink direct0", result.GeneratedSources.Single(s => s.HintName.StartsWith("BoltFFI")).SourceText.ToString());
+        Assert.NotEmpty(result.TrackedOutputSteps);
+        foreach (var step in result.TrackedOutputSteps.Values.SelectMany(steps => steps))
+            Assert.All(step.Outputs, o => Assert.Equal(IncrementalStepRunReason.Cached, o.Reason));
+
+        var newCandidate = CSharpSyntaxTree.ParseText(candidate.ToString().Replace("Sink", "Listener"));
+        driver = driver.RunAndCompile(renamed.ReplaceSyntaxTree(candidate, newCandidate));
+        var changed = Assert.Single(driver.GetRunResult().Results);
+        string code = changed.GeneratedSources.Single(s => s.HintName.StartsWith("BoltFFI")).SourceText.ToString();
+        Assert.Contains(".Listener direct0", code);
+        Assert.DoesNotContain(".Sink direct0", code);
     }
 }
