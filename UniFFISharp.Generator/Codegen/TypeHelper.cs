@@ -76,28 +76,26 @@ public static class TypeHelper
 
     public static string EscapeIdentifier(string name) => BindingNames.EscapeIdentifier(name);
 
-    private static string GetExternalPrefix(UniFFIType type, string? currentCrate, Func<string, string>? namespaceResolver = null)
+    // Type names, converters and wire sizes must agree on the owning crate.
+    internal static (string Owner, string Current)? ExternalCrate(UniFFIType type, string? currentCrate)
     {
         if (string.IsNullOrEmpty(currentCrate) || string.IsNullOrEmpty(type.ModulePath))
-            return string.Empty;
+            return null;
 
-        string crate = BindingNames.CrateFromModulePath(type.ModulePath);
-        string curr = BindingNames.NormalizeCrate(currentCrate!);
-        if (!string.Equals(crate, curr, StringComparison.OrdinalIgnoreCase))
-        {
-            if (namespaceResolver != null)
-            {
-                string targetNs = namespaceResolver(crate);
-                string currNs = namespaceResolver(curr);
-                if (!string.Equals(targetNs, currNs, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(targetNs))
-                {
-                    return targetNs + ".";
-                }
-                return string.Empty;
-            }
-            return ToPascalCase(crate) + ".";
-        }
-        return string.Empty;
+        string owner = BindingNames.CrateFromModulePath(type.ModulePath);
+        string current = BindingNames.NormalizeCrate(currentCrate!);
+        return string.Equals(owner, current, StringComparison.OrdinalIgnoreCase) ? null : (owner, current);
+    }
+
+    private static string GetExternalPrefix(UniFFIType type, string? currentCrate, Func<string, string>? namespaceResolver)
+    {
+        if (ExternalCrate(type, currentCrate) is not { } crates) return string.Empty;
+        if (namespaceResolver == null) return ToPascalCase(crates.Owner) + ".";
+
+        string target = namespaceResolver(crates.Owner);
+        string current = namespaceResolver(crates.Current);
+        return string.IsNullOrEmpty(target) || string.Equals(target, current, StringComparison.OrdinalIgnoreCase)
+            ? string.Empty : target + ".";
     }
 
     public static string ToCSharpType(UniFFIType type, string? currentCrate = null, Func<string, string>? namespaceResolver = null)
@@ -229,6 +227,11 @@ public static class TypeHelper
             {
                 size = 8;
                 return true;
+            }
+            if (type.Kind is TypeKind.Record or TypeKind.Enum && ExternalCrate(type, component?.CrateName) != null)
+            {
+                size = 0;
+                return false;
             }
             if (type.Kind == TypeKind.Enum && component != null)
             {
