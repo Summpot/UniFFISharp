@@ -7,7 +7,7 @@ using UniFFISharp.Generator.Metadata;
 
 namespace UniFFISharp.Generator.Codegen;
 
-public static class CodeGenerator
+public static partial class CodeGenerator
 {
     public static string Generate(ComponentInterface ci, string dllFileName)
     {
@@ -755,302 +755,6 @@ public static class CodeGenerator
         cb.AppendLine();
     }
 
-    private static bool ShouldSuppressGCTransition(
-        CodeGeneratorOptions options,
-        string? objectPascalName,
-        string rawName,
-        string pascalName,
-        bool isAsync)
-    {
-        if (isAsync || options.MethodConfigs == null) return false;
-        var configs = options.MethodConfigs;
-        if (!string.IsNullOrEmpty(objectPascalName))
-        {
-            if (configs.TryGetValue($"{objectPascalName}.{pascalName}", out var qcfg) && qcfg.SuppressGCTransition)
-                return true;
-        }
-        if ((configs.TryGetValue(pascalName, out var cfg) || configs.TryGetValue(rawName, out cfg)) && cfg.SuppressGCTransition)
-        {
-            return true;
-        }
-        return false;
-    }
-
-    private static void GenerateLibraryClass(
-        CSharpCodeBuilder cb,
-        ComponentInterface ci,
-        string crateNorm,
-        string dllName,
-        Func<string, string>? namespaceResolver = null,
-        CodeGeneratorOptions? options = null,
-        IReadOnlyList<Arbitration.CallbackImplementationInfo>? callbackImplementations = null)
-    {
-        options ??= new CodeGeneratorOptions();
-        using (cb.Block($"internal static partial class _UniFFILib_{crateNorm}"))
-        {
-            cb.AppendLine("#if (IOS || MACCATALYST || TVOS) && UNIFFI_STATIC_LINK");
-            cb.AppendLine("    private const string DllName = \"__Internal\";");
-            cb.AppendLine("#else");
-            cb.AppendLine($"    private const string DllName = \"{TypeHelper.EscapeStringLiteral(dllName)}\";");
-            cb.AppendLine("#endif");
-            cb.AppendLine();
-
-            // Alloc / Free helpers
-            cb.AppendLine("[SkipLocalsInit]");
-            using (cb.Block("public static RustBuffer Alloc(int size)"))
-            {
-                cb.AppendLine("var status = new UniffiRustCallStatus();");
-                cb.AppendLine($"var buf = ffi_{crateNorm}_rustbuffer_alloc((ulong)size, ref status);");
-                cb.AppendLine("if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, NullCallStatusErrorHandler.INSTANCE, _UniFFILib.Free);");
-                cb.AppendLine("if (buf.data == IntPtr.Zero) ThrowNullBuffer(size);");
-                cb.AppendLine("return buf;");
-            }
-            cb.AppendLine();
-
-            cb.AppendLine("[SkipLocalsInit]");
-            using (cb.Block("public static void Free(RustBuffer buffer)"))
-            {
-                cb.AppendLine("if (buffer.data == IntPtr.Zero && buffer.capacity == 0) return;");
-                cb.AppendLine("var status = new UniffiRustCallStatus();");
-                cb.AppendLine($"ffi_{crateNorm}_rustbuffer_free(buffer, ref status);");
-                cb.AppendLine("if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, NullCallStatusErrorHandler.INSTANCE, _UniFFILib.Free);");
-            }
-            cb.AppendLine();
-
-            cb.AppendLine("[System.Diagnostics.CodeAnalysis.DoesNotReturn]");
-            using (cb.Block("private static void ThrowNullBuffer(int size)"))
-            {
-                cb.AppendLine("throw new AllocationException(\"RustBuffer.Alloc returned null data pointer (size=\" + size + \")\");");
-            }
-            cb.AppendLine();
-
-            // Static Constructor with verification & callback registration
-            using (cb.Block($"static _UniFFILib_{crateNorm}()"))
-            {
-                cb.AppendLine("#if NETCOREAPP3_0_OR_GREATER || NET5_0_OR_GREATER");
-                cb.AppendLine($"UniffiLibraryResolver.Register(typeof(_UniFFILib_{crateNorm}).Assembly, DllName, \"ffi_{crateNorm}_uniffi_contract_version\");");
-                cb.AppendLine("#endif");
-                cb.AppendLine();
-                cb.AppendLine("uniffiCheckContractApiVersion();");
-                if (!options.SkipChecksums)
-                {
-                    cb.AppendLine("uniffiCheckApiChecksums();");
-                }
-
-                foreach (var cbi in ci.CallbackInterfaces)
-                {
-                    if (IsTypeSuppressed(options, cbi.Name, TypeHelper.ToPascalCase(cbi.Name))) continue;
-                    cb.AppendLine($"RegisterCallback_{TypeHelper.ToPascalCase(cbi.Name)}();");
-                }
-            }
-            cb.AppendLine();
-
-            // Contract Version Check
-            using (cb.Block("static void uniffiCheckContractApiVersion()"))
-            {
-                using (cb.Block("try"))
-                {
-                    cb.AppendLine($"_ = ffi_{crateNorm}_uniffi_contract_version();");
-                }
-                using (cb.Block("catch (EntryPointNotFoundException)"))
-                {
-                    cb.AppendLine("// Scaffolding version symbol omitted; ignored.");
-                }
-            }
-            cb.AppendLine();
-
-            // Checksums Check
-            using (cb.Block("static void uniffiCheckApiChecksums()"))
-            {
-                if (!options.SkipChecksums)
-                {
-                    bool firstChecksum = true;
-                    foreach (var fn in ci.Functions)
-                    {
-                        if (fn.Checksum.HasValue)
-                        {
-                            using (cb.Block("try"))
-                            {
-                                string checkFn = $"uniffi_{crateNorm}_checksum_func_{TypeHelper.SanitizeIdentifier(fn.Name.ToLowerInvariant())}";
-                                cb.AppendLine($"var checksum = {checkFn}();");
-                                cb.AppendLine($"if (checksum != {fn.Checksum.Value}) throw new UniffiContractChecksumException($\"Checksum mismatch for {TypeHelper.EscapeStringLiteral(fn.Name)}: expected {fn.Checksum.Value}, got {{checksum}}\");");
-                            }
-                            using (cb.Block("catch (EntryPointNotFoundException)"))
-                            {
-                                cb.AppendLine(firstChecksum ? "return;" : "// Checksum symbol omitted; ignored.");
-                            }
-                            firstChecksum = false;
-                        }
-                    }
-                }
-            }
-            cb.AppendLine();
-
-            // RustBuffer FFI imports
-            cb.AppendLine($"[DllImport(DllName, EntryPoint = \"ffi_{crateNorm}_rustbuffer_alloc\", CallingConvention = CallingConvention.Cdecl)]");
-            cb.AppendLine("[SuppressGCTransition]");
-            cb.AppendLine($"public static extern RustBuffer ffi_{crateNorm}_rustbuffer_alloc(ulong size, ref UniffiRustCallStatus status);");
-            cb.AppendLine();
-            cb.AppendLine($"[DllImport(DllName, EntryPoint = \"ffi_{crateNorm}_rustbuffer_free\", CallingConvention = CallingConvention.Cdecl)]");
-            cb.AppendLine("[SuppressGCTransition]");
-            cb.AppendLine($"public static extern void ffi_{crateNorm}_rustbuffer_free(RustBuffer buffer, ref UniffiRustCallStatus status);");
-            cb.AppendLine();
-            cb.AppendLine($"[DllImport(DllName, EntryPoint = \"ffi_{crateNorm}_uniffi_contract_version\", CallingConvention = CallingConvention.Cdecl)]");
-            cb.AppendLine("[SuppressGCTransition]");
-            cb.AppendLine($"public static extern uint ffi_{crateNorm}_uniffi_contract_version();");
-            cb.AppendLine();
-
-            // Rust Future FFI imports (for async functions)
-            var declaredFutureSuffixes = new HashSet<string>(StringComparer.Ordinal);
-            void DeclareFutureFns(UniFFIType? returnType)
-            {
-                string suffix = TypeHelper.FutureSuffix(returnType);
-                if (!declaredFutureSuffixes.Add(suffix)) return;
-
-                string completeFfi = TypeHelper.FutureCompleteFfiType(returnType);
-
-                cb.AppendLine($"[DllImport(DllName, EntryPoint = \"ffi_{crateNorm}_rust_future_poll_{suffix}\", CallingConvention = CallingConvention.Cdecl)]");
-                cb.AppendLine($"public static extern void ffi_{crateNorm}_rust_future_poll_{suffix}(ulong handle, IntPtr callback, ulong data);");
-                cb.AppendLine();
-                cb.AppendLine($"[DllImport(DllName, EntryPoint = \"ffi_{crateNorm}_rust_future_cancel_{suffix}\", CallingConvention = CallingConvention.Cdecl)]");
-                cb.AppendLine($"public static extern void ffi_{crateNorm}_rust_future_cancel_{suffix}(ulong handle);");
-                cb.AppendLine();
-                cb.AppendLine($"[DllImport(DllName, EntryPoint = \"ffi_{crateNorm}_rust_future_complete_{suffix}\", CallingConvention = CallingConvention.Cdecl)]");
-                cb.AppendLine($"public static extern {completeFfi} ffi_{crateNorm}_rust_future_complete_{suffix}(ulong handle, ref UniffiRustCallStatus status);");
-                cb.AppendLine();
-                cb.AppendLine($"[DllImport(DllName, EntryPoint = \"ffi_{crateNorm}_rust_future_free_{suffix}\", CallingConvention = CallingConvention.Cdecl)]");
-                cb.AppendLine($"public static extern void ffi_{crateNorm}_rust_future_free_{suffix}(ulong handle);");
-                cb.AppendLine();
-            }
-
-            foreach (var fn in ci.Functions)
-            {
-                if (fn.IsAsync) DeclareFutureFns(fn.ReturnType);
-            }
-            foreach (var obj in ci.Objects)
-            {
-                if (IsTypeSuppressed(options, obj.Name, TypeHelper.ToPascalCase(obj.Name))) continue;
-                foreach (var ctor in obj.Constructors) if (ctor.IsAsync) DeclareFutureFns(new UniFFIType { Kind = TypeKind.Interface });
-                foreach (var m in obj.Methods) if (m.IsAsync) DeclareFutureFns(m.ReturnType);
-            }
-
-            // Function Checksums & Function Declarations
-            foreach (var fn in ci.Functions)
-            {
-                string fnLower = TypeHelper.SanitizeIdentifier(fn.Name.ToLowerInvariant());
-                if (!options.SkipChecksums && fn.Checksum.HasValue)
-                {
-                    cb.AppendLine($"[DllImport(DllName, EntryPoint = \"uniffi_{crateNorm}_checksum_func_{fnLower}\", CallingConvention = CallingConvention.Cdecl)]");
-                    cb.AppendLine("[SuppressGCTransition]");
-                    cb.AppendLine($"public static extern ushort uniffi_{crateNorm}_checksum_func_{fnLower}();");
-                    cb.AppendLine();
-                }
-
-                var ffiParams = new List<string>();
-                foreach (var param in fn.Inputs)
-                {
-                    ffiParams.Add($"{TypeHelper.ToFfiType(param.Type)} {TypeHelper.ToCamelCase(param.Name)}");
-                }
-
-                bool suppressGc = ShouldSuppressGCTransition(options, null, fn.Name, TypeHelper.ToPascalCase(fn.Name), fn.IsAsync);
-                if (fn.IsAsync)
-                {
-                    // Async returns ulong (future handle) and takes NO status param
-                    string paramList = string.Join(", ", ffiParams);
-                    cb.AppendLine($"[DllImport(DllName, EntryPoint = \"uniffi_{crateNorm}_fn_func_{fnLower}\", CallingConvention = CallingConvention.Cdecl)]");
-                    cb.AppendLine($"public static extern ulong uniffi_{crateNorm}_fn_func_{fnLower}({paramList});");
-                }
-                else
-                {
-                    string retFfi = fn.ReturnType != null ? TypeHelper.ToFfiType(fn.ReturnType) : "void";
-                    ffiParams.Add("ref UniffiRustCallStatus status");
-                    string paramList = string.Join(", ", ffiParams);
-                    cb.AppendLine($"[DllImport(DllName, EntryPoint = \"uniffi_{crateNorm}_fn_func_{fnLower}\", CallingConvention = CallingConvention.Cdecl)]");
-                    if (suppressGc) cb.AppendLine("[SuppressGCTransition]");
-                    cb.AppendLine($"public static extern {retFfi} uniffi_{crateNorm}_fn_func_{fnLower}({paramList});");
-                }
-                cb.AppendLine();
-            }
-
-            // Object constructors & methods
-            foreach (var obj in ci.Objects)
-            {
-                string objPascal = TypeHelper.ToPascalCase(obj.Name);
-                if (IsTypeSuppressed(options, obj.Name, objPascal)) continue;
-                string objLower = TypeHelper.SanitizeIdentifier(obj.Name.ToLowerInvariant());
-
-                cb.AppendLine($"[DllImport(DllName, EntryPoint = \"uniffi_{crateNorm}_fn_clone_{objLower}\", CallingConvention = CallingConvention.Cdecl)]");
-                cb.AppendLine("[SuppressGCTransition]");
-                cb.AppendLine($"public static extern IntPtr uniffi_{crateNorm}_fn_clone_{objLower}(IntPtr ptr, ref UniffiRustCallStatus status);");
-                cb.AppendLine();
-                cb.AppendLine($"[DllImport(DllName, EntryPoint = \"uniffi_{crateNorm}_fn_free_{objLower}\", CallingConvention = CallingConvention.Cdecl)]");
-                cb.AppendLine($"public static extern void uniffi_{crateNorm}_fn_free_{objLower}(IntPtr ptr, ref UniffiRustCallStatus status);");
-                cb.AppendLine();
-
-                foreach (var ctor in obj.Constructors)
-                {
-                    string ctorLower = TypeHelper.SanitizeIdentifier(ctor.Name.ToLowerInvariant());
-                    string ctorPascal = ctor.Name == "new" ? objPascal : TypeHelper.ToPascalCase(ctor.Name);
-                    bool suppressGc = ShouldSuppressGCTransition(options, objPascal, ctor.Name, ctorPascal, ctor.IsAsync);
-                    var ffiParams = new List<string>();
-                    foreach (var param in ctor.Inputs)
-                    {
-                        ffiParams.Add($"{TypeHelper.ToFfiType(param.Type)} {TypeHelper.ToCamelCase(param.Name)}");
-                    }
-
-                    if (ctor.IsAsync)
-                    {
-                        cb.AppendLine($"[DllImport(DllName, EntryPoint = \"uniffi_{crateNorm}_fn_constructor_{objLower}_{ctorLower}\", CallingConvention = CallingConvention.Cdecl)]");
-                        cb.AppendLine($"public static extern ulong uniffi_{crateNorm}_fn_constructor_{objLower}_{ctorLower}({string.Join(", ", ffiParams)});");
-                    }
-                    else
-                    {
-                        ffiParams.Add("ref UniffiRustCallStatus status");
-                        cb.AppendLine($"[DllImport(DllName, EntryPoint = \"uniffi_{crateNorm}_fn_constructor_{objLower}_{ctorLower}\", CallingConvention = CallingConvention.Cdecl)]");
-                        if (suppressGc) cb.AppendLine("[SuppressGCTransition]");
-                        cb.AppendLine($"public static extern IntPtr uniffi_{crateNorm}_fn_constructor_{objLower}_{ctorLower}({string.Join(", ", ffiParams)});");
-                    }
-                    cb.AppendLine();
-                }
-
-                foreach (var m in obj.Methods)
-                {
-                    string mLower = TypeHelper.SanitizeIdentifier(m.Name.ToLowerInvariant());
-                    string mPascal = TypeHelper.ToPascalCase(m.Name);
-                    bool suppressGc = ShouldSuppressGCTransition(options, objPascal, m.Name, mPascal, m.IsAsync);
-                    var ffiParams = new List<string> { "IntPtr ptr" };
-                    foreach (var param in m.Inputs)
-                    {
-                        ffiParams.Add($"{TypeHelper.ToFfiType(param.Type)} {TypeHelper.ToCamelCase(param.Name)}");
-                    }
-
-                    if (m.IsAsync)
-                    {
-                        cb.AppendLine($"[DllImport(DllName, EntryPoint = \"uniffi_{crateNorm}_fn_method_{objLower}_{mLower}\", CallingConvention = CallingConvention.Cdecl)]");
-                        cb.AppendLine($"public static extern ulong uniffi_{crateNorm}_fn_method_{objLower}_{mLower}({string.Join(", ", ffiParams)});");
-                    }
-                    else
-                    {
-                        string retFfi = m.ReturnType != null ? TypeHelper.ToFfiType(m.ReturnType) : "void";
-                        ffiParams.Add("ref UniffiRustCallStatus status");
-                        cb.AppendLine($"[DllImport(DllName, EntryPoint = \"uniffi_{crateNorm}_fn_method_{objLower}_{mLower}\", CallingConvention = CallingConvention.Cdecl)]");
-                        if (suppressGc) cb.AppendLine("[SuppressGCTransition]");
-                        cb.AppendLine($"public static extern {retFfi} uniffi_{crateNorm}_fn_method_{objLower}_{mLower}({string.Join(", ", ffiParams)});");
-                    }
-                    cb.AppendLine();
-                }
-            }
-
-            // Callback Interfaces VTable & P/Invokes
-            foreach (var cbi in ci.CallbackInterfaces)
-            {
-                if (IsTypeSuppressed(options, cbi.Name, TypeHelper.ToPascalCase(cbi.Name))) continue;
-                GenerateCallbackLibrarySupport(cb, cbi, crateNorm, namespaceResolver, callbackImplementations);
-            }
-        }
-        cb.AppendLine();
-    }
-
     private static void GenerateCallbackLibrarySupport(
         CSharpCodeBuilder cb,
         CallbackInterfaceMetadata cbi,
@@ -1059,7 +763,7 @@ public static class CodeGenerator
         IReadOnlyList<Arbitration.CallbackImplementationInfo>? callbackImplementations = null)
     {
         string cbiName = TypeHelper.ToPascalCase(cbi.Name);
-        string cbiLower = TypeHelper.SanitizeIdentifier(cbi.Name.ToLowerInvariant());
+        string init = new NativeSymbols(crateNorm).InitCallback(cbi.Name);
         string ifaceName = $"I{cbiName}";
         var matchedImplementations = callbackImplementations?
             .Where(impl => impl.ImplementedInterfaces.Any(i => i == ifaceName || i.EndsWith("." + ifaceName, StringComparison.Ordinal)))
@@ -1096,9 +800,7 @@ public static class CodeGenerator
         cb.AppendLine();
 
         // 2. Init callback P/Invoke
-        cb.AppendLine($"[DllImport(DllName, EntryPoint = \"uniffi_{crateNorm}_fn_init_callback_vtable_{cbiLower}\", CallingConvention = CallingConvention.Cdecl)]");
-        cb.AppendLine($"public static extern void uniffi_{crateNorm}_fn_init_callback_vtable_{cbiLower}(IntPtr vtable);");
-        cb.AppendLine();
+        Import(cb, init, "void", "IntPtr vtable");
 
         // 3. Async result structs
         for (int i = 0; i < cbi.Methods.Count; i++)
@@ -1514,7 +1216,7 @@ public static class CodeGenerator
 
                 cb.AppendLine($"_vtableAlloc_{cbiName} = Marshal.AllocHGlobal(sizeof(UniFfiVTable{cbiName}));");
                 cb.AppendLine($"*(UniFfiVTable{cbiName}*)_vtableAlloc_{cbiName} = vtable;");
-                cb.AppendLine($"uniffi_{crateNorm}_fn_init_callback_vtable_{cbiLower}(_vtableAlloc_{cbiName});");
+                cb.AppendLine($"{init}(_vtableAlloc_{cbiName});");
             }
             using (cb.Block("catch (EntryPointNotFoundException)"))
             {
@@ -2173,7 +1875,7 @@ public static class CodeGenerator
         options ??= new CodeGeneratorOptions();
         string objName = TypeHelper.ToPascalCase(obj.Name);
         string ifaceName = "I" + objName;
-        string objLower = TypeHelper.SanitizeIdentifier(obj.Name.ToLowerInvariant());
+        var symbols = new NativeSymbols(crateNorm);
 
         var streamDesc = AsyncStreamHeuristic.Detect(obj, ci, options.EffectiveUseNativeUnions);
 
@@ -2251,7 +1953,7 @@ public static class CodeGenerator
             {
                 cb.AppendLine("if (_pointer == IntPtr.Zero) ThrowDisposed();");
                 cb.AppendLine("var status = new UniffiRustCallStatus();");
-                cb.AppendLine($"var res = _UniFFILib.uniffi_{crateNorm}_fn_clone_{objLower}(_pointer, ref status);");
+                cb.AppendLine($"var res = _UniFFILib.{symbols.Clone(obj.Name)}(_pointer, ref status);");
                 cb.AppendLine("if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, NullCallStatusErrorHandler.INSTANCE, _UniFFILib.Free);");
                 cb.AppendLine("return res;");
             }
@@ -2370,7 +2072,7 @@ public static class CodeGenerator
                     }
                 }
 
-                string ctorLower = TypeHelper.SanitizeIdentifier(ctor.Name.ToLowerInvariant());
+                string constructor = symbols.Constructor(obj.Name, ctor.Name);
                 string ctorName = ctor.Name == "new" ? objName : TypeHelper.ToPascalCase(ctor.Name);
                 string errorHandler = ctor.Throws != null ? TypeHelper.ConverterInstance(ctor.Throws, crateNorm, namespaceResolver) : "NullCallStatusErrorHandler.INSTANCE";
 
@@ -2381,7 +2083,7 @@ public static class CodeGenerator
                     cb.AppendLine("[SkipLocalsInit]");
                     using (cb.Block($"public static Task<{objName}> {asyncCtorName}({string.Join(", ", asyncParamDecls)})"))
                     {
-                        cb.AppendLine($"ulong futureHandle = _UniFFILib.uniffi_{crateNorm}_fn_constructor_{objLower}_{ctorLower}({string.Join(", ", callArgs)});");
+                        cb.AppendLine($"ulong futureHandle = _UniFFILib.{constructor}({string.Join(", ", callArgs)});");
                         cb.AppendLine("return _UniFFIAsync.UniffiRustCallAsync(");
                         cb.Indent();
                         cb.AppendLine("futureHandle,");
@@ -2404,7 +2106,7 @@ public static class CodeGenerator
                     using (cb.Block($"public {objName}({string.Join(", ", paramDecls)})"))
                     {
                         cb.AppendLine("var status = new UniffiRustCallStatus();");
-                        cb.AppendLine($"_pointer = _UniFFILib.uniffi_{crateNorm}_fn_constructor_{objLower}_{ctorLower}({string.Join(", ", callArgs)});");
+                        cb.AppendLine($"_pointer = _UniFFILib.{constructor}({string.Join(", ", callArgs)});");
                         cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
                     }
                 }
@@ -2416,7 +2118,7 @@ public static class CodeGenerator
                     using (cb.Block($"public static {objName} {ctorName}({string.Join(", ", paramDecls)})"))
                     {
                         cb.AppendLine("var status = new UniffiRustCallStatus();");
-                        cb.AppendLine($"var ptr = _UniFFILib.uniffi_{crateNorm}_fn_constructor_{objLower}_{ctorLower}({string.Join(", ", callArgs)});");
+                        cb.AppendLine($"var ptr = _UniFFILib.{constructor}({string.Join(", ", callArgs)});");
                         cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
                         cb.AppendLine($"return CreateInternal(ptr);");
                     }
@@ -2469,7 +2171,7 @@ public static class CodeGenerator
                     }
                 }
 
-                string mLower = TypeHelper.SanitizeIdentifier(m.Name.ToLowerInvariant());
+                string entryPoint = symbols.Method(obj.Name, m.Name);
                 string methodName = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(m.Name), m.IsAsync);
                 bool isPartialMethod = false;
                 if (options.MethodConfigs != null)
@@ -2489,7 +2191,7 @@ public static class CodeGenerator
 
                 void EmitObjectCall(string assignment, string statusArgument)
                 {
-                    string call = $"{assignment}_UniFFILib.uniffi_{crateNorm}_fn_method_{objLower}_{mLower}(selfPtr{argsPrefix}{statusArgument});";
+                    string call = $"{assignment}_UniFFILib.{entryPoint}(selfPtr{argsPrefix}{statusArgument});";
                     if (lowered.Count == 0)
                     {
                         cb.AppendLine("var selfPtr = CloneRustArcPtr();");
@@ -2548,7 +2250,7 @@ public static class CodeGenerator
                             using (cb.Block("try"))
                             {
                                 cb.AppendLine("var selfPtr = CloneRustArcPtr();");
-                                cb.AppendLine($"futureHandle = _UniFFILib.uniffi_{crateNorm}_fn_method_{objLower}_{mLower}(selfPtr);");
+                                cb.AppendLine($"futureHandle = _UniFFILib.{entryPoint}(selfPtr);");
                             }
                             using (cb.Block("finally"))
                             {
@@ -2710,7 +2412,7 @@ public static class CodeGenerator
             using (cb.Block("public static void ReleasePointer(IntPtr pointer)"))
             {
                 cb.AppendLine("var status = new UniffiRustCallStatus();");
-                cb.AppendLine($"_UniFFILib.uniffi_{crateNorm}_fn_free_{objLower}(pointer, ref status);");
+                cb.AppendLine($"_UniFFILib.{symbols.Free(obj.Name)}(pointer, ref status);");
                 cb.AppendLine("if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, NullCallStatusErrorHandler.INSTANCE, _UniFFILib.Free);");
             }
             cb.AppendLine($"public override IntPtr Lower({objName} value) => value != null ? value.ClonePointer() : IntPtr.Zero;");
@@ -2778,7 +2480,7 @@ public static class CodeGenerator
                     }
                 }
 
-                string fnLower = TypeHelper.SanitizeIdentifier(fn.Name.ToLowerInvariant());
+                string entryPoint = new NativeSymbols(crateNorm).Function(fn.Name);
                 string methodName = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(fn.Name), fn.IsAsync);
                 string errorHandler = fn.Throws != null ? TypeHelper.ConverterInstance(fn.Throws, crateNorm, namespaceResolver) : "NullCallStatusErrorHandler.INSTANCE";
                 string partialMod = isPartial ? "partial " : "";
@@ -2790,7 +2492,7 @@ public static class CodeGenerator
                     cb.AppendLine("[SkipLocalsInit]");
                     using (cb.Block($"public static {partialMod}{retType} {methodName}({string.Join(", ", asyncParamDecls)})"))
                     {
-                        cb.AppendLine($"ulong futureHandle = _UniFFILib.uniffi_{crateNorm}_fn_func_{fnLower}({string.Join(", ", callArgs)});");
+                        cb.AppendLine($"ulong futureHandle = _UniFFILib.{entryPoint}({string.Join(", ", callArgs)});");
                         if (fn.ReturnType == null)
                         {
                             cb.AppendLine("return _UniFFIAsync.UniffiRustCallAsync(");
@@ -2833,12 +2535,12 @@ public static class CodeGenerator
                         cb.AppendLine("var status = new UniffiRustCallStatus();");
                         if (fn.ReturnType == null)
                         {
-                            cb.AppendLine($"_UniFFILib.uniffi_{crateNorm}_fn_func_{fnLower}({string.Join(", ", callArgs)});");
+                            cb.AppendLine($"_UniFFILib.{entryPoint}({string.Join(", ", callArgs)});");
                             cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
                         }
                         else
                         {
-                            cb.AppendLine($"var res = _UniFFILib.uniffi_{crateNorm}_fn_func_{fnLower}({string.Join(", ", callArgs)});");
+                            cb.AppendLine($"var res = _UniFFILib.{entryPoint}({string.Join(", ", callArgs)});");
                             cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
                             if (TypeHelper.IsFfiPrimitive(fn.ReturnType))
                             {

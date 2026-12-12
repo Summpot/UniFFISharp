@@ -20,28 +20,6 @@ internal sealed partial class BoltFfiEmitter
                 func.AsyncCancelSymbol ?? $"{func.Symbol}_cancel", func.AsyncFreeSymbol ?? $"{func.Symbol}_free");
     }
 
-    private static bool ShouldSuppressGCTransition(
-        Dictionary<string, Arbitration.MethodEmissionConfig>? methodConfigs,
-        string? className,
-        BoltFfiCanonicalName name,
-        bool isAsync)
-    {
-        if (methodConfigs == null || isAsync) return false;
-        string pascal = name.ToPascalCase();
-        string snake = name.ToSnakeCase();
-        if (!string.IsNullOrEmpty(className))
-        {
-            if (methodConfigs.TryGetValue($"{className}.{pascal}", out var qcfg) && qcfg.SuppressGCTransition)
-                return true;
-        }
-        if ((methodConfigs.TryGetValue(pascal, out var cfg) ||
-             methodConfigs.TryGetValue(snake, out cfg)) && cfg.SuppressGCTransition)
-        {
-            return true;
-        }
-        return false;
-    }
-
     private void EmitNativeMethods(
         StringBuilder sb,
         string libraryFileName,
@@ -98,7 +76,8 @@ internal sealed partial class BoltFfiEmitter
             if (!call.IsAsync)
             {
                 if (hasOutValue) parameters.Add($"out {valueType} out_val");
-                bool suppress = ShouldSuppressGCTransition(methodConfigs, owner, call.Name, call.IsAsync);
+                bool suppress = Arbitration.MethodEmissionConfig.ShouldSuppressGCTransition(
+                    methodConfigs, owner, call.Name.ToPascalCase(), call.Name.ToSnakeCase(), call.IsAsync);
                 Import(call.Symbol, result, string.Join(", ", parameters), suppress);
                 return;
             }

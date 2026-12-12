@@ -1,0 +1,102 @@
+using System;
+using System.Collections.Generic;
+using UniFFISharp.Generator.Metadata;
+
+namespace UniFFISharp.Generator.Codegen;
+
+public static partial class CodeGenerator
+{
+    // Imports and generated call sites must always refer to the same symbol.
+    private readonly struct NativeSymbols(string crate)
+    {
+        private static string Lower(string name) => TypeHelper.SanitizeIdentifier(name.ToLowerInvariant());
+
+        internal string Alloc => $"ffi_{crate}_rustbuffer_alloc";
+        internal string Release => $"ffi_{crate}_rustbuffer_free";
+        internal string ContractVersion => $"ffi_{crate}_uniffi_contract_version";
+        internal string Checksum(string name) => $"uniffi_{crate}_checksum_func_{Lower(name)}";
+        internal string Function(string name) => $"uniffi_{crate}_fn_func_{Lower(name)}";
+        internal string Clone(string owner) => $"uniffi_{crate}_fn_clone_{Lower(owner)}";
+        internal string Free(string owner) => $"uniffi_{crate}_fn_free_{Lower(owner)}";
+        internal string Constructor(string owner, string name) => $"uniffi_{crate}_fn_constructor_{Lower(owner)}_{Lower(name)}";
+        internal string Method(string owner, string name) => $"uniffi_{crate}_fn_method_{Lower(owner)}_{Lower(name)}";
+        internal string InitCallback(string name) => $"uniffi_{crate}_fn_init_callback_vtable_{Lower(name)}";
+        internal string Future(string action, string suffix) => $"ffi_{crate}_rust_future_{action}_{suffix}";
+    }
+
+    private static void Import(CSharpCodeBuilder cb, string symbol, string result, string parameters, bool suppress = false)
+    {
+        cb.AppendLine($"[DllImport(DllName, EntryPoint = \"{symbol}\", CallingConvention = CallingConvention.Cdecl)]");
+        if (suppress) cb.AppendLine("[SuppressGCTransition]");
+        cb.AppendLine($"public static extern {result} {symbol}({parameters});");
+        cb.AppendLine();
+    }
+
+    private static void GenerateNativeImports(CSharpCodeBuilder cb, ComponentInterface ci,
+        NativeSymbols symbols, CodeGeneratorOptions options)
+    {
+        const string status = "ref UniffiRustCallStatus status";
+        Import(cb, symbols.Alloc, "RustBuffer", $"ulong size, {status}", suppress: true);
+        Import(cb, symbols.Release, "void", $"RustBuffer buffer, {status}", suppress: true);
+        Import(cb, symbols.ContractVersion, "uint", "", suppress: true);
+
+        var declared = new HashSet<string>(StringComparer.Ordinal);
+        void DeclareFuture(UniFFIType? result)
+        {
+            string suffix = TypeHelper.FutureSuffix(result);
+            if (!declared.Add(suffix)) return;
+            Import(cb, symbols.Future("poll", suffix), "void", "ulong handle, IntPtr callback, ulong data");
+            Import(cb, symbols.Future("cancel", suffix), "void", "ulong handle");
+            Import(cb, symbols.Future("complete", suffix), TypeHelper.FutureCompleteFfiType(result), $"ulong handle, {status}");
+            Import(cb, symbols.Future("free", suffix), "void", "ulong handle");
+        }
+
+        foreach (var fn in ci.Functions)
+            if (fn.IsAsync) DeclareFuture(fn.ReturnType);
+        foreach (var obj in ci.Objects)
+        {
+            if (IsTypeSuppressed(options, obj.Name, TypeHelper.ToPascalCase(obj.Name))) continue;
+            foreach (var ctor in obj.Constructors)
+                if (ctor.IsAsync) DeclareFuture(UniFFIType.Primitive(TypeKind.Interface));
+            foreach (var method in obj.Methods)
+                if (method.IsAsync) DeclareFuture(method.ReturnType);
+        }
+
+        void DeclareCall(string symbol, string name, IReadOnlyList<FnParamMetadata> inputs, UniFFIType? result,
+            bool isAsync, string? owner = null, bool constructor = false)
+        {
+            var parameters = new List<string>();
+            if (owner != null && !constructor) parameters.Add("IntPtr ptr");
+            foreach (var input in inputs)
+                parameters.Add($"{TypeHelper.ToFfiType(input.Type)} {TypeHelper.ToCamelCase(input.Name)}");
+
+            // A future is started without a call status. Its completion supplies the status.
+            if (!isAsync) parameters.Add(status);
+            string ffi = isAsync ? "ulong" : constructor ? "IntPtr" : result == null ? "void" : TypeHelper.ToFfiType(result);
+            string managed = constructor && name == "new" ? owner! : TypeHelper.ToPascalCase(name);
+            bool suppress = Arbitration.MethodEmissionConfig.ShouldSuppressGCTransition(
+                options.MethodConfigs, owner, managed, name, isAsync);
+            Import(cb, symbol, ffi, string.Join(", ", parameters), suppress);
+        }
+
+        foreach (var fn in ci.Functions)
+        {
+            if (!options.SkipChecksums && fn.Checksum.HasValue)
+                Import(cb, symbols.Checksum(fn.Name), "ushort", "", suppress: true);
+            DeclareCall(symbols.Function(fn.Name), fn.Name, fn.Inputs, fn.ReturnType, fn.IsAsync);
+        }
+        foreach (var obj in ci.Objects)
+        {
+            string owner = TypeHelper.ToPascalCase(obj.Name);
+            if (IsTypeSuppressed(options, obj.Name, owner)) continue;
+            Import(cb, symbols.Clone(obj.Name), "IntPtr", $"IntPtr ptr, {status}", suppress: true);
+            Import(cb, symbols.Free(obj.Name), "void", $"IntPtr ptr, {status}");
+            foreach (var ctor in obj.Constructors)
+                DeclareCall(symbols.Constructor(obj.Name, ctor.Name), ctor.Name, ctor.Inputs, null,
+                    ctor.IsAsync, owner, constructor: true);
+            foreach (var method in obj.Methods)
+                DeclareCall(symbols.Method(obj.Name, method.Name), method.Name, method.Inputs, method.ReturnType,
+                    method.IsAsync, owner);
+        }
+    }
+}
