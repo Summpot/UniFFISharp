@@ -21,12 +21,20 @@ public static partial class CodeGenerator
         internal string Constructor(string owner, string name) => $"uniffi_{crate}_fn_constructor_{Lower(owner)}_{Lower(name)}";
         internal string Method(string owner, string name) => $"uniffi_{crate}_fn_method_{Lower(owner)}_{Lower(name)}";
         internal string InitCallback(string name) => $"uniffi_{crate}_fn_init_callback_vtable_{Lower(name)}";
-        internal FutureSymbols Future(UniFFIType? result) => new(crate, TypeHelper.FutureSuffix(result));
+
+        internal FutureSymbols Future(UniFFIType? result)
+        {
+            // UniFFI lowers bool to i8. Normalize before selecting both the
+            // future export family and its completion signature.
+            var carrier = result?.Kind == TypeKind.Boolean ? UniFFIType.Primitive(TypeKind.Int8) : result;
+            return new(crate, TypeHelper.FutureSuffix(carrier), TypeHelper.FutureCompleteFfiType(carrier));
+        }
     }
 
-    private readonly struct FutureSymbols(string crate, string suffix)
+    private readonly struct FutureSymbols(string crate, string suffix, string resultType)
     {
         internal string Suffix => suffix;
+        internal string ResultType => resultType;
         internal string Poll => $"ffi_{crate}_rust_future_poll_{suffix}";
         internal string Cancel => $"ffi_{crate}_rust_future_cancel_{suffix}";
         internal string Complete => $"ffi_{crate}_rust_future_complete_{suffix}";
@@ -56,7 +64,7 @@ public static partial class CodeGenerator
             if (!declared.Add(future.Suffix)) return;
             Import(cb, future.Poll, "void", "ulong handle, IntPtr callback, ulong data");
             Import(cb, future.Cancel, "void", "ulong handle");
-            Import(cb, future.Complete, TypeHelper.FutureCompleteFfiType(result), $"ulong handle, {status}");
+            Import(cb, future.Complete, future.ResultType, $"ulong handle, {status}");
             Import(cb, future.Free, "void", "ulong handle");
         }
 
