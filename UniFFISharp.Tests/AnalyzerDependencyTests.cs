@@ -4,11 +4,20 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
+using System.Threading;
+using System.Threading.Tasks;
 using UniFFISharp.Generator;
 using Xunit;
 
 namespace UniFFISharp.Tests;
 
+// An in-progress enumeration of even the default context's Assemblies can
+// keep collectible assemblies alive. Run GC assertions without other tests
+// loading code. Exercise overlapping analyzer loads explicitly below.
+[CollectionDefinition(nameof(AnalyzerDependencyTests), DisableParallelization = true)]
+public sealed class AnalyzerLoadCollection { }
+
+[Collection(nameof(AnalyzerDependencyTests))]
 public class AnalyzerDependencyTests
 {
     [Theory]
@@ -52,8 +61,27 @@ public class AnalyzerDependencyTests
     [InlineData("AsmResolver.PE")]
     public void ConflictingHostAssemblyStaysInPlaceAndParserTypesKeepTheirIdentity(string dependency)
     {
+        CheckReleased(LoadConflictingHost(dependency));
+    }
+
+    [Fact]
+    public async Task ConcurrentHostsReleaseTheirAnalyzerAndParserContexts()
+    {
+        string[] dependencies = ["AsmResolver", "AsmResolver.PE", "AsmResolver.PE.File"];
+        using var loaded = new Barrier(dependencies.Length);
+        var hosts = dependencies.Select(name => Task.Factory.StartNew(
+            () => LoadConflictingHost(name, loaded), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default));
+
+        // All three hosts must overlap. Collect only after all loaders exit.
+        foreach (var host in await Task.WhenAll(hosts)) CheckReleased(host);
+    }
+
+    private static (WeakReference Analyzer, WeakReference? Fallback) LoadConflictingHost(
+        string dependency, Barrier? loaded = null)
+    {
         WeakReference? fallback = null;
-        AssertUnloadable((context, generator, _) =>
+        var analyzer = LoadAndUnload((context, generator, _) =>
         {
             context.Resolving += static (_, _) => null;
             using var stream = new MemoryStream();
@@ -79,8 +107,15 @@ public class AnalyzerDependencyTests
                 Assert.Same(parser[reference.Name!], context.LoadFromAssemblyName(reference));
                 Assert.Same(parser[reference.Name!], isolated.LoadFromAssemblyName(reference));
             }
+            if (loaded != null) Assert.True(loaded.SignalAndWait(TimeSpan.FromSeconds(30)));
         });
-        if (fallback != null) AssertCollected(fallback);
+        return (analyzer, fallback);
+    }
+
+    private static void CheckReleased((WeakReference Analyzer, WeakReference? Fallback) host)
+    {
+        AssertCollected(host.Analyzer);
+        if (host.Fallback != null) AssertCollected(host.Fallback);
     }
 
     [Fact]
