@@ -247,6 +247,16 @@
       <_UniFFIInputStamp Condition="'$(_UniFFIInputStamp)' == ''">0</_UniFFIInputStamp>
     </PropertyGroup>
 
+    <!-- Keep the path|ticks contract. Also invalidate the compiler input when
+         an adjacent UniFFI archive appears, changes or disappears after Cargo. -->
+    <ItemGroup Condition="'$(UniFFILinkKind)' == 'Dynamic' and '$(_UniFFIRustLibraryIsArchive)' != 'true' and '$(UniFFIEngine)' != 'BoltFFI'">
+      <_UniFFISidecar Include="$([System.IO.Path]::ChangeExtension('$(UniFFIInputLibrary)', '.lib'))" />
+      <_UniFFISidecar Include="$([System.IO.Path]::ChangeExtension('$(UniFFIInputLibrary)', '.a'))" />
+      <AdditionalFiles Condition="'%(AdditionalFiles.Identity)' == '$(UniFFIInputStampFile)'">
+        <UniFFISidecars>@(_UniFFISidecar->Exists()->'%(Extension)=%(ModifiedTime)', ',')</UniFFISidecars>
+      </AdditionalFiles>
+    </ItemGroup>
+
     <WriteLinesToFile File="$(UniFFIInputStampFile)"
                       Lines="$(UniFFIInputLibrary)|$(_UniFFIInputStamp)"
                       Overwrite="true"

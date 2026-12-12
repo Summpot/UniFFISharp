@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -55,5 +56,31 @@ public class IncrementalInputTests
         var result = lib.CreateDriver(options).RunGenerators(CSharpCompilation.Create("Test")).GetRunResult();
         Assert.Null(result.Results.Single().Exception);
         Assert.Equal("UniFFIPreferenceAttributes.g.cs", Assert.Single(result.Results.Single().GeneratedSources).HintName);
+    }
+
+    [Fact]
+    public void AnAdjacentArchiveCanChangeWithoutChangingTheInputStamp()
+    {
+        using var library = new BoltTestLibrary(Json);
+        var compilation = CSharpCompilation.Create("Test");
+        var options = Options("UniFFI", "Demo");
+        var driver = library.CreateDriver(options, stampSuffix: "|123").RunGenerators(compilation);
+        Assert.DoesNotContain(driver.GetRunResult().GeneratedTrees, tree => tree.FilePath.Contains("UniFFIBindings.demo"));
+
+        string path = Path.ChangeExtension(library.LibraryPath, ".a");
+        var obj = NativeObjectFixture.Coff(NativeObjectFixture.UniRecord("Added"), "UNIFFI_META_ADDED");
+        File.WriteAllBytes(path, NativeObjectFixture.Archive(("record.obj", obj)));
+        driver = Rerun(driver, ".a=42");
+        Assert.Contains(driver.GetRunResult().GeneratedTrees, tree => tree.ToString().Contains("record struct Added"));
+
+        File.Delete(path);
+        driver = Rerun(driver, "");
+        Assert.DoesNotContain(driver.GetRunResult().GeneratedTrees, tree => tree.FilePath.Contains("UniFFIBindings.demo"));
+
+        GeneratorDriver Rerun(GeneratorDriver previous, string version) =>
+            previous.WithUpdatedAnalyzerConfigOptions(new BoltTestLibrary.OptionsProvider(new Dictionary<string, string>(options)
+            {
+                ["build_metadata.AdditionalFiles.UniFFISidecars"] = version
+            })).RunGenerators(compilation);
     }
 }

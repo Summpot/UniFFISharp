@@ -18,6 +18,7 @@
     <CompilerVisibleProperty Include="UniFFIWarnSuboptimalEngine" />
     <CompilerVisibleProperty Include="UniFFISkipChecksums" />
     <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="UniFFI" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="UniFFISidecars" />
   </ItemGroup>
 
 </Project>

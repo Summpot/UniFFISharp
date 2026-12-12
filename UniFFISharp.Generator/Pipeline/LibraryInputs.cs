@@ -25,11 +25,16 @@ internal static class LibraryInputs
                 return options.GetOptions(text).TryGetValue("build_metadata.AdditionalFiles.UniFFI", out var marker) &&
                        string.Equals(marker, "true", StringComparison.OrdinalIgnoreCase);
             })
-            .Select(static (pair, cancellationToken) => ReadStamp(pair.Left, cancellationToken));
+            .Select(static (pair, cancellationToken) =>
+            {
+                var options = pair.Right.GetOptions(pair.Left);
+                options.TryGetValue("build_metadata.AdditionalFiles.UniFFISidecars", out var sidecars);
+                return (Stamp: ReadStamp(pair.Left, cancellationToken), Sidecars: sidecars ?? "");
+            });
 
         // Formatting, namespace and partial method changes never trigger native I/O.
         return stampProvider.Combine(engine)
-            .Select(static (pair, _) => Extract(pair.Left, pair.Right))
+            .Select(static (pair, _) => Extract(pair.Left.Stamp, pair.Right))
             .WithTrackingName("UniFFI.LibraryMetadata")
             .Collect()
             .Select(static (items, _) => new EquatableArray<ExtractedLibraryMetadata>(items.ToArray()));
