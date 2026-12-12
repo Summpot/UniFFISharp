@@ -18,66 +18,27 @@ public static partial class CodeGenerator
         string ifaceName = $"I{cbiName}";
         var matchedImplementations = CallbackDispatch.Implementations(callbackImplementations, ifaceName);
 
-        // 1. VTable Struct (UniFFI 0.32 layout: uniffi_free, uniffi_clone first, then method pointers)
+        var slots = new CallbackSlot[cbi.Methods.Count];
+        for (int i = 0; i < slots.Length; i++) slots[i] = new CallbackSlot(cbiName, i, cbi.Methods[i]);
+
+        // UniFFI 0.32 puts free and clone before all methods in declaration order.
         using (cb.Block($"[StructLayout(LayoutKind.Sequential)] public unsafe partial struct UniFfiVTable{cbiName}"))
         {
             cb.AppendLine("public delegate* unmanaged[Cdecl]<ulong, void> uniffiFree;");
             cb.AppendLine("public delegate* unmanaged[Cdecl]<ulong, ulong> uniffiClone;");
-            for (int i = 0; i < cbi.Methods.Count; i++)
-            {
-                var m = cbi.Methods[i];
-                var fnTypes = new List<string> { "ulong" };
-                foreach (var p in m.Inputs)
-                {
-                    fnTypes.Add(TypeHelper.ToFfiType(p.Type));
-                }
-                if (m.IsAsync)
-                {
-                    fnTypes.Add("IntPtr");
-                    fnTypes.Add("ulong");
-                    fnTypes.Add("IntPtr");
-                }
-                else
-                {
-                    fnTypes.Add("IntPtr");
-                    fnTypes.Add("UniffiRustCallStatus*");
-                }
-                fnTypes.Add("void");
-                cb.AppendLine($"public delegate* unmanaged[Cdecl]<{string.Join(", ", fnTypes)}> m{i};");
-            }
+            foreach (var slot in slots)
+                cb.AppendLine($"public {slot.Pointer} {slot.Field};");
         }
         cb.AppendLine();
 
-        // 2. Init callback P/Invoke
         Import(cb, init, "void", "IntPtr vtable");
+        foreach (var slot in slots) slot.EmitResultStruct(cb);
 
-        // 3. Async result structs
-        for (int i = 0; i < cbi.Methods.Count; i++)
-        {
-            var m = cbi.Methods[i];
-            if (m.IsAsync)
-            {
-                string? ffiRet = m.ReturnType != null ? TypeHelper.ToFfiType(m.ReturnType) : null;
-                string resultStruct = $"ForeignFutureStruct_{cbiName}_{i}";
-
-                cb.AppendLine("[StructLayout(LayoutKind.Sequential)]");
-                using (cb.Block($"public partial struct {resultStruct}"))
-                {
-                    if (ffiRet != null)
-                    {
-                        cb.AppendLine($"public {ffiRet} returnValue;");
-                    }
-                    cb.AppendLine("public UniffiRustCallStatus callStatus;");
-                }
-                cb.AppendLine();
-            }
-        }
-
-        // 4. VTable pointer storage
+        // VTable pointer storage
         cb.AppendLine($"private static IntPtr _vtableAlloc_{cbiName} = IntPtr.Zero;");
         cb.AppendLine();
 
-        // 5. Free and Clone callbacks
+        // Free and Clone callbacks
         cb.AppendLine("[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]");
         using (cb.Block($"private static void CallbackFree_{cbiName}(ulong handle)"))
         {
@@ -92,30 +53,16 @@ public static partial class CodeGenerator
         }
         cb.AppendLine();
 
-        // 6. Method implementations
-        for (int i = 0; i < cbi.Methods.Count; i++)
+        foreach (var slot in slots)
         {
-            var m = cbi.Methods[i];
-            var ffiParams = new List<string> { "ulong uniffiHandle" };
-            foreach (var p in m.Inputs)
-            {
-                ffiParams.Add($"{TypeHelper.ToFfiType(p.Type)} {TypeHelper.ToCamelCase(p.Name)}");
-            }
-
+            var m = slot.Method;
             string methodName = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(m.Name), m.IsAsync);
-
             if (m.IsAsync)
             {
-                ffiParams.Add("IntPtr uniffiFutureCallback");
-                ffiParams.Add("ulong uniffiCallbackData");
-                ffiParams.Add("IntPtr uniffiOutReturn");
-
-                string resultStruct = $"ForeignFutureStruct_{cbiName}_{i}";
+                string resultStruct = slot.ResultStruct;
                 string taskRetType = m.ReturnType != null ? $"Task<{TypeHelper.ToCSharpType(m.ReturnType, crateNorm, namespaceResolver)}>" : "Task";
 
-                cb.AppendLine("[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]");
-                cb.AppendLine("[SkipLocalsInit]");
-                using (cb.Block($"private static unsafe void CallbackMethod_{cbiName}_{i}({string.Join(", ", ffiParams)})"))
+                using (slot.BeginImplementation(cb))
                 {
                     using (cb.Block($"if (!FfiConverterType{cbiName}.handleMap.TryGet(uniffiHandle, out var obj) || obj == null)"))
                     {
@@ -256,12 +203,12 @@ public static partial class CodeGenerator
                         cb.AppendLine("pDropped->handle = foreignHandle;");
                         cb.AppendLine("pDropped->free = _UniFFIAsync.DroppedCallbackPointer;");
                     }
-                    cb.AppendLine($"CompleteAsyncCallback_{cbiName}_{i}(callbackTask, futureHandle, foreignHandle, uniffiFutureCallback, uniffiCallbackData);");
+                    cb.AppendLine($"CompleteAsyncCallback_{slot.Id}(callbackTask, futureHandle, foreignHandle, uniffiFutureCallback, uniffiCallbackData);");
                 }
                 cb.AppendLine();
 
                 cb.AppendLine("[SkipLocalsInit]");
-                using (cb.Block($"private static async void CompleteAsyncCallback_{cbiName}_{i}({taskRetType} callbackTask, UniffiForeignFutureHandle futureHandle, ulong foreignHandle, IntPtr uniffiFutureCallback, ulong uniffiCallbackData)"))
+                using (cb.Block($"private static async void CompleteAsyncCallback_{slot.Id}({taskRetType} callbackTask, UniffiForeignFutureHandle futureHandle, ulong foreignHandle, IntPtr uniffiFutureCallback, ulong uniffiCallbackData)"))
                 {
                     using (cb.Block("try"))
                     {
@@ -330,9 +277,6 @@ public static partial class CodeGenerator
             }
             else
             {
-                ffiParams.Add("IntPtr uniffiOutReturn");
-                ffiParams.Add("UniffiRustCallStatus* callStatus");
-
                 var devirtParams = new List<string> { $"{ifaceName} target" };
                 for (int argIdx = 0; argIdx < m.Inputs.Count; argIdx++)
                 {
@@ -343,12 +287,10 @@ public static partial class CodeGenerator
                     devirtParams.Add($"ref {TypeHelper.ToCSharpType(m.ReturnType, crateNorm, namespaceResolver)} result");
                 }
                 devirtParams.Add("ref bool handled");
-                cb.AppendLine($"static partial void TryDevirtualize_{cbiName}_{i}({string.Join(", ", devirtParams)});");
+                cb.AppendLine($"static partial void TryDevirtualize_{slot.Id}({string.Join(", ", devirtParams)});");
                 cb.AppendLine();
 
-                cb.AppendLine("[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]");
-                cb.AppendLine("[SkipLocalsInit]");
-                using (cb.Block($"private static unsafe void CallbackMethod_{cbiName}_{i}({string.Join(", ", ffiParams)})"))
+                using (slot.BeginImplementation(cb))
                 {
                     using (cb.Block($"if (!FfiConverterType{cbiName}.handleMap.TryGet(uniffiHandle, out var obj) || obj == null)"))
                     {
@@ -364,7 +306,7 @@ public static partial class CodeGenerator
                         {
                             cb.AppendLine("bool handled = false;");
                             string devirtArgs = callArgs.Count > 0 ? $"obj, {callArgsJoined}, ref handled" : "obj, ref handled";
-                            cb.AppendLine($"TryDevirtualize_{cbiName}_{i}({devirtArgs});");
+                            cb.AppendLine($"TryDevirtualize_{slot.Id}({devirtArgs});");
                             using (cb.Block("if (!handled)"))
                             {
                                 if (matchedImplementations.Length > 0)
@@ -388,7 +330,7 @@ public static partial class CodeGenerator
                             cb.AppendLine("bool handled = false;");
                             cb.AppendLine($"{csRetType} res = default!;");
                             string devirtArgs = callArgs.Count > 0 ? $"obj, {callArgsJoined}, ref res, ref handled" : "obj, ref res, ref handled";
-                            cb.AppendLine($"TryDevirtualize_{cbiName}_{i}({devirtArgs});");
+                            cb.AppendLine($"TryDevirtualize_{slot.Id}({devirtArgs});");
                             using (cb.Block("if (!handled)"))
                             {
                                 if (matchedImplementations.Length > 0)
@@ -432,7 +374,7 @@ public static partial class CodeGenerator
             }
         }
 
-        // 7. Registration method
+        // Registration method
         using (cb.Block($"public static unsafe void RegisterCallback_{cbiName}()"))
         {
             using (cb.Block($"if (_vtableAlloc_{cbiName} != IntPtr.Zero)"))
@@ -445,10 +387,8 @@ public static partial class CodeGenerator
                 {
                     cb.AppendLine($"uniffiFree = &CallbackFree_{cbiName},");
                     cb.AppendLine($"uniffiClone = &CallbackClone_{cbiName},");
-                    for (int i = 0; i < cbi.Methods.Count; i++)
-                    {
-                        cb.AppendLine($"m{i} = &CallbackMethod_{cbiName}_{i},");
-                    }
+                    foreach (var slot in slots)
+                        cb.AppendLine($"{slot.Field} = &{slot.Implementation},");
                 }
 
                 cb.AppendLine($"_vtableAlloc_{cbiName} = Marshal.AllocHGlobal(sizeof(UniFfiVTable{cbiName}));");
