@@ -107,49 +107,19 @@ internal static class UserDeclarations
             var symbol = ctx.SemanticModel.GetDeclaredSymbol(methodDecl, ct) as IMethodSymbol;
             if (symbol == null) return null;
 
-            string methodName = symbol.Name;
-            string typeName = symbol.ContainingType?.Name ?? string.Empty;
-            string ns = NamespaceOf(symbol);
-
-            var engine = InteropEngine.Auto;
-            bool hasExplicit = false;
-            bool suppressGCTransition = false;
-
-            foreach (var attr in symbol.GetAttributes())
-            {
-                if (!hasExplicit && TryResolveEngine(attr, out var resolved))
-                {
-                    engine = resolved;
-                    hasExplicit = true;
-                }
-                if (IsSuppressGCTransitionAttribute(attr))
-                {
-                    suppressGCTransition = true;
-                }
-            }
-
-            if (!hasExplicit && symbol.ContainingType != null)
-            {
-                foreach (var attr in symbol.ContainingType.GetAttributes())
-                {
-                    if (TryResolveEngine(attr, out var resolved))
-                    {
-                        engine = resolved;
-                        hasExplicit = true;
-                        break;
-                    }
-                }
-            }
+            var attributes = symbol.GetAttributes();
+            var engine = PreferenceMarkers.Read(attributes);
+            if (engine == InteropEngine.Auto && symbol.ContainingType != null)
+                engine = PreferenceMarkers.Read(symbol.ContainingType.GetAttributes());
 
             return new UserPartialMethodInfo(
-                containingNamespace: ns,
-                containingTypeName: typeName,
-                methodName: methodName,
+                containingNamespace: NamespaceOf(symbol),
+                containingTypeName: symbol.ContainingType?.Name ?? string.Empty,
+                methodName: symbol.Name,
                 parameterCount: symbol.Parameters.Length,
                 engine: engine,
-                hasExplicitOverride: hasExplicit,
-                suppressGCTransition: suppressGCTransition
-            );
+                hasExplicitOverride: engine != InteropEngine.Auto,
+                suppressGCTransition: attributes.Any(IsSuppressGCTransitionAttribute));
         }
 
         if (ctx.Node is ClassDeclarationSyntax classDecl)
@@ -157,44 +127,14 @@ internal static class UserDeclarations
             var symbol = ctx.SemanticModel.GetDeclaredSymbol(classDecl, ct) as INamedTypeSymbol;
             if (symbol == null) return null;
 
-            string typeName = symbol.Name;
-            string ns = NamespaceOf(symbol);
-
-            foreach (var attr in symbol.GetAttributes())
-            {
-                if (TryResolveEngine(attr, out var resolved))
-                {
-                    return new UserTypePreferenceInfo(ns, typeName, resolved);
-                }
-            }
+            var engine = PreferenceMarkers.Read(symbol.GetAttributes());
+            if (engine != InteropEngine.Auto)
+                return new UserTypePreferenceInfo(NamespaceOf(symbol), symbol.Name, engine);
 
             return CallbackCandidates.Read(ctx.SemanticModel, classDecl, symbol, ct);
         }
 
         return null;
-    }
-
-    private static bool TryResolveEngine(AttributeData attr, out InteropEngine engine)
-    {
-        engine = InteropEngine.Auto;
-        string? attrName = attr.AttributeClass?.Name;
-        if (string.IsNullOrEmpty(attrName)) return false;
-
-        if (string.Equals(attrName, "PreferUniFFIAttribute", StringComparison.Ordinal) ||
-            string.Equals(attrName, "PreferUniFFI", StringComparison.Ordinal))
-        {
-            engine = InteropEngine.UniFFI;
-            return true;
-        }
-
-        if (string.Equals(attrName, "PreferBoltFFIAttribute", StringComparison.Ordinal) ||
-            string.Equals(attrName, "PreferBoltFFI", StringComparison.Ordinal))
-        {
-            engine = InteropEngine.BoltFFI;
-            return true;
-        }
-
-        return false;
     }
 }
 

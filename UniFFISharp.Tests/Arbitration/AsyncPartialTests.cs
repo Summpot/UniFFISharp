@@ -18,7 +18,13 @@ public class AsyncPartialTests
     [InlineData("Dual", "[PreferBoltFFI]", "BoltFFI")]
     public void TheManagedPartialDeclarationSelectsExactlyOneImplementation(string mode, string attribute, string owner)
     {
-        using var library = new BoltTestLibrary("""
+        using var library = CreateJobsLibrary();
+        VerifyOwner(library, mode, attribute, owner);
+    }
+
+    private static BoltTestLibrary CreateJobsLibrary()
+    {
+        var library = new BoltTestLibrary("""
             {"magic":"boltffi.bindings","package":{"name":"jobs"},"bindings":{"Native":{"decls":[
               {"Function":{"name":"fetch_value","symbol":"fetch","callable":{"execution":"Async","returns":{"ty":"I64"}}}}
             ]}}}
@@ -27,6 +33,23 @@ public class AsyncPartialTests
         byte[] function = [0, 4, .. "jobs"u8, 11, .. "fetch_value"u8, 0, 1, 0, 7, 0, 0];
         File.WriteAllBytes(Path.ChangeExtension(library.LibraryPath, ".a"), NativeObjectFixture.Archive(
             ("fetch.obj", NativeObjectFixture.Coff(function, "UNIFFI_META_FETCH"))));
+        return library;
+    }
+
+    [Theory]
+    [InlineData("[PreferUniFFI]", "", "UniFFI")]
+    [InlineData("[PreferBoltFFI]", "[PreferUniFFI]", "UniFFI")]
+    [InlineData("[PreferUniFFI]", "[PreferBoltFFI]", "BoltFFI")]
+    [InlineData("[PreferBoltFFI]", "[PreferUniFFI, PreferBoltFFI]", "UniFFI")]
+    [InlineData("[PreferUniFFI]", "[PreferBoltFFI, PreferUniFFI]", "BoltFFI")]
+    public void MethodPreferencePrecedesTheClassAndFirstExplicitMarkerWins(string type, string method, string owner)
+    {
+        using var library = CreateJobsLibrary();
+        VerifyOwner(library, "Dual", method, owner, type);
+    }
+
+    private static void VerifyOwner(BoltTestLibrary library, string mode, string attribute, string owner, string type = "")
+    {
         var options = new Dictionary<string, string>
         {
             ["build_metadata.AdditionalFiles.UniFFI"] = "true",
@@ -38,6 +61,7 @@ public class AsyncPartialTests
             using System.Threading.Tasks;
             using UniFFISharp;
             namespace Jobs;
+            {{type}}
             public static partial class JobsMethods
             {
                 {{attribute}}
