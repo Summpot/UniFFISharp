@@ -128,6 +128,8 @@ type and project preferences during selection.
 
 [TypeBindings](UniFFISharp.Generator/Pipeline/TypeBindings.cs) assigns
 shared types separately from [method selection](UniFFISharp.Generator/Pipeline/MethodBindings.cs).
+When compatible records or data enums share a managed declaration,
+each engine retains its own wire field order and variant tags.
 `PreferUniFFI` keeps independent method generation for the two engines.
 If both expose identical free methods, use separate namespaces or select
 a single engine to avoid duplicate declarations. `Error` reports detected

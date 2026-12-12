@@ -24,209 +24,148 @@ The runtime references the generator for build order only. Consumers load the
 generator as a netstandard2.0 analyzer with embedded and packaged AsmResolver
 assemblies. Generated C# links against runtime types and native exports by name.
 Check reflection, string-emitted calls, MSBuild imports and package contents
-before removing any path. The publish workflow is outside this local exercise.
+before removing any path. Publishing is outside the scope of local verification.
 
-## Work queue
+## Review index
 
 In the 40 commits through the baseline, BoltFfiCodeGenerator, UniFFIGenerator,
-and CodeGenerator changed 24, 17 and 16 times.
+and CodeGenerator changed 24, 17 and 16 times. The table lists representative
+commits. Use `git log --oneline --reverse 6eea0c8..HEAD` for the full order.
+Each batch has a local commit. Undo dependent batches newest first.
 
-| Status | Change and local verification |
-| --- | --- |
-| Done | Shared test fixtures and Release verification (`d6ad055`, `5b69781`). Negative checks cover a failing assertion and a Cargo exit code of 37. |
-| Done | Per-call BoltFFI state, managed signatures and native imports (`1064029` through `3dbf92b`). Reentry and a complex constructor exposed incorrect output on the base revision. Compilation and reflection check managed and native signatures. |
-| Done | Shared names and signature eligibility (`db534c0`, `7713d33`). Prediction does not require an export. Actual BoltFFI binding requires a symbol and return plan. |
-| Done | Incremental inputs, method ownership, crate routing and output (`3ffba18` through `2d5e891`). 214 tests passed. A local Roslyn probe compared 160 sources and 64 diagnostic logs byte for byte across 64 settings. The matrix checks generation, with separate compilation tests for representative outputs. |
-| Done | UniFFI imports, futures, signatures, numeric bindings and converters (`d33b1f9` through `716fa4e`). A compiled fixture exposed four swapped-field decoders. The constructor order and wire order are now tested separately. |
-| Done | BoltFFI encoding, payload bounds and future lifetime (`85f30fc` through `77e95bb`). 276 tests passed. Two cancellation-count tests failed before the fix. Concurrent handle and lifetime tests also passed five repeated runs. |
-| Done | Bounded binary parsing and symbol registration (`a248b23` through `0aa0430`). Real Rust/LLVM fixtures for seven targets produced identical metadata names on 19 files. Synthetic tests cover byte order, malformed bounds, index variants and padding. |
-| Done | Cache and build invalidation (`9c86ed2`, `75fb966`). A local consumer regenerated after adding, rewriting and removing adjacent archives. Its original stamp was unchanged and a repeated build skipped compilation. |
-| Done | Package integration (`f56590f` through `6c9a210`). 319 tests passed. The packaged benchmark bindings ran on net8.0, net10.0 and win-x64 NativeAOT. The static test originally failed to link the Windows address-wait APIs. |
-| Done | Build and clean share Cargo manifest, package selection and validation (`4bfb6cf`). The package test uses an echo command to exercise both paths without cleaning the workspace. |
-| Done | BoltFFI type plans, declaration text and per-envelope references (`8e5211e` through `9682d9b`). Before and after results matched on 10,773 local parser cases. 339 tests passed. |
-| Done | UniFFI slice bounds, callable layouts and literal consumption (`9f3cb0a` through `1cb5231`). A three-byte input reproduced two integer overflow failures. Tests truncate four signature fixtures at every byte and check their checksums. |
-| Done | BoltFFI recursive metadata reads (`968dcb2`). A separate process recovered the three valid frames around two 100,000-level frames on 512, 1024 and 4096 KiB stacks. 359 tests passed. |
-| Done | Built-in codecs, optional errors and C# 15 unions (`dcef5fc` through `033b7ba`). A compiled 51-field model and both .NET 11 union formats round-trip. The package also runs a native union against Rust. |
-| Done | Collection loops, field defaults, variant tags and nested codecs (`21b6717` through `9cb3563`). Both writer forms run against nested maps, sets and options. Shared Cdecl parameters are checked through live generated callbacks, with and without direct dispatch. Managed aliases are tested separately from import selection. |
-| Done | Fallible class outputs (`0f0685e`). Two compilation tests and a temporary Rust fixture using BoltFFI 0.31.0 exposed mismatched imports. After the fix the real library passed 25 rounds of constructors, factories, scalar and buffer calls with eight error paths. 377 tests passed. |
-| Done | Call argument scope, result conversion and record errors (`c3067a0` through `f0003a3`). A Rust fixture exercised ten error paths and the normal calls in 25 rounds. |
-| Done | Callback registration, handle rollback and argument encoding (`ca7a6d7`, `627a9a2`). Six regression tests first failed. In the 64-setting matrix all diagnostic logs and 112 sources stayed identical. A local script checked the remaining 48 sources against the original with only the expected cleanup edits applied. |
-| Done | Handle reuse and big-endian streams (`3193af6` through `9962318`). Filled and reused the handle table. On net8.0 and net10.0 the local UniFFI and BoltFFI wire probes matched the original 3,725,046 and 576,272 bytes respectively. |
-| Done | Roslyn test isolation and compilation (`42cf346` through `b0194db`). All 403 tests passed with the same discovered IDs after splitting files. Driver tests now compile user and generated code together, including a synthetic dual export through a COFF archive. |
-| Done | Arbitration (`602bfbc`, `d69183d`). A local comparison over 105,001 signatures and three preferences matched the original choices and reason text. The warmed numeric-signature probe reported zero managed bytes for 1, 8 and 32 inputs. This is a narrow allocation check. |
-| Done | Callback dispatch, slots and completion (`a212864` through `54093fc`). Two failed partial-hook cases showed an extra buffer free. Compiled Cdecl fixtures exercise hook fallback, deferred completion and synchronous replies. |
-| Done | Pending callbacks and registration (`fc90ef1` through `af24ac8`). Reproduced drop-time leaks, escaping exceptions and unpublished table leaks. Verified 25 rounds with UniFFI 0.32, with separate controlled managed tests for drop races and injected failures. |
-| Done | UniFFI call ownership (`fa0d32d` through `2c745f4`). The constructor test detected a null Arc release. Eleven pre-transfer cases failed before the fix. Afterward 465 tests passed. In the generation matrix 64 sources and all diagnostic logs matched the base. A local comparison applied the reviewed edits to the other 96 and checked every byte. |
-| Done | BoltFFI pre-call cleanup (`7f29099`). Six failures reproduced before the fix. Two post-transfer controls keep the proxy and callback owned by Rust. |
-| Done | Callback selection (`211e65e` through `c483b1b`). Compiled explicit implementations and duplicate names across engines. Renaming an unrelated interface implementation now keeps binding output cached in a tracked Roslyn run. Renaming a real target still triggers generation. |
-| Done | UniFFI future imports (`03f91a3`, `236550a`). Native calls round-trip signed byte, boolean, object and full-width unsigned values against UniFFI 0.32 over 25 rounds. |
-| Done | Benchmark verification (`f2904ce` through `f814b44`). A corrupt final byte and an extra echo suffix passed the old verifier and failed the new one. Release output and all 224 discovered benchmark names stayed identical. Timing methods are untouched. |
-| Done | Crate assembly (`f31e848`, `be74dcc`). Three repeated-build tests exposed duplicate members. All 19 binary samples retained their metadata. |
-| Done | Imported types (`8e3618b` through `433e56f`). A pair estimated at two bytes actually wrote nine. Both enum layouts failed to compile for optional values and streams. Compiled round-trips, stream signatures and the .NET 11 nullable native union passed after the fixes. 507 tests passed. |
-| Done | UniFFI layout traversal (`e5b9824`). A local probe checked 31,250 widths and 25 generated bindings. A 50,000-level graph finished on three small stacks. |
-| Done | UTF-8 transfer and allocation bounds (`a94acc9` through `6ee19b4`). Tests cover a failed write, signed lengths, checked field and collection totals, and mixed map widths. A valid five-byte entry with an empty record previously failed. |
-| Done | Callback discovery and dispatch (`9102d17`, `dd6ec47`). Both Cdecl bridges returned 1, 1, 1 when a derived class reimplemented its interface. Both now return 1, 2, 1. All 533 tests passed. |
-| Done | Type ownership and namespaces (`3a03768`, `557b4d8`). Four preferences retain the input list on repeated use. Five tests first failed on global aliases. The dual bindings now compile into one namespace. |
-| Done | UniFFI parameters and both callback bridges (`06fc505` through `9636f87`). Named calls reached all seven original positions. Cdecl tests cover an input shadowing the receiver, the partial hook, direct dispatch and the async reply. |
-| Done | BoltFFI call state and parameters (`9964189` through `e2e8209`). Two tests cover 17 parameter names. A temporary dual-engine Rust library first failed C# compilation. 25 rounds then verified named arguments and cancellation parameters on both engines, plus BoltFFI errors. |
-| Done | Constructor reads (`8c0ca5e`). An encoded field named reader failed compilation. Tested a re-ordered external constructor and read/write bytes. 555 tests passed, plus the .NET 11 union and both native fixtures. |
-| Done | Async partial methods (`b512a80`, `cfce83e`). Five cases exposed missing implementations or incorrect alias handling. Both implementations in a real consumer also produced CS1066. The dual library now runs with warnings as errors, including both cancellation tokens. |
-| Done | BoltFFI vector lengths (`a58697a`). The old callback received zero of three integers. A compiled length expression produced 8 for 4,294,967,304 bytes. Both directions now use the native units. A temporary Rust fixture passed 25 rounds including records, empty lists, direct and mixed callbacks. |
-| Done | Buffer bounds and library resolution (`7d337f3`, `76eca61`). A capacity of three previously permitted a seven-byte view. In a controlled copy, a second registrar returned before installation on net8.0 and net10.0. It now waits. The host resolver remains in control. |
-| Done | BoltFFI callback proxy (`014b25e`). Three tests exposed early release during invocation, cloning and concurrent disposal. Added a nested call case. All 581 tests passed. Five repeated runs of 62 lifetime and concurrency tests passed. |
-| Done | Class and proxy lifetimes (`c93fa43` through `1002284`). Tested competing calls, disposal, aliasing, entry failure and transfer. A temporary Rust library counted exactly 250 drops over 25 rounds. |
-| Done | Returned buffers and bulk reads (`d3b8d61` through `83026fa`). Injected status, cancellation and truncated input failures. Wire probes matched the base on .NET 8 and 10. |
-| Done | Package API checks and quickstart (`d9084ed` through `069ac94`). SDKs 10 and 11 passed. Renaming a parameter on either side failed the strict check. Built the README consumer against UniFFI 0.32.2 and the local package in Debug and Release. |
-| Done | Names and declaration ownership (`c0450b3` through `d451ab9`). Three Rust consumers exposed missing types and duplicate declarations in the original package. The new package passed 25 rounds each across crates, engine namespaces and snake_case metadata. All 652 tests passed. |
-| Done | BoltFFI subscriptions (`eda4708` through `92497c1`). A C# consumer of a Rust library using BoltFFI 0.31.0 ran 25 rounds across five instance streams, including direct and encoded batches, early exit and disposal. Eighteen legacy metadata shapes generated identical stream code. |
-| Done | Dependency boundaries (`e0291ca`). In a temporary copy, adding cross-reader edges and a Codegen reference to Arbitration broke exactly the three affected isolation tests. The entire project still compiled. Removing the edges restored all four checks. |
-| Done | Analyzer loading and packaging (`74f2a34` through `c3e7380`). The legacy host read a real PE using only embedded dependencies. A .NET 10 host read the same crate and reclaimed both contexts for all seven combinations of lower-version parser stubs. Cold and repeated packs produced the same four analyzer files. |
-| Next | Check preference declarations and run the final integration suite. |
+| Area | Examples | Checks and observed outcomes |
+| --- | --- | --- |
+| Tests and benchmark verification | `d6ad055`, `42cf346`, `419eaac` | Replaced machine-specific dumps and simulated arbitration. Wrong final bytes and echo suffixes now fail Release verification. Cargo exit 37 propagates. All 224 benchmark names stayed unchanged. |
+| Binary formats and cache | `30e4bf6`, `0aa0430`, `9c86ed2`, `75fb966` | Matched metadata on 19 Rust and LLVM files for seven targets. Adding, replacing and removing adjacent archives caused recompilation. A repeat build skipped compilation. |
+| Metadata models | `8e5211e`, `31ab32e`, `968dcb2`, `f31e848` | Matched 10,773 BoltFFI plans. Truncated UniFFI signatures at each byte. Recovered valid frames around 100,000-level inputs. Repeated crate builds keep member counts stable. |
+| Compiler inputs and selection | `d178356`, `602bfbc`, `b512a80`, `0f78c4f`, `e9f46f6` | Compared 105,001 signatures under three preferences, including reasons. Checked async partials and aliased class markers. The last syntax refactor preserved selections on 23,039 nodes. |
+| Crates and shared declarations | `3a03768`, `33bc3c3`, `e35c0c6`, `26a91b1` | Compiled cross-crate, split namespace and snake_case consumers. Ran Rust round-trips with shared records and data enums, including native unions. |
+| UniFFI emission | `d33b1f9`, `7c899f9`, `236550a`, `e5b9824` | Verified reordered constructors and native boolean, signed byte, object and full-width unsigned futures. Traversed a 50,000-level type graph on three stack sizes. |
+| BoltFFI emission | `1064029`, `0f0685e`, `a58697a`, `92497c1` | Reentered generation on one thread. Exercised fallible factories, primitive and record vectors, and five Rust subscriptions. Compared 18 legacy stream shapes. |
+| Callback and argument ownership | `390dfd4`, `daaa35b`, `2c745f4`, `dd6ec47`, `1002284` | Tested dropped replies, rejected hooks, pre-entry failure and concurrent disposal. Verified 250 native class drops over 25 rounds. |
+| Shared code generation | `06fc505`, `e2e8209`, `320fced`, `c42d20a` | Compiled named calls and both cancellation tokens. Compared literal escaping for every UTF-16 code unit. Only U+0085, U+2028 and U+2029 needed additional escaping. |
+| Runtime | `85f30fc`, `77e95bb`, `3193af6`, `76eca61`, `83026fa` | Compared UniFFI and BoltFFI wire bytes on .NET 8 and 10. Filled and reused the handle table. Tested cancellation, bounds and simultaneous registrations. |
+| Packaging and analyzer loading | `f56590f`, `d9084ed`, `9034633`, `c3e7380` | Built local package consumers and a static Windows x64 NativeAOT executable. Tested legacy embedded loading and all seven combinations of older parser assemblies on .NET 10. |
+| Dependencies | `e0291ca`, `e32676d` | Compiled readers, selection and emitters separately. Injected cross-layer references failed the affected isolation tests even when the whole project built. |
 
-### Decisions
+### Measured scope
 
-The Roslyn entry point registers the pipeline. `AnalyzerDependencies.props`
-lists the parser packages, resources and build outputs. `AnalyzerDependencies`
-uses those embedded names. A .NET Framework host resolves exact simple names.
-On a modern host, a lower version in the analyzer context triggers a local
-fallback for the entire parser group. Existing compatible names remain
-host-owned. Unloading detaches the handler and releases the fallback.
-`LibraryInputs` owns library invalidation. `GeneratorSettings` and
-`UserDeclarations` normalize independent inputs. `BindingOutput` deduplicates
-per invocation. `CrateMap` scopes names to a library. `TypeBindings` filters
-coexisting declarations without editing its inputs. `MethodBindings` matches
-declarations and passes preferences to `InteropArbitrator`. Emitters never
-change cached metadata. Generated hints, source encoding, SHA-256, diagnostic
-IDs and public entry points remain stable.
+* Tracked C#, project and build files in `UniFFISharp.Generator` and `UniFFISharp`
+  went from 17,966 lines in 47 files to 14,946 in 125. The three frequently
+  edited files above went from 2,736, 1,341 and 2,864 lines to 185, 44 and 128.
+  Smaller files alone do not demonstrate independent work. The two experiments
+  below check which rules can change independently.
+* In Release, SDK 10.0.115 passed 723 tests at the final code change.
+  SDK 11.0.100 passed the same 723 IDs before the last syntax-only refactor.
+  Its final build succeeded. The two runtime targets and packaged analyzer
+  passed strict API comparison with a baseline built by the same SDK.
+  Of 176 original test IDs, 168 remain. Four hand-written arbitration
+  simulations now exercise actual output, one EditorConfig test was split,
+  one parsing test moved classes and two local dumps were replaced by
+  assertions on portable fixtures.
+* During the shared codec work, two local 64-configuration compilation
+  comparisons kept every successful build and added no diagnostics. Each
+  removed 16 missing-member errors. Generated sources alone compiled in
+  56 configurations on both revisions. Four `Error` configurations expose
+  deliberate collisions and four `PreferUniFFI` configurations expose
+  duplicate free methods. Adding the sample caller compiled in 40 cases
+  on both revisions. Its UniFFI-specific declarations do not fit every
+  engine and namespace choice.
+* Local differential probes and native fixtures were run at their respective
+  changes. The byte comparisons covered 3,725,046 UniFFI bytes and 576,272
+  BoltFFI bytes per runtime. Native execution was on Windows x64. Other
+  targets were inspected as binaries. No new timing measurements were made.
 
-Pair the engines by configuration. Resolve references using the namespace
-each engine actually emits. A top-level type and a member of the methods
-class can coexist. Keep the broad `Error` diagnostics and the existing
-selection when both engines and a type shared the same name. Extra type
-matches use the exact C# namespace and spelling. An enum shared only by
-its managed spelling can retain explicit BoltFFI discriminants in `Auto`.
-The UniFFI converter always maps variants to its own one-based tags.
+## Decisions and change boundaries
 
-ConstructorFields preserves declaration order for decoding even when required
-C# constructor parameters precede optional ones. Use named read arguments
-for records even when the local order matches. An externally supplied
-constructor can declare its parameters in another order.
-NumericBinding owns integer and float widths. WireEncoding writes the same bytes to the BoltFFI heap and
-span writers. Each writer retains its storage and growth policy. The two
-native async ABIs have independent callback signatures and handle maps.
-FutureContinuation owns the poll gate, token registration and pool eligibility.
-UniFFI keeps cancellation registered during completion. BoltFFI unregisters first.
+### Inputs and selection
 
-Keep distinct wire formats, buffer ownership and native future protocols.
-Changing the behavior of `PreferUniFFI` for shared free methods or adding a
-namespace to paired object-method keys would affect existing source selection.
-Both decisions require a separate compatibility review. The current behavior
-is retained without a fallback path to remove.
+* `UniFFIGenerator` registers the incremental pipeline. `GeneratorSettings`
+  normalizes compiler options. `LibraryInputs` owns invalidation. `UserDeclarations`
+  visits syntax once. `PreferenceMarkers` and `CallbackCandidates` own their
+  respective syntax filters and semantic checks. The first explicit method
+  preference wins, followed by the containing class and then project settings.
+* `CrateMap` pairs engines by configuration and resolves references using the
+  actual declaration namespace. `BindingNames` owns crate and method spelling.
+  `SingleCrateAggregator` attaches pending members once. `MetadataAggregator`
+  preserves discovery order and skips empty components in `BuildAll`.
+* `TypeBindings` assigns declarations without altering the input models.
+  A method and an unrelated top-level type can share a name. `MethodBindings`
+  matches partial declarations and asks `InteropArbitrator` to select an
+  engine. `SignatureShape` classifies the signature independently of export
+  availability. Only `BindingOutput` formats diagnostics and deduplicates hints
+  for one invocation.
+* `GeneratorBoundaryTests` compiles both metadata readers independently,
+  selection without emitters, and each emitter without the other engine,
+  selection or the pipeline. Runtime and analyzer assemblies never reference
+  one another. Shared source helpers must work in both isolated compilations.
 
-The cache tracks path, time and length for the full UniFFI search order
-(`.lib`, `.a`, then the original file). BoltFFI reads only the requested
-file. MSBuild exposes optional `UniFFISidecars` metadata while retaining
-the old stamp. Changing content without changing timestamps or length
-can still evade invalidation. NativeDependencies.targets owns native
-dependency traversal and the Windows system library list. A project
-that only forwards dependencies does not opt in to Cargo.
+### Metadata and generated bindings
 
-For BoltFFI inputs, `BoltFfiType` decodes payloads and results.
-`BoltFfiTypeReferences` resolves an entire envelope before it is cached.
-Data declarations share field keys, defaults and docs. Callables share the
-protocol symbol reader. Async symbols fall back as a group when the poll
-symbol is missing. Stream entries fall back individually. A type ID is local
-to its declaration kind. The final name determines the wire layout.
+* `BinaryView` bounds sections and offsets. `ArchiveReader` iterates members.
+  `MetadataCache` tracks path, time and length in UniFFI search order
+  (`.lib`, `.a`, requested file). BoltFFI reads only the requested file.
+  `UniFFISidecars` augments the original MSBuild stamp. Replacing bytes while
+  preserving timestamps and lengths can still evade invalidation.
+* `BoltFfiType` reads payloads and results. `BoltFfiTypeReferences` resolves
+  IDs by declaration kind within one envelope. Async symbols fall back as a
+  group when the poll symbol is missing. Stream entries fall back individually.
+* `ConstructorFields` keeps wire order distinct from positional C# defaults.
+  Named arguments also work with a reordered external constructor.
+  `ParameterNames` preserves public names while reserving generated locals.
+  A defining partial declaration owns its defaults. The interface keeps its
+  metadata defaults. The bare async alias must not override a sync method.
+* A compatible shared record or data enum has one public definition.
+  When UniFFI owns it, `SharedCodecs` emits internal BoltFFI helpers only
+  for types used on the wire, including nested and recursive references.
+  BoltFFI retains its field order and discriminants. UniFFI uses its own
+  converters and one-based variant tags.
+* `NumericBinding` describes UniFFI numeric widths and conversions. The future
+  plan uses signed byte imports for booleans and retains all 64 bits for
+  numeric results sharing a completion import with objects. Only object
+  consumers convert to pointers. `BoltFfiBuiltin` supplies the BoltFFI types
+  and paired codecs. `WireEncoding` serves the heap and span writers, which
+  retain separate storage policies.
+* BoltFFI `NativeParameter` describes slots and lengths for imports and
+  callbacks. Primitive vectors carry element counts. Record vectors and
+  `FfiBuf` carry bytes. `WireReader` enforces any positive capacity.
+  Capacity zero preserves pointer-only views and requires valid caller memory.
+  `NativeResult` owns the return slot and any output pointer.
 
-BoltFFI managed signatures and method selection live in Signatures. Class
-ownership and instance methods are separate from the free function surface.
-NativeParameter owns the pointer and length expansion for imports and callback
-slots. NativeResult owns the return slot and optional output pointer. The
-fallible class output uses BoltFFI's native u64 carrier. Existing object,
-release and future imports use pointer-sized handles. Any wider change to
-32-bit interop needs a native target and a compatible migration.
+### Ownership and concurrency
 
-A partial implementation cannot supply effective defaults. The defining
-partial method owns its defaults. The generated interface still reflects
-metadata. Look up managed async declarations when considering a bare alias
-only if there is no synchronous candidate for that name.
+* Both engines scope lowered arguments to native entry. UniFFI `Lowering`
+  pairs conversion with rollback. The caller lifts the result outside that
+  guard. Opaque custom converters that only expose `Lower` still lack a
+  release contract. `FfiConverterRustBuffer<T>` supports buffer rollback.
+* BoltFFI `HandleLifetime` guards receiver calls, clones and disposal.
+  The last borrower releases the handle. A by-value class argument transfers
+  when the native call returns, even on a Rust error. Roll back unsubmitted
+  transfers in reverse order. External classes manage their own handles.
+  The subscription borrows the receiver and the enumerator owns cleanup.
+  Direct batches use caller storage. Encoded batches return owned bytes.
+* `FutureContinuation` owns the poll gate, cancellation registration and pool
+  eligibility. Native callbacks and handle maps follow each engine's ABI.
+  UniFFI retains cancellation through completion. BoltFFI unregisters first.
+* `CallbackDispatch` selects guarded direct calls. UniFFI `CallbackSlot`
+  defines the unmanaged signature. Hook fallback reuses lifted inputs.
+  Only one completion may send a reply. A drop before conversion skips
+  work and a drop during conversion rolls it back. Rust owns published
+  vtables. The generator reclaims unpublished registrations.
 
-ParameterNames preserves user names and disambiguates synthetic parameters
-and locals. Only private callback bridges use positional names. MethodSignature
-keeps BoltFFI parameters in declaration order across imports, wrappers and
-callbacks. CallBody keeps a single method's results and temporaries in scope.
-CallArguments scopes pins and rentals to the initial native call. Calls owns
-success conversion across sync and async forms. A callback bridge frees
-a vtable only before publication and removes its managed root when native
-creation fails. Rust owns successful registrations. Cleanup after transfer
-must follow that protocol.
+### Package and test hosts
 
-HandleLifetime shares the closing bit and borrow count for proxy and class
-receivers. Within one generated binding, class arguments are borrowed
-unless the handle plan explicitly transfers a class by value. Roll back
-unsubmitted transfers in reverse order. A successful native entry commits
-the transfer even if lifting the result fails. An external class still
-supplies `GetHandle` and manages its lifetime independently.
+* `NativeDependencies.targets` owns native dependency traversal and Windows
+  libraries. Forwarding projects do not opt into Cargo. `AnalyzerDependencies.props`
+  lists parser packages, embedded resources and outputs. Legacy hosts resolve
+  complete simple names. On modern hosts an older parser causes an isolated
+  fallback for the parser group. Unload detaches the handler.
+* `GeneratedBindings` shares immutable Roslyn references and creates a fresh
+  compilation per test. `BoltTestLibrary` scopes the input file, stamp and
+  driver. The unload tests run apart from unrelated assembly enumeration,
+  with an explicit simultaneous-load test and the original collection limit.
 
-A stream follows the class that owns its subscription. Keep the receiver
-alive through subscription and give the enumerator its own cleanup.
-A direct batch uses an element count and caller-provided storage. An
-encoded batch returns owned bytes, including an empty probe. The older
-untagged shape keeps its separate native signatures.
-
-NativeParameter also owns vector length units. Primitive vectors carry
-element counts. Record vectors carry bytes. FfiBuf carries bytes in either
-case. WireReader enforces any positive capacity and preserves pointer-only
-views with capacity zero. The caller must supply a valid memory range.
-
-CallbackProxy borrows the same vtable for calls and clones. Disposal closes
-the proxy to new work and the last borrower releases the handle. No lock is
-held across user code. UniffiLibraryResolver publishes registrations under
-a per-assembly lock. Its lookup path stays independent of registration.
-
-SignatureShape describes overload eligibility for arbitration. CallbackDispatch
-selects direct targets. UniFFI CallbackSlot maps a method to the corresponding
-vtable pointer, callback declaration and result struct. Dispatch lifts each
-input once. The fallback reuses those values if a partial hook declines.
-On deferred completion the winning claim transfers the response. A drop
-before conversion skips the work. A drop during conversion rolls it back.
-
-UniFFI Lowering pairs each conversion with its release operation. CallArguments
-guards the interval from the first conversion to the return of the native
-call. The caller checks status and lifts results outside that guard. Custom
-converters for functions and factories historically required only `Lower`.
-The generator can reclaim their buffers when they implement
-`FfiConverterRustBuffer<T>`. An opaque converter without a release contract
-keeps its existing behavior. Receiver calls retain their original `Free`
-requirement.
-
-SingleCrateAggregator attaches pending members once. MetadataAggregator keeps
-the order of discovery. The first discovered crate may be empty. BuildAll
-omits empty crates. Build returns the first remaining crate or a fresh
-empty instance. BindingNames owns the module prefix used
-by aggregation and type resolution. Wire sizes cannot use a local name for
-an imported type. Optional values and async streams let the C# compiler
-unwrap a present item, including a struct from another crate.
-
-The UniFFI future plan assigns boolean to the signed byte family. When a
-numeric result shares a completion import with an object, the import keeps
-all 64 bits and only object consumers convert to a pointer. Existing public
-TypeHelper conventions remain available to standalone callers.
-
-Two native lifecycle questions remain. A dropped UniFFI callback still sends
-no reply. The Rust oneshot sender is reconstructed on reply in UniFFI 0.32.
-Verify native ownership with upstream before changing that protocol.
-A clone callback has no error channel for handle exhaustion. The native
-code treats zero as an invalid handle. A new capacity policy would require
-a compatible convention on both sides.
-
-Test fixtures in BoltFfiCodegen, Arbitration and Performance keep the previous
-class names and xUnit collection boundaries. New cases can live alongside
-the behavior they exercise. GeneratedBindings shares immutable references
-and creates a new compilation per test. BoltTestLibrary owns the temporary
-file, stamp and driver for a single test.
-
-### Compatibility decisions still open
+## Compatibility decisions still open
 
 * A real BoltFFI 0.31.0 record with `meta.default` keeps its positional
   constructor and direct layout on both revisions. Two eight-byte records
@@ -240,8 +179,16 @@ file, stamp and driver for a single test.
   warnings as errors. Reflection in the regular build located both markers
   in the consumer. Using only the public runtime versions would change the
   declaring assembly. No diagnostics have been disabled.
+* Keep `PreferUniFFI` free-method generation independent and preserve the
+  existing keys for paired object methods. Changing either policy needs
+  an overload, namespace and explicit-preference compatibility decision.
+* UniFFI 0.32 reconstructs its native oneshot sender on reply. Confirm
+  ownership after a dropped callback before changing the no-reply behavior.
+  Clone callback exhaustion also needs an agreed error channel. Zero is
+  already an invalid handle. Wider changes to pointer-sized handles need
+  a native 32-bit target and an ABI migration plan.
 
-### Two independent changes
+## Two independent changes
 
 The callback optimization (`7b4ac0f`) and missing-export warnings
 (`c4048e1`) both changed UniFFIGenerator. At `6eea0c8` the two emitters
@@ -257,9 +204,12 @@ The file comparison is a reading of history and present call sites. It does
 not replay the two features. Adding compiler inputs can still involve
 UniFFIGenerator, GeneratorSettings and the package props. New output data
 can require BindingOutput changes. GeneratedBindings and BoltTestLibrary
-remain common test infrastructure.
+remain common test infrastructure. `UserDeclarations` also used to contain
+both marker and callback name filters. Those rules now change in their
+respective modules. The shared syntax visit still owns ordering and the
+choice to process a class preference before callback discovery.
 
-At `dd6ec47`, a disposable source copy was rebuilt for each experiment.
+At `dd6ec47` and `e9f46f6`, a disposable copy was rebuilt for each experiment.
 The numbers are failed tests per group, with 27 callback and 14 warning
 cases discovered each time. Both groups ran separately in Release.
 
@@ -274,13 +224,22 @@ The combined failures were the same four tests as in the separate runs.
 This measures the two test groups' sensitivity to these edits. It does
 not guarantee conflict-free merges for arbitrary features.
 
-### Verification loop
+## Verification loop
 
-For each change run the affected test class with
-`dotnet test UniFFISharp.Tests -c Release --filter FullyQualifiedName~ClassName`,
-then the full suite. Rebuild the benchmark and compare generated sources for
-emitter changes. Recheck both runtime targets, pack and verify a real consumer
-at integration points. Each local commit is a rollback boundary.
+Start with `dotnet test UniFFISharp.Tests -c Release --filter FullyQualifiedName~ClassName`.
+Use the narrowest relevant filter. The following tests belong to the normal
+test project and need no external Rust checkout.
+
+| Change | Focused checks |
+| --- | --- |
+| Dependency direction or analyzer loading | `GeneratorBoundaryTests`, `AnalyzerDependencyTests` |
+| Input, cache or crate routing | `MetadataReaderRobustnessTests`, `MetadataCacheTests`, `BindingOutputTests` |
+| Preference, public signature or codec | `AsyncPartialTests`, `MethodBindingTests`, `SharedRecordTests`, `BoltFfiValuePlanTests` |
+| Ownership and cancellation | `FutureLifetimeTests`, `BoltFfiClassLifetimeTests`, `BoltFfiStreamLifetimeTests` |
+
+For changes to generated interop, use `pwsh ./benchmarks/build.ps1 -Verify`
+to exercise the Release bindings against Rust. The benchmark implementations
+and generated third-party bindings retain their independent calling conventions.
 
 For an API-preserving change, keep a package built from the starting revision
 and compare both **packaged** assemblies. Use the same SDK for both builds.
