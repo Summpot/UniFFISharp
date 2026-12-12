@@ -115,28 +115,61 @@ In the example above:
 
 ## BoltFFI Dual-Engine Coexistence (v0.3.0+)
 
-UniFFISharp supports seamless coexistence between its two engines, **UniFFISharp (UniFFI)** and **UniFFISharp (BoltFFI)** (`.boltffi` section, zero-copy blittable structs, direct P/Invoke calls).
+`Auto` and `Dual` inspect both UniFFI metadata and BoltFFI's `.boltffi`
+section. Aggregate BoltFFI exports are routed to the component that
+owns each symbol. When the two engines share a component namespace,
+the default planner chooses between matching free functions.
+A function exported by only one engine can still be used.
+The [selection rules](benchmarks/README.md#auto-engine-selection) cover
+scalars, strings, records and collections. Supported async exports also
+participate in selection. The generator uses the selected engine's future
+protocol. Method preferences on partial declarations take priority over
+type and project preferences during selection.
 
-- **Automatic Selection (`Auto`)**: When both contracts export a function, the generator selects its engine by signature. UniFFI-only functions remain available even when BoltFFI is preferred. Aggregate BoltFFI exports retain their original component namespaces.
-  The [engine selection rules](benchmarks/README.md#auto-engine-selection) favor UniFFI for fallible scalar calls, simple string returns, and encoded record returns (including collection wrappers). Direct records and encoded record inputs use BoltFFI. Explicit engine preferences take precedence when both exports exist.
-- **Compatible Managed APIs**: During coexistence, synchronous free functions with supported scalar, string, and byte-buffer signatures can use BoltFFI. Async protocols, engine-specific object handles, callbacks, and unsupported aggregate signatures retain their UniFFI bindings and managed types.
-- **Inlined Lightweight Runtime**: Generated BoltFFI bindings inline `FfiBuf`, `BoltFfiStatus`, `WireReader`, and `WireWriter` directly into `.g.cs` files, requiring zero external runtime dependencies.
-- **Engine Control**:
-  ```xml
-  <PropertyGroup>
-    <!-- Engine selection: Auto (default), Dual, UniFFI, BoltFFI -->
-    <UniFFIEngine>Auto</UniFFIEngine>
+[TypeBindings](UniFFISharp.Generator/Pipeline/TypeBindings.cs) assigns
+shared types separately from [method selection](UniFFISharp.Generator/Pipeline/MethodBindings.cs).
+`PreferUniFFI` keeps independent method generation for the two engines.
+If both expose identical free methods, use separate namespaces or select
+a single engine to avoid duplicate declarations. `Error` reports detected
+symbol collisions as `UFFI0020`.
 
-    <!-- Selection: Auto (default), PreferBoltFFI, PreferUniFFI, Error (emits UFFI0020) -->
-    <UniFFIEnginePrefer>Auto</UniFFIEnginePrefer>
+### Engine settings
 
-    <!-- Suboptimal engine warning (UFFI0021): default enabled in coexistence, disabled in single-engine -->
-    <UniFFIWarnSuboptimalEngine>true</UniFFIWarnSuboptimalEngine>
+```xml
+<PropertyGroup>
+  <!-- Choose Auto (default), Dual, UniFFI or BoltFFI. -->
+  <UniFFIEngine>Auto</UniFFIEngine>
 
-    <!-- Optional: redirect BoltFFI to a separate namespace to generate both without collision -->
-    <BoltFFINamespace>MyCompany.Sdk.Bolt</BoltFFINamespace>
-  </PropertyGroup>
-  ```
+  <!-- Choose Auto (default), PreferBoltFFI, PreferUniFFI or Error. -->
+  <UniFFIEnginePrefer>Auto</UniFFIEnginePrefer>
+
+  <!-- UFFI0021 is enabled by default during joint selection. Set true to also check single-engine builds. -->
+  <UniFFIWarnSuboptimalEngine>true</UniFFIWarnSuboptimalEngine>
+
+  <!-- Uncomment to generate BoltFFI in a separate namespace. -->
+  <!-- <BoltFFINamespace>MyCompany.Sdk.Bolt</BoltFFINamespace> -->
+</PropertyGroup>
+```
+
+### Runtime and ownership
+
+Generated BoltFFI bindings use `UniFFISharp.BoltFfi` from the runtime package
+for `FfiBuf`, `FfiStatus`, wire codecs, streams and async completion.
+Keep each handle with its own binding.
+
+When a BoltFFI export takes a class **by value**, Rust owns the object
+once the native entry point returns. This includes Rust `Err` results and
+async calls that have started. The generated wrapper rejects further use.
+A borrowed class parameter remains usable until disposed.
+These guarantees cover classes emitted with the call. A custom or imported
+class must implement the native library's ownership contract.
+
+## Verifying a local build
+
+The [verification guide](docs/refactoring.md#verification-loop) covers the
+test suite, API checks and local package consumers. The package checks also
+exercise transitive native library references. On Windows, the targets add
+`synchronization.lib` for the Rust address-wait functions when statically linking.
 
 ## License
 
