@@ -158,7 +158,7 @@ public static partial class CodeGenerator
         {
             using (cb.Block($"public override int AllocationSize({enumName} value)"))
             {
-                cb.AppendLine("return 4 + FfiConverterString.INSTANCE.AllocationSize(value.Message);");
+                cb.AppendLine("return checked(4 + FfiConverterString.INSTANCE.AllocationSize(value.Message));");
             }
             cb.AppendLine();
             using (cb.Block($"public override void Write({enumName} value, ref BigEndianStream stream)"))
@@ -201,8 +201,7 @@ public static partial class CodeGenerator
             cb.AppendLine("[SkipLocalsInit]");
             using (cb.Block($"public override int AllocationSize({enumName} value)"))
             {
-                if (enm.IsError) ErrorSizes();
-                else DataSizes();
+                PayloadSizes();
             }
             cb.AppendLine();
             cb.AppendLine("[SkipLocalsInit]");
@@ -257,26 +256,7 @@ public static partial class CodeGenerator
             }
         }
 
-        private void ErrorSizes()
-        {
-            cb.AppendLine("int size = 4;");
-            using (cb.Block("switch (value)"))
-            {
-                foreach (var (variant, name, _) in variants)
-                {
-                    using (cb.Block($"case {enumName}.{name} v:"))
-                    {
-                        var (fixedSize, dynamicSizes) = FieldSizes(sizes, variant.Fields, "v", crateNorm, namespaceResolver);
-                        foreach (string term in dynamicSizes) cb.AppendLine($"size += {term};");
-                        if (fixedSize > 0) cb.AppendLine($"size += {fixedSize};");
-                        cb.AppendLine("break;");
-                    }
-                }
-            }
-            cb.AppendLine("return size;");
-        }
-
-        private void DataSizes()
+        private void PayloadSizes()
         {
             using (cb.Block("return value switch", ";"))
             {
@@ -287,9 +267,8 @@ public static partial class CodeGenerator
                         cb.AppendLine($"{enumName}.{name} => 4,");
                         continue;
                     }
-                    var (fixedSize, dynamicSizes) = FieldSizes(sizes, variant.Fields, "v", crateNorm, namespaceResolver);
-                    string extra = dynamicSizes.Count == 0 ? "" : " + " + string.Join(" + ", dynamicSizes);
-                    cb.AppendLine($"{enumName}.{name} v => {4 + fixedSize}{extra},");
+                    var (size, _) = FieldSize(sizes, variant.Fields, "v", crateNorm, namespaceResolver, prefix: 4);
+                    cb.AppendLine($"{enumName}.{name} v => {size},");
                 }
                 cb.AppendLine("_ => 4");
             }

@@ -33,21 +33,9 @@ public static partial class CodeGenerator
             BufferConverterMembers(cb, $"FfiConverterType{recordName}");
             cb.AppendLine();
 
-            var (staticSize, dynamicSizes) = FieldSizes(sizes, rec.Fields, "value", crateNorm, namespaceResolver);
-            if (dynamicSizes.Count == 0)
-            {
-                cb.AppendLine($"public override int AllocationSize({recordName} value) => {staticSize};");
-            }
-            else
-            {
-                cb.AppendLine("[SkipLocalsInit]");
-                using (cb.Block($"public override int AllocationSize({recordName} value)"))
-                {
-                    cb.AppendLine($"int size = {staticSize};");
-                    foreach (string term in dynamicSizes) cb.AppendLine($"size += {term};");
-                    cb.AppendLine("return size;");
-                }
-            }
+            var (size, isFixed) = FieldSize(sizes, rec.Fields, "value", crateNorm, namespaceResolver);
+            if (!isFixed) cb.AppendLine("[SkipLocalsInit]");
+            cb.AppendLine($"public override int AllocationSize({recordName} value) => {size};");
             cb.AppendLine();
 
             cb.AppendLine("[SkipLocalsInit]");

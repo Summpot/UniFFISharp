@@ -20,10 +20,11 @@ public static partial class CodeGenerator
         return string.Join(", ", declarations);
     }
 
-    private static (int Fixed, List<string> Dynamic) FieldSizes(FixedSizeResolver sizes,
-        IEnumerable<FieldMetadata> fields, string receiver, string crate, Func<string, string>? resolve)
+    private static (string Expression, bool IsFixed) FieldSize(FixedSizeResolver sizes,
+        IEnumerable<FieldMetadata> fields, string receiver, string crate, Func<string, string>? resolve,
+        int prefix = 0)
     {
-        int fixedSize = 0;
+        long fixedSize = prefix;
         var dynamicSizes = new List<string>();
         foreach (var field in fields)
         {
@@ -32,7 +33,12 @@ public static partial class CodeGenerator
             else
                 dynamicSizes.Add($"{TypeHelper.ConverterInstance(field.Type, crate, resolve)}.AllocationSize({receiver}.{TypeHelper.ToPascalCase(field.Name)})");
         }
-        return (fixedSize, dynamicSizes);
+
+        // Fixed bytes are folded by the generator. Dynamic terms must also
+        // fit the RustBuffer allocator's int parameter in unchecked projects.
+        if (fixedSize > int.MaxValue) return ("throw new global::System.OverflowException()", true);
+        if (dynamicSizes.Count == 0) return (fixedSize.ToString(), true);
+        return ($"checked({fixedSize} + {string.Join(" + ", dynamicSizes)})", false);
     }
 
     private static void WriteFields(CSharpCodeBuilder cb, IEnumerable<FieldMetadata> fields, string receiver,
