@@ -28,9 +28,8 @@ internal sealed partial class BoltFfiEmitter
                 arguments.Add(length);
             }
 
-            foreach (var parameter in func.Parameters)
+            foreach (var p in signature.NativeParameters(owner))
             {
-                var p = new NativeParameter(owner, parameter);
                 string local = p.Local;
                 string value = p.Name;
                 if (p.Type.Kind is BoltFfiTypeKind.String or BoltFfiTypeKind.Bytes)

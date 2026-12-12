@@ -19,10 +19,10 @@ internal sealed partial class BoltFfiEmitter
         internal readonly string Local;
         private readonly string? directType;
 
-        internal NativeParameter(BoltFfiEmitter emitter, BoltFfiParamDecl parameter)
+        internal NativeParameter(BoltFfiEmitter emitter, BoltFfiType type, string name)
         {
-            Type = parameter.Type;
-            Name = ToCamel(parameter.Name);
+            Type = type;
+            Name = name;
             Local = Name.TrimStart('@');
             directType = emitter.NeedsWireBuffer(Type) ? null : emitter.MapNativeType(Type);
         }
@@ -109,9 +109,10 @@ internal sealed partial class BoltFfiEmitter
         {
             if (string.IsNullOrEmpty(call.Symbol) || emitted.Contains(call.Symbol)) return;
             var parameters = new List<string>();
+            var signature = new MethodSignature(call);
             if (kind == CallKind.Method) parameters.Add("nint handle");
-            foreach (var p in call.Parameters)
-                parameters.Add(new NativeParameter(this, p).Declaration());
+            foreach (var p in signature.NativeParameters(this))
+                parameters.Add(p.Declaration());
 
             var result = new NativeResult(this, call, kind);
             if (!call.IsAsync)

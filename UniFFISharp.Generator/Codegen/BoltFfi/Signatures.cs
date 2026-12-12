@@ -26,33 +26,47 @@ internal sealed partial class BoltFfiEmitter
                configs.TryGetValue(method.Name.ToSnakeCase(), out cfg) ? cfg : null;
     }
 
-    private static string ManagedParameters(BoltFfiFunctionDecl function, bool includeDefaults = true)
+    private readonly struct MethodSignature(BoltFfiFunctionDecl function)
     {
-        var parameters = new List<string>();
-        foreach (var p in function.Parameters)
-            parameters.Add(Parameter(p.Type, ToCamel(p.Name), includeDefaults ? p.DefaultValue : null));
-        return string.Join(", ", parameters);
-    }
+        internal ParameterNames Names { get; } = ParameterNames.For(function.Parameters, static p => p.Name);
 
-    private static string ManagedSignature(BoltFfiFunctionDecl function, string name, string result, bool includeDefaults = true)
-    {
-        string parameters = ManagedParameters(function, includeDefaults);
-        if (function.IsAsync)
+        internal IEnumerable<NativeParameter> NativeParameters(BoltFfiEmitter owner)
         {
-            result = result == "void" ? "Task" : $"Task<{result}>";
-            if (parameters.Length > 0) parameters += ", ";
-            parameters += "CancellationToken cancellationToken = default";
+            for (int i = 0; i < function.Parameters.Count; i++)
+                yield return new NativeParameter(owner, function.Parameters[i].Type, Names[i]);
         }
-        return $"{result} {name}({parameters})";
-    }
 
-    private static void AppendMethodDocumentation(StringBuilder sb, BoltFfiFunctionDecl function, bool hasCancellation)
-    {
-        AppendDocComment(sb, function.DocComment, "        ");
-        foreach (var p in function.Parameters)
-            AppendParamComment(sb, ToCamel(p.Name), p.DocComment, "        ");
-        if (hasCancellation)
-            AppendParamComment(sb, "cancellationToken", "A token to monitor for cancellation requests.", "        ");
+        internal string Parameters(bool includeDefaults = true)
+        {
+            var parameters = new List<string>();
+            for (int i = 0; i < function.Parameters.Count; i++)
+            {
+                var p = function.Parameters[i];
+                parameters.Add(Parameter(p.Type, Names[i], includeDefaults ? p.DefaultValue : null));
+            }
+            return string.Join(", ", parameters);
+        }
+
+        internal string Declare(string name, string result, bool includeDefaults = true)
+        {
+            string parameters = Parameters(includeDefaults);
+            if (function.IsAsync)
+            {
+                result = result == "void" ? "Task" : $"Task<{result}>";
+                if (parameters.Length > 0) parameters += ", ";
+                parameters += "CancellationToken cancellationToken = default";
+            }
+            return $"{result} {name}({parameters})";
+        }
+
+        internal void AppendDocumentation(StringBuilder sb, bool hasCancellation)
+        {
+            AppendDocComment(sb, function.DocComment, "        ");
+            for (int i = 0; i < function.Parameters.Count; i++)
+                AppendParamComment(sb, Names[i], function.Parameters[i].DocComment, "        ");
+            if (hasCancellation)
+                AppendParamComment(sb, "cancellationToken", "A token to monitor for cancellation requests.", "        ");
+        }
     }
 
     private static string ToPascal(string name) => TypeHelper.ToPascalCase(name);

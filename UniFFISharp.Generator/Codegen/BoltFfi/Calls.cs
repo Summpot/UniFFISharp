@@ -25,19 +25,20 @@ internal sealed partial class BoltFfiEmitter
         private readonly BoltFfiType returnType = factoryType == null ? func.ReturnType : BoltFfiType.Class(factoryType);
         private readonly string retType = factoryType ?? (kind == CallKind.Initializer ? "nint" : MapType(func.ReturnType));
         private readonly NativeResult result = new(owner, func, kind);
+        private readonly MethodSignature signature = new(func);
         private bool IsAsync => func.IsAsync;
 
         internal void Emit(string methodName, bool isPartial)
         {
             const string indent = "        ";
-            if (!rawHandle) AppendMethodDocumentation(sb, func, IsAsync);
+            if (!rawHandle) signature.AppendDocumentation(sb, IsAsync);
             string accessibility = rawHandle ? "private" : "public";
             string staticMod = kind == CallKind.Method ? "" : "static ";
             string partialMod = isPartial ? "partial " : "";
-            string signature = ManagedSignature(func, methodName, retType, includeDefaults: !rawHandle);
+            string declaration = signature.Declare(methodName, retType, includeDefaults: !rawHandle);
             if (!IsAsync) sb.AppendLine($"{indent}[MethodImpl(MethodImplOptions.AggressiveInlining)]");
             sb.AppendLine($"{indent}[global::System.Runtime.CompilerServices.SkipLocalsInit]");
-            sb.AppendLine($"{indent}{accessibility} {staticMod}{partialMod}{signature}");
+            sb.AppendLine($"{indent}{accessibility} {staticMod}{partialMod}{declaration}");
             sb.AppendLine($"{indent}{{");
             EmitCallWithArguments(indent + "    ");
             if (IsAsync) EmitFuture(indent + "    ");

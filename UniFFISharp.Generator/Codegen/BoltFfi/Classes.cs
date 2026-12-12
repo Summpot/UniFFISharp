@@ -25,8 +25,9 @@ internal sealed partial class BoltFfiEmitter
         sb.AppendLine("    {");
         foreach (var m in classDecl.Methods)
         {
-            AppendMethodDocumentation(sb, m, m.IsAsync);
-            sb.AppendLine($"        {ManagedSignature(m, ManagedName(m), MapType(m.ReturnType))};");
+            var signature = new MethodSignature(m);
+            signature.AppendDocumentation(sb, m.IsAsync);
+            sb.AppendLine($"        {signature.Declare(ManagedName(m), MapType(m.ReturnType))};");
         }
         sb.AppendLine("    }");
         sb.AppendLine();
@@ -66,20 +67,22 @@ internal sealed partial class BoltFfiEmitter
                 continue;
             }
 
-            AppendMethodDocumentation(sb, init, false);
+            var signature = new MethodSignature(init);
+            signature.AppendDocumentation(sb, hasCancellation: false);
+            var parameters = signature.NativeParameters(this).ToArray();
             string call;
-            if (init.HasError || init.Parameters.Any(p => new NativeParameter(this, p).RequiresScope))
+            if (init.HasError || parameters.Any(p => p.RequiresScope))
             {
                 string helperName = $"__Create_{init.Symbol}";
                 EmitMethod(sb, init, CallKind.Initializer, helperName);
-                call = $"{helperName}({string.Join(", ", init.Parameters.Select(p => ToCamel(p.Name)))})";
+                call = $"{helperName}({string.Join(", ", parameters.Select(p => p.Name))})";
             }
             else
             {
-                call = $"NativeMethods.{init.Symbol}({string.Join(", ", init.Parameters.Select(p => new NativeParameter(this, p).Argument))})";
+                call = $"NativeMethods.{init.Symbol}({string.Join(", ", parameters.Select(p => p.Argument))})";
             }
             sb.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
-            sb.AppendLine($"        public {className}({ManagedParameters(init)})");
+            sb.AppendLine($"        public {className}({signature.Parameters()})");
             sb.AppendLine($"            : this({call}, true)");
             sb.AppendLine("        {");
             sb.AppendLine("        }");

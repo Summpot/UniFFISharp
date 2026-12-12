@@ -157,6 +157,7 @@ internal sealed partial class BoltFfiEmitter
     {
         private readonly BoltFfiEmitter owner;
         private readonly BoltFfiFunctionDecl method;
+        private readonly MethodSignature signature;
         private readonly NativeParameter[] parameters;
         private readonly NativeParameter[] slices;
         private readonly string name;
@@ -171,12 +172,13 @@ internal sealed partial class BoltFfiEmitter
         {
             this.owner = owner;
             this.method = method;
-            parameters = method.Parameters.Select(p => new NativeParameter(owner, p)).ToArray();
+            signature = new MethodSignature(method);
+            parameters = signature.NativeParameters(owner).ToArray();
             slices = parameters.Where(p => p.IsSlice).ToArray();
             name = ToPascal(method.Name);
             managedType = MapType(method.ReturnType);
             nativeType = owner.MapNativeType(method.ReturnType);
-            managedParameters = ManagedParameters(method, includeDefaults: false);
+            managedParameters = signature.Parameters(includeDefaults: false);
             hook = "TryDevirtualize" + name.TrimStart('@');
             Slot = ToCamel(name).TrimStart('@');
             Implementation = name.TrimStart('@') + "Impl";
@@ -184,8 +186,8 @@ internal sealed partial class BoltFfiEmitter
 
         internal void EmitDeclaration(StringBuilder sb)
         {
-            AppendMethodDocumentation(sb, method, false);
-            sb.AppendLine($"        {managedType} {name}({ManagedParameters(method)});");
+            signature.AppendDocumentation(sb, hasCancellation: false);
+            sb.AppendLine($"        {managedType} {name}({signature.Parameters()});");
         }
 
         internal void EmitSlot(StringBuilder sb)
@@ -256,8 +258,7 @@ internal sealed partial class BoltFfiEmitter
             }
 
             bool returns = method.ReturnType.Kind != BoltFfiTypeKind.Void;
-            var names = ParameterNames.For(method.Parameters, static p => p.Name);
-            string hookParams = CallbackDispatch.HookParameters(ifaceName, managedParameters, returns ? managedType : null, names);
+            string hookParams = CallbackDispatch.HookParameters(ifaceName, managedParameters, returns ? managedType : null, signature.Names);
             sb.AppendLine($"        static partial void {hook}({hookParams});");
             sb.AppendLine();
             sb.AppendLine("        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]");
