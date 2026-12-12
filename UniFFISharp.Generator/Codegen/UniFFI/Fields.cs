@@ -14,7 +14,7 @@ public static partial class CodeGenerator
         var declarations = new List<string>();
         foreach (var field in parameters)
         {
-            string value = field.DefaultValue == null ? "" : $" = {field.DefaultValue}";
+            string value = TypeHelper.DefaultSuffix(field.DefaultValue);
             declarations.Add($"{TypeHelper.ToCSharpType(field.Type, crate, resolve)} {TypeHelper.ToPascalCase(field.Name)}{value}");
         }
         return string.Join(", ", declarations);

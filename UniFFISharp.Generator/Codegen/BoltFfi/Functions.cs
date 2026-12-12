@@ -40,7 +40,7 @@ internal sealed partial class BoltFfiEmitter
             string cName = constant.Name.ToPascalCase();
             string cType = MapType(constant.Type);
             AppendDocComment(sb, constant.DocComment, "        ");
-            sb.AppendLine($"        public const {cType} {cName} = {constant.ValueLiteral};");
+            sb.AppendLine($"        public const {cType} {cName} = {TypeHelper.FormatLiteral(constant.ValueLiteral)};");
             sb.AppendLine();
         }
 

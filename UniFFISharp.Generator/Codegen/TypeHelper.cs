@@ -33,37 +33,50 @@ public static partial class TypeHelper
         return result;
     }
 
-    public static string EscapeStringLiteral(string value)
+    public static string EscapeStringLiteral(string value) => Escape(value, quoted: false);
+
+    internal static string DefaultSuffix(string? literal) =>
+        literal == null ? "" : " = " + FormatLiteral(literal);
+
+    // UniFFI metadata supplies a formatted literal. BoltFFI can supply either
+    // form. Leave existing escapes and caller-provided expressions intact.
+    internal static string FormatLiteral(string value) =>
+        value is { Length: >= 2 } && value[0] == '"' && value[value.Length - 1] == '"'
+            ? Escape(value, quoted: true) : value;
+
+    private static string Escape(string value, bool quoted)
     {
         if (string.IsNullOrEmpty(value)) return string.Empty;
-        bool needsEscape = false;
-        for (int i = 0; i < value.Length; i++)
+        StringBuilder? result = null;
+        int start = 0;
+        int end = quoted ? value.Length - 1 : value.Length;
+        for (int i = quoted ? 1 : 0; i < end; i++)
         {
             char c = value[i];
-            if (c == '\\' || c == '"' || c == '\r' || c == '\n' || c == '\t' || c == '\0')
+            if (quoted)
             {
-                needsEscape = true;
-                break;
+                if (c == '"') return value; // A compound expression or raw string.
+                if (c == '\\') { i++; continue; }
             }
-        }
-        if (!needsEscape) return value;
-
-        var sb = new StringBuilder(value.Length + 8);
-        for (int i = 0; i < value.Length; i++)
-        {
-            char c = value[i];
-            switch (c)
+            string? escape = c switch
             {
-                case '\\': sb.Append("\\\\"); break;
-                case '"': sb.Append("\\\""); break;
-                case '\r': sb.Append("\\r"); break;
-                case '\n': sb.Append("\\n"); break;
-                case '\t': sb.Append("\\t"); break;
-                case '\0': sb.Append("\\0"); break;
-                default: sb.Append(c); break;
-            }
+                '\\' => @"\\",
+                '"' => "\\\"",
+                '\r' => @"\r",
+                '\n' => @"\n",
+                '\u0085' => @"\u0085",
+                '\u2028' => @"\u2028",
+                '\u2029' => @"\u2029",
+                '\t' when !quoted => @"\t",
+                '\0' when !quoted => @"\0",
+                _ => null
+            };
+            if (escape == null) continue;
+            result ??= new StringBuilder(value.Length + 8);
+            result.Append(value, start, i - start).Append(escape);
+            start = i + 1;
         }
-        return sb.ToString();
+        return result == null ? value : result.Append(value, start, value.Length - start).ToString();
     }
 
     public static string ToPascalCase(string name) => BindingNames.ToPascalCase(name);

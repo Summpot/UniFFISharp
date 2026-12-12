@@ -88,7 +88,7 @@ internal sealed partial class BoltFfiEmitter
     {
         string declaration = $"{MapType(type)} {name}";
         if (!HasDefault(rawDefault)) return declaration;
-        return $"{declaration} = {FormatDefaultValue(rawDefault!.Trim(), type)}";
+        return declaration + TypeHelper.DefaultSuffix(FormatDefaultValue(rawDefault!.Trim(), type));
     }
 
     private static string FormatDefaultValue(string rawDefault, BoltFfiType type)

@@ -28,7 +28,7 @@ public static partial class CodeGenerator
             for (int i = 0; i < inputs.Count; i++)
             {
                 var p = inputs[i];
-                string value = !includeDefaults || p.DefaultValue == null ? "" : $" = {p.DefaultValue}";
+                string value = TypeHelper.DefaultSuffix(includeDefaults ? p.DefaultValue : null);
                 declarations.Add($"{TypeHelper.ToCSharpType(p.Type, crate, resolve)} {names[i]}{value}");
             }
             // Foreign callbacks receive no managed cancellation token.
