@@ -10,6 +10,30 @@ internal sealed partial class BoltFfiEmitter
 {
     private enum CallKind { Function, Method, Initializer }
 
+    // Both DllImport and the callback table expand a buffered parameter to a
+    // pointer/length pair. Names and types must stay in the same order.
+    private readonly struct NativeParameter
+    {
+        internal readonly BoltFfiType Type;
+        internal readonly string Name;
+        internal readonly string Local;
+        private readonly string? directType;
+
+        internal NativeParameter(BoltFfiEmitter emitter, BoltFfiParamDecl parameter)
+        {
+            Type = parameter.Type;
+            Name = ToCamel(parameter.Name);
+            Local = Name.TrimStart('@');
+            directType = emitter.NeedsWireBuffer(Type) ? null : emitter.MapNativeType(Type);
+        }
+
+        internal bool IsSlice => directType == null;
+        internal string Types => directType ?? "nint, nuint";
+        internal string Declaration => IsSlice
+            ? $"nint {Local}_ptr, nuint {Local}_len"
+            : $"{directType} {Name}";
+    }
+
     private static (string Poll, string Complete, string Cancel, string Free) AsyncSymbols(BoltFfiFunctionDecl func, CallKind kind)
     {
         // A class member can use the historical implicit suffixes. Free functions
@@ -52,18 +76,7 @@ internal sealed partial class BoltFfiEmitter
             var parameters = new List<string>();
             if (kind == CallKind.Method) parameters.Add("nint handle");
             foreach (var p in call.Parameters)
-            {
-                string name = ToCamel(p.Name);
-                if (NeedsWireBuffer(p.Type))
-                {
-                    string clean = name.TrimStart('@');
-                    parameters.Add($"nint {clean}_ptr, nuint {clean}_len");
-                }
-                else
-                {
-                    parameters.Add($"{MapNativeType(p.Type)} {name}");
-                }
-            }
+                parameters.Add(new NativeParameter(this, p).Declaration);
 
             // Initializers return an owned handle. A fallible function or method
             // returns an error buffer and writes a non-void result through an out pointer.
