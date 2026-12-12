@@ -1,7 +1,7 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using AsmResolver.PE;
 using AsmResolver.PE.Exports;
 using UniFFISharp.Generator.Metadata;
@@ -10,8 +10,7 @@ namespace UniFFISharp.Generator.PeParser;
 
 public static class PeMetadataExtractor
 {
-    private static readonly ConcurrentDictionary<string, (long Ticks, long Length, IReadOnlyList<ComponentInterface> Metadata)> s_cache =
-        new(StringComparer.OrdinalIgnoreCase);
+    private static readonly MetadataCache<ComponentInterface> Cache = new(includeSidecars: true);
 
     public static ComponentInterface? Extract(string dllPath)
     {
@@ -25,124 +24,35 @@ public static class PeMetadataExtractor
         return all.Count > 0 ? all[0] : null;
     }
 
-    public static string ResolveTargetFilePath(string dllPath)
-    {
-        string fullPath = Path.GetFullPath(dllPath);
-        if (fullPath.EndsWith(".lib", StringComparison.OrdinalIgnoreCase) ||
-            fullPath.EndsWith(".a", StringComparison.OrdinalIgnoreCase))
-        {
-            return fullPath;
-        }
+    public static string ResolveTargetFilePath(string dllPath) =>
+        LibraryFiles.Candidates(Path.GetFullPath(dllPath), includeSidecars: true).First();
 
-        string libCandidate = Path.ChangeExtension(fullPath, ".lib");
-        if (File.Exists(libCandidate)) return libCandidate;
-
-        string aCandidate = Path.ChangeExtension(fullPath, ".a");
-        if (File.Exists(aCandidate)) return aCandidate;
-
-        return fullPath;
-    }
-
-    public static bool IsCached(string dllPath, long ticks, long length)
-    {
-        try
-        {
-            string fullPath = Path.GetFullPath(dllPath);
-            return s_cache.TryGetValue(fullPath, out var cached) && cached.Ticks == ticks && cached.Length == length;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    public static bool IsCached(string dllPath, long ticks, long length) => Cache.IsCached(dllPath, ticks, length);
 
     public static IReadOnlyList<ComponentInterface> ExtractAll(string dllPath, byte[]? fileBytes = null)
     {
-        if (!File.Exists(dllPath))
-        {
-            return Array.Empty<ComponentInterface>();
-        }
-
+        if (!File.Exists(dllPath)) return Array.Empty<ComponentInterface>();
         try
         {
-            string fullPath = Path.GetFullPath(dllPath);
-            string fileToInspect = ResolveTargetFilePath(fullPath);
-            var fi = new FileInfo(fileToInspect);
-            long ticks = fi.LastWriteTimeUtc.Ticks;
-            long len = fi.Length;
-
-            if (s_cache.TryGetValue(fullPath, out var cached) && cached.Ticks == ticks && cached.Length == len)
-            {
-                return cached.Metadata;
-            }
-
-            var result = (fileBytes != null && string.Equals(fileToInspect, fullPath, StringComparison.OrdinalIgnoreCase))
-                ? ExtractAll(fileBytes)
-                : ExtractAllInternal(fullPath);
-            s_cache[fullPath] = (ticks, len, result);
-            return result;
+            return Cache.Read(dllPath, fileBytes, ExtractFile);
         }
         catch
         {
-            return fileBytes != null ? ExtractAll(fileBytes) : ExtractAllInternal(dllPath);
+            return ExtractFile(dllPath, fileBytes);
         }
     }
 
-    private static IReadOnlyList<ComponentInterface> ExtractAllInternal(string dllPath)
+    private static IReadOnlyList<ComponentInterface> ExtractFile(string dllPath, byte[]? bytes)
     {
-        if (!File.Exists(dllPath))
-        {
-            return Array.Empty<ComponentInterface>();
-        }
-
-        if (dllPath.EndsWith(".lib", StringComparison.OrdinalIgnoreCase) ||
-            dllPath.EndsWith(".a", StringComparison.OrdinalIgnoreCase))
-        {
-            return ArchiveMetadataExtractor.ExtractAll(dllPath);
-        }
-
-        // If a corresponding .lib or .a static archive exists alongside the dynamic library,
-        // extract metadata from the archive to ensure reliable parsing without PE export reflection issues.
-        string libCandidate = Path.ChangeExtension(dllPath, ".lib");
-        if (File.Exists(libCandidate))
-        {
-            try
-            {
-                var archiveCis = ArchiveMetadataExtractor.ExtractAll(libCandidate);
-                if (archiveCis.Count > 0)
-                {
-                    return archiveCis;
-                }
-            }
-            catch
-            {
-                // Fallback to PE extraction
-            }
-        }
-
-        string aCandidate = Path.ChangeExtension(dllPath, ".a");
-        if (File.Exists(aCandidate))
-        {
-            try
-            {
-                var archiveCis = ArchiveMetadataExtractor.ExtractAll(aCandidate);
-                if (archiveCis.Count > 0)
-                {
-                    return archiveCis;
-                }
-            }
-            catch
-            {
-                // Fallback to PE extraction
-            }
-        }
+        if (bytes != null) return ExtractAll(bytes);
+        if (!File.Exists(dllPath)) return Array.Empty<ComponentInterface>();
+        if (LibraryFiles.IsArchive(dllPath)) return ArchiveMetadataExtractor.ExtractAll(dllPath);
 
         // Read minimal header to determine format
         byte[] header = new byte[64];
-        int headerRead = 0;
         using (var fs = new FileStream(dllPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
         {
-            headerRead = fs.Read(header, 0, header.Length);
+            ArchiveReader.ReadExactly(fs, header, header.Length);
         }
 
         if (ArchiveMetadataExtractor.IsArchive(header))

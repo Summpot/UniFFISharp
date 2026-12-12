@@ -46,51 +46,32 @@ internal static class LibraryInputs
         bool enableUniFFI = engineMode != InteropEngine.BoltFFI;
         bool enableBoltFFI = engineMode != InteropEngine.UniFFI;
 
-        IReadOnlyList<ComponentInterface> ciList = Array.Empty<ComponentInterface>();
-        IReadOnlyList<BoltFfiMetadataEnvelope> boltEnvelopes = Array.Empty<BoltFfiMetadataEnvelope>();
+        byte[]? shared = enableUniFFI && enableBoltFFI ? TryReadSharedLibrary(libPath) : null;
+        return new ExtractedLibraryMetadata(stamp, libPath,
+            enableUniFFI ? PeMetadataExtractor.ExtractAll(libPath, shared) : Array.Empty<ComponentInterface>(),
+            enableBoltFFI ? BoltFfiMetadataExtractor.ExtractAll(libPath, shared) : Array.Empty<BoltFfiMetadataEnvelope>());
+    }
 
-        if (enableUniFFI && enableBoltFFI)
+    private static byte[]? TryReadSharedLibrary(string path)
+    {
+        if (LibraryFiles.IsArchive(path)) return null;
+        try
         {
-            try
-            {
-                string fullPath = Path.GetFullPath(libPath);
-                string peTarget = PeMetadataExtractor.ResolveTargetFilePath(fullPath);
-                var peFi = new FileInfo(peTarget);
-                bool peCached = PeMetadataExtractor.IsCached(fullPath, peFi.LastWriteTimeUtc.Ticks, peFi.Length);
+            string fullPath = Path.GetFullPath(path);
+            if (PeMetadataExtractor.ResolveTargetFilePath(fullPath) != fullPath) return null;
 
-                var fullFi = new FileInfo(fullPath);
-                bool boltCached = BoltFfiMetadataExtractor.IsCached(fullPath, fullFi.LastWriteTimeUtc.Ticks, fullFi.Length);
+            var file = new FileInfo(fullPath);
+            long ticks = file.LastWriteTimeUtc.Ticks;
+            if (PeMetadataExtractor.IsCached(fullPath, ticks, file.Length) &&
+                BoltFfiMetadataExtractor.IsCached(fullPath, ticks, file.Length)) return null;
 
-                bool canShareBytes =
-                    !fullPath.EndsWith(".lib", StringComparison.OrdinalIgnoreCase) &&
-                    !fullPath.EndsWith(".a", StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(peTarget, fullPath, StringComparison.OrdinalIgnoreCase);
-
-                byte[]? sharedBytes = (canShareBytes && (!peCached || !boltCached)) ? File.ReadAllBytes(fullPath) : null;
-                ciList = PeMetadataExtractor.ExtractAll(fullPath, sharedBytes);
-                boltEnvelopes = BoltFfiMetadataExtractor.ExtractAll(fullPath, sharedBytes);
-            }
-            catch
-            {
-                ciList = PeMetadataExtractor.ExtractAll(libPath);
-                boltEnvelopes = BoltFfiMetadataExtractor.ExtractAll(libPath);
-            }
+            return File.ReadAllBytes(fullPath);
         }
-        else if (enableUniFFI)
+        catch
         {
-            ciList = PeMetadataExtractor.ExtractAll(libPath);
+            // Each reader has its own fallback if sharing the input fails.
+            return null;
         }
-        else
-        {
-            boltEnvelopes = BoltFfiMetadataExtractor.ExtractAll(libPath);
-        }
-
-        return new ExtractedLibraryMetadata(
-            stamp,
-            libPath,
-            ciList ?? Array.Empty<ComponentInterface>(),
-            boltEnvelopes ?? Array.Empty<BoltFfiMetadataEnvelope>()
-        );
     }
 
     private static string ReadStamp(AdditionalText text, CancellationToken cancellationToken)

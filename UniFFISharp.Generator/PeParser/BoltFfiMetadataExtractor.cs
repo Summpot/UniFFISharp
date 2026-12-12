@@ -1,6 +1,5 @@
 using System;
 using System.Buffers.Binary;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -16,41 +15,16 @@ namespace UniFFISharp.Generator.PeParser;
 public static class BoltFfiMetadataExtractor
 {
     private static readonly byte[] RecordMagic = Encoding.ASCII.GetBytes("BFFIMD01");
-    private static readonly ConcurrentDictionary<string, (long Ticks, long Length, IReadOnlyList<BoltFfiMetadataEnvelope> Envelopes)> s_cache =
-        new(StringComparer.OrdinalIgnoreCase);
+    private static readonly MetadataCache<BoltFfiMetadataEnvelope> Cache = new(includeSidecars: false);
 
-    public static bool IsCached(string filePath, long ticks, long length)
-    {
-        try
-        {
-            string fullPath = Path.GetFullPath(filePath);
-            return s_cache.TryGetValue(fullPath, out var cached) && cached.Ticks == ticks && cached.Length == length;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    public static bool IsCached(string filePath, long ticks, long length) => Cache.IsCached(filePath, ticks, length);
 
     public static IReadOnlyList<BoltFfiMetadataEnvelope> ExtractAll(string filePath, byte[]? fileBytes = null)
     {
         if (!File.Exists(filePath)) return Array.Empty<BoltFfiMetadataEnvelope>();
-
         try
         {
-            string fullPath = Path.GetFullPath(filePath);
-            var fi = new FileInfo(fullPath);
-            long ticks = fi.LastWriteTimeUtc.Ticks;
-            long len = fi.Length;
-
-            if (s_cache.TryGetValue(fullPath, out var cached) && cached.Ticks == ticks && cached.Length == len)
-            {
-                return cached.Envelopes;
-            }
-
-            var results = fileBytes != null ? ExtractAll(fileBytes) : ExtractAllInternal(fullPath);
-            s_cache[fullPath] = (ticks, len, results);
-            return results;
+            return Cache.Read(filePath, fileBytes, ExtractFile);
         }
         catch
         {
@@ -58,29 +32,15 @@ public static class BoltFfiMetadataExtractor
         }
     }
 
-    private static IReadOnlyList<BoltFfiMetadataEnvelope> ExtractAllInternal(string filePath)
+    private static IReadOnlyList<BoltFfiMetadataEnvelope> ExtractFile(string path, byte[]? bytes)
     {
-        if (!File.Exists(filePath)) return Array.Empty<BoltFfiMetadataEnvelope>();
-
-        try
+        if (bytes != null) return ExtractAll(bytes);
+        if (LibraryFiles.IsArchive(path))
         {
-            if (filePath.EndsWith(".lib", StringComparison.OrdinalIgnoreCase) ||
-                filePath.EndsWith(".a", StringComparison.OrdinalIgnoreCase))
-            {
-                using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                if (ArchiveMetadataExtractor.IsArchive(fs))
-                {
-                    return ExtractArchive(fs);
-                }
-            }
-
-            byte[] fileBytes = File.ReadAllBytes(filePath);
-            return ExtractAll(fileBytes);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (ArchiveMetadataExtractor.IsArchive(fs)) return ExtractArchive(fs);
         }
-        catch
-        {
-            return Array.Empty<BoltFfiMetadataEnvelope>();
-        }
+        return ExtractAll(File.ReadAllBytes(path));
     }
 
     /// <summary>
