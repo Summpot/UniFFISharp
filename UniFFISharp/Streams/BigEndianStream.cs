@@ -367,439 +367,102 @@ public unsafe ref struct BigEndianStream
         return result;
     }
 
+    // Use the same byte swap in both directions. Treat floats as integer bits
+    // to preserve NaN payloads and signed zero.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteUInt8List(List<byte>? value)
+    private static void CopyInWireOrder<T>(ReadOnlySpan<T> source, Span<T> destination) where T : unmanaged
     {
-        if (value == null) { WriteInt32(0); return; }
-        int count = value.Count;
-        WriteInt32(count);
-        if (count == 0) return;
-        if (_pos + count > _len) ThrowUnderflow();
-        var src = CollectionsMarshal.AsSpan(value);
-        src.CopyTo(new Span<byte>(_ptr + _pos, count));
-        _pos += count;
+        if (!BitConverter.IsLittleEndian || sizeof(T) == 1)
+            source.CopyTo(destination);
+        else if (sizeof(T) == 2)
+            BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<T, short>(source), MemoryMarshal.Cast<T, short>(destination));
+        else if (sizeof(T) == 4)
+            BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<T, int>(source), MemoryMarshal.Cast<T, int>(destination));
+        else if (sizeof(T) == 8)
+            BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<T, long>(source), MemoryMarshal.Cast<T, long>(destination));
+        else
+            throw new NotSupportedException("Unsupported numeric width");
     }
 
-    public List<byte> ReadUInt8List()
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void WriteNumberList<T>(List<T>? value) where T : unmanaged
+    {
+        var source = CollectionsMarshal.AsSpan(value);
+        WriteInt32(source.Length);
+        if (source.IsEmpty) return;
+        int bytes = checked(source.Length * sizeof(T));
+        if (bytes > Remaining) ThrowUnderflow();
+        CopyInWireOrder(source, new Span<T>(_ptr + _pos, source.Length));
+        _pos += bytes;
+    }
+
+    private List<T> ReadNumberList<T>() where T : unmanaged
     {
         int count = ReadInt32();
-        if (count < 0 || count > Remaining)
-        {
+        long bytes = (long)count * sizeof(T);
+        if (count < 0 || bytes > Remaining)
             throw new UniffiException($"Corrupt stream: sequence count {count} exceeds remaining buffer bytes {Remaining}");
-        }
-        var list = new List<byte>(count);
+
+        // Writers use a checked int byte count. Reject an unrepresentable
+        // payload before allocating or narrowing it to a span length.
+        if (bytes > int.MaxValue)
+            throw new UniffiException($"Corrupt stream: sequence byte length {bytes} exceeds the supported size");
+
+        var list = new List<T>(count);
         if (count == 0) return list;
         CollectionsMarshal.SetCount(list, count);
-        var src = new ReadOnlySpan<byte>(_ptr + _pos, count);
-        var dst = CollectionsMarshal.AsSpan(list);
-        src.CopyTo(dst);
-        _pos += count;
+        CopyInWireOrder(new ReadOnlySpan<T>(_ptr + _pos, count), CollectionsMarshal.AsSpan(list));
+        _pos += bytes;
         return list;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteInt8List(List<sbyte>? value)
-    {
-        if (value == null) { WriteInt32(0); return; }
-        int count = value.Count;
-        WriteInt32(count);
-        if (count == 0) return;
-        if (_pos + count > _len) ThrowUnderflow();
-        var src = MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(value));
-        src.CopyTo(new Span<byte>(_ptr + _pos, count));
-        _pos += count;
-    }
+    public void WriteUInt8List(List<byte>? value) => WriteNumberList(value);
 
-    public List<sbyte> ReadInt8List()
-    {
-        int count = ReadInt32();
-        if (count < 0 || count > Remaining)
-        {
-            throw new UniffiException($"Corrupt stream: sequence count {count} exceeds remaining buffer bytes {Remaining}");
-        }
-        var list = new List<sbyte>(count);
-        if (count == 0) return list;
-        CollectionsMarshal.SetCount(list, count);
-        var src = new ReadOnlySpan<byte>(_ptr + _pos, count);
-        var dst = MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(list));
-        src.CopyTo(dst);
-        _pos += count;
-        return list;
-    }
+    public List<byte> ReadUInt8List() => ReadNumberList<byte>();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteUInt16List(List<ushort>? value)
-    {
-        if (value == null) { WriteInt32(0); return; }
-        int count = value.Count;
-        WriteInt32(count);
-        if (count == 0) return;
-        int bytesNeeded = checked(count * sizeof(ushort));
-        if (_pos + bytesNeeded > _len) ThrowUnderflow();
-        var src = CollectionsMarshal.AsSpan(value);
-        var dst = MemoryMarshal.Cast<byte, ushort>(new Span<byte>(_ptr + _pos, bytesNeeded));
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-    }
+    public void WriteInt8List(List<sbyte>? value) => WriteNumberList(value);
 
-    public List<ushort> ReadUInt16List()
-    {
-        int count = ReadInt32();
-        if (count < 0 || (long)count * sizeof(ushort) > Remaining)
-        {
-            throw new UniffiException($"Corrupt stream: sequence count {count} exceeds remaining buffer bytes {Remaining}");
-        }
-        var list = new List<ushort>(count);
-        if (count == 0) return list;
-        CollectionsMarshal.SetCount(list, count);
-        int bytesNeeded = count * sizeof(ushort);
-        var src = MemoryMarshal.Cast<byte, ushort>(new ReadOnlySpan<byte>(_ptr + _pos, bytesNeeded));
-        var dst = CollectionsMarshal.AsSpan(list);
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-        return list;
-    }
+    public List<sbyte> ReadInt8List() => ReadNumberList<sbyte>();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteInt16List(List<short>? value)
-    {
-        if (value == null) { WriteInt32(0); return; }
-        int count = value.Count;
-        WriteInt32(count);
-        if (count == 0) return;
-        int bytesNeeded = checked(count * sizeof(short));
-        if (_pos + bytesNeeded > _len) ThrowUnderflow();
-        var src = CollectionsMarshal.AsSpan(value);
-        var dst = MemoryMarshal.Cast<byte, short>(new Span<byte>(_ptr + _pos, bytesNeeded));
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-    }
+    public void WriteUInt16List(List<ushort>? value) => WriteNumberList(value);
 
-    public List<short> ReadInt16List()
-    {
-        int count = ReadInt32();
-        if (count < 0 || (long)count * sizeof(short) > Remaining)
-        {
-            throw new UniffiException($"Corrupt stream: sequence count {count} exceeds remaining buffer bytes {Remaining}");
-        }
-        var list = new List<short>(count);
-        if (count == 0) return list;
-        CollectionsMarshal.SetCount(list, count);
-        int bytesNeeded = count * sizeof(short);
-        var src = MemoryMarshal.Cast<byte, short>(new ReadOnlySpan<byte>(_ptr + _pos, bytesNeeded));
-        var dst = CollectionsMarshal.AsSpan(list);
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-        return list;
-    }
+    public List<ushort> ReadUInt16List() => ReadNumberList<ushort>();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteUInt32List(List<uint>? value)
-    {
-        if (value == null) { WriteInt32(0); return; }
-        int count = value.Count;
-        WriteInt32(count);
-        if (count == 0) return;
-        int bytesNeeded = checked(count * sizeof(uint));
-        if (_pos + bytesNeeded > _len) ThrowUnderflow();
-        var src = CollectionsMarshal.AsSpan(value);
-        var dst = MemoryMarshal.Cast<byte, uint>(new Span<byte>(_ptr + _pos, bytesNeeded));
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-    }
+    public void WriteInt16List(List<short>? value) => WriteNumberList(value);
 
-    public List<uint> ReadUInt32List()
-    {
-        int count = ReadInt32();
-        if (count < 0 || (long)count * sizeof(uint) > Remaining)
-        {
-            throw new UniffiException($"Corrupt stream: sequence count {count} exceeds remaining buffer bytes {Remaining}");
-        }
-        var list = new List<uint>(count);
-        if (count == 0) return list;
-        CollectionsMarshal.SetCount(list, count);
-        int bytesNeeded = count * sizeof(uint);
-        var src = MemoryMarshal.Cast<byte, uint>(new ReadOnlySpan<byte>(_ptr + _pos, bytesNeeded));
-        var dst = CollectionsMarshal.AsSpan(list);
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-        return list;
-    }
+    public List<short> ReadInt16List() => ReadNumberList<short>();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteInt32List(List<int>? value)
-    {
-        if (value == null) { WriteInt32(0); return; }
-        int count = value.Count;
-        WriteInt32(count);
-        if (count == 0) return;
-        int bytesNeeded = checked(count * sizeof(int));
-        if (_pos + bytesNeeded > _len) ThrowUnderflow();
-        var src = CollectionsMarshal.AsSpan(value);
-        var dst = MemoryMarshal.Cast<byte, int>(new Span<byte>(_ptr + _pos, bytesNeeded));
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-    }
+    public void WriteUInt32List(List<uint>? value) => WriteNumberList(value);
 
-    public List<int> ReadInt32List()
-    {
-        int count = ReadInt32();
-        if (count < 0 || (long)count * sizeof(int) > Remaining)
-        {
-            throw new UniffiException($"Corrupt stream: sequence count {count} exceeds remaining buffer bytes {Remaining}");
-        }
-        var list = new List<int>(count);
-        if (count == 0) return list;
-        CollectionsMarshal.SetCount(list, count);
-        int bytesNeeded = count * sizeof(int);
-        var src = MemoryMarshal.Cast<byte, int>(new ReadOnlySpan<byte>(_ptr + _pos, bytesNeeded));
-        var dst = CollectionsMarshal.AsSpan(list);
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-        return list;
-    }
+    public List<uint> ReadUInt32List() => ReadNumberList<uint>();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteUInt64List(List<ulong>? value)
-    {
-        if (value == null) { WriteInt32(0); return; }
-        int count = value.Count;
-        WriteInt32(count);
-        if (count == 0) return;
-        int bytesNeeded = checked(count * sizeof(ulong));
-        if (_pos + bytesNeeded > _len) ThrowUnderflow();
-        var src = CollectionsMarshal.AsSpan(value);
-        var dst = MemoryMarshal.Cast<byte, ulong>(new Span<byte>(_ptr + _pos, bytesNeeded));
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-    }
+    public void WriteInt32List(List<int>? value) => WriteNumberList(value);
 
-    public List<ulong> ReadUInt64List()
-    {
-        int count = ReadInt32();
-        if (count < 0 || (long)count * sizeof(ulong) > Remaining)
-        {
-            throw new UniffiException($"Corrupt stream: sequence count {count} exceeds remaining buffer bytes {Remaining}");
-        }
-        var list = new List<ulong>(count);
-        if (count == 0) return list;
-        CollectionsMarshal.SetCount(list, count);
-        int bytesNeeded = count * sizeof(ulong);
-        var src = MemoryMarshal.Cast<byte, ulong>(new ReadOnlySpan<byte>(_ptr + _pos, bytesNeeded));
-        var dst = CollectionsMarshal.AsSpan(list);
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-        return list;
-    }
+    public List<int> ReadInt32List() => ReadNumberList<int>();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteInt64List(List<long>? value)
-    {
-        if (value == null) { WriteInt32(0); return; }
-        int count = value.Count;
-        WriteInt32(count);
-        if (count == 0) return;
-        int bytesNeeded = checked(count * sizeof(long));
-        if (_pos + bytesNeeded > _len) ThrowUnderflow();
-        var src = CollectionsMarshal.AsSpan(value);
-        var dst = MemoryMarshal.Cast<byte, long>(new Span<byte>(_ptr + _pos, bytesNeeded));
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-    }
+    public void WriteUInt64List(List<ulong>? value) => WriteNumberList(value);
 
-    public List<long> ReadInt64List()
-    {
-        int count = ReadInt32();
-        if (count < 0 || (long)count * sizeof(long) > Remaining)
-        {
-            throw new UniffiException($"Corrupt stream: sequence count {count} exceeds remaining buffer bytes {Remaining}");
-        }
-        var list = new List<long>(count);
-        if (count == 0) return list;
-        CollectionsMarshal.SetCount(list, count);
-        int bytesNeeded = count * sizeof(long);
-        var src = MemoryMarshal.Cast<byte, long>(new ReadOnlySpan<byte>(_ptr + _pos, bytesNeeded));
-        var dst = CollectionsMarshal.AsSpan(list);
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-        return list;
-    }
+    public List<ulong> ReadUInt64List() => ReadNumberList<ulong>();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteFloat32List(List<float>? value)
-    {
-        if (value == null) { WriteInt32(0); return; }
-        int count = value.Count;
-        WriteInt32(count);
-        if (count == 0) return;
-        int bytesNeeded = checked(count * sizeof(float));
-        if (_pos + bytesNeeded > _len) ThrowUnderflow();
-        var src = MemoryMarshal.Cast<float, int>(CollectionsMarshal.AsSpan(value));
-        var dst = MemoryMarshal.Cast<byte, int>(new Span<byte>(_ptr + _pos, bytesNeeded));
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-    }
+    public void WriteInt64List(List<long>? value) => WriteNumberList(value);
 
-    public List<float> ReadFloat32List()
-    {
-        int count = ReadInt32();
-        if (count < 0 || (long)count * sizeof(float) > Remaining)
-        {
-            throw new UniffiException($"Corrupt stream: sequence count {count} exceeds remaining buffer bytes {Remaining}");
-        }
-        var list = new List<float>(count);
-        if (count == 0) return list;
-        CollectionsMarshal.SetCount(list, count);
-        int bytesNeeded = count * sizeof(float);
-        var src = MemoryMarshal.Cast<byte, int>(new ReadOnlySpan<byte>(_ptr + _pos, bytesNeeded));
-        var dst = MemoryMarshal.Cast<float, int>(CollectionsMarshal.AsSpan(list));
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-        return list;
-    }
+    public List<long> ReadInt64List() => ReadNumberList<long>();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteFloat64List(List<double>? value)
-    {
-        if (value == null) { WriteInt32(0); return; }
-        int count = value.Count;
-        WriteInt32(count);
-        if (count == 0) return;
-        int bytesNeeded = checked(count * sizeof(double));
-        if (_pos + bytesNeeded > _len) ThrowUnderflow();
-        var src = MemoryMarshal.Cast<double, long>(CollectionsMarshal.AsSpan(value));
-        var dst = MemoryMarshal.Cast<byte, long>(new Span<byte>(_ptr + _pos, bytesNeeded));
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-    }
+    public void WriteFloat32List(List<float>? value) => WriteNumberList(value);
 
-    public List<double> ReadFloat64List()
-    {
-        int count = ReadInt32();
-        if (count < 0 || (long)count * sizeof(double) > Remaining)
-        {
-            throw new UniffiException($"Corrupt stream: sequence count {count} exceeds remaining buffer bytes {Remaining}");
-        }
-        var list = new List<double>(count);
-        if (count == 0) return list;
-        CollectionsMarshal.SetCount(list, count);
-        int bytesNeeded = count * sizeof(double);
-        var src = MemoryMarshal.Cast<byte, long>(new ReadOnlySpan<byte>(_ptr + _pos, bytesNeeded));
-        var dst = MemoryMarshal.Cast<double, long>(CollectionsMarshal.AsSpan(list));
-        if (BitConverter.IsLittleEndian)
-        {
-            BinaryPrimitives.ReverseEndianness(src, dst);
-        }
-        else
-        {
-            src.CopyTo(dst);
-        }
-        _pos += bytesNeeded;
-        return list;
-    }
+    public List<float> ReadFloat32List() => ReadNumberList<float>();
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void WriteFloat64List(List<double>? value) => WriteNumberList(value);
+
+    public List<double> ReadFloat64List() => ReadNumberList<double>();
 }
