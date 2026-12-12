@@ -45,9 +45,9 @@ code both engines use and tests of their interaction.
 
 For instance, change a BoltFFI native import in
 [Codegen/BoltFFI/Calls](../UniFFISharp.Generator/Codegen/BoltFFI/Calls/NativeImports.cs)
-and run [BoltFfiNativeImportTests](../UniFFISharp.Tests/Codegen/BoltFFI/Calls/BoltFfiNativeImportTests.cs).
+and run [BoltFfiNativeImportTests](../UniFFISharp.Tests/Codegen/BoltFFI/Calls/NativeImportTests.cs).
 The [UniFFI imports](../UniFFISharp.Generator/Codegen/UniFFI/Calls/NativeImports.cs)
-and [their tests](../UniFFISharp.Tests/Codegen/UniFFI/Calls/UniFfiNativeImportTests.cs)
+and [their tests](../UniFFISharp.Tests/Codegen/UniFFI/Calls/NativeImportTests.cs)
 can change independently. [Fixtures](../UniFFISharp.Tests/Fixtures) supplies
 test inputs. [Architecture](../UniFFISharp.Tests/Architecture) checks dependencies.
 
