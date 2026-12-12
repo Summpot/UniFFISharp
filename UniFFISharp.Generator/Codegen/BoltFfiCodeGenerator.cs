@@ -198,25 +198,11 @@ internal sealed partial class BoltFfiEmitter(
         string recordName = record.Name.ToPascalCase();
         if (string.IsNullOrEmpty(recordName)) return;
 
-        var orderedFields = Fields(record.Fields).Parameters;
-
+        var fields = Fields(record.Fields);
         AppendDocComment(sb, record.DocComment, "    ");
-        foreach (var f in orderedFields)
-        {
-            AppendParamComment(sb, ToPascal(f.Name), f.DocComment, "    ");
-        }
-
-        var paramList = orderedFields.Select(f =>
-        {
-            string def = "";
-            string? formattedDef = FormatDefaultValue(f.DefaultValue, f.Type);
-            if (formattedDef != null) def = $" = {formattedDef}";
-            string marshal = record.IsDirect && f.Type.Kind == BoltFfiTypeKind.Bool ? "[field: MarshalAs(UnmanagedType.U1)] " : "";
-            return $"{marshal}{MapType(f.Type)} {ToPascal(f.Name)}{def}";
-        });
-
+        string parameters = FieldParameters(sb, fields, "    ", record.IsDirect ? FieldOwner.DirectRecord : FieldOwner.Record);
         sb.AppendLine("    [StructLayout(LayoutKind.Sequential)]");
-        sb.AppendLine($"    public partial record struct {recordName}({string.Join(", ", paramList)})");
+        sb.AppendLine($"    public partial record struct {recordName}({parameters})");
         sb.AppendLine("    {");
 
         // Decode
@@ -231,7 +217,7 @@ internal sealed partial class BoltFfiEmitter(
             {
                 sb.AppendLine($"            var {ToCamel(f.Name)} = {WireReadExpr(f.Type)};");
             }
-            var consArgs = orderedFields.Select(f => $"{ToPascal(f.Name)}: {ToCamel(f.Name)}");
+            var consArgs = fields.Parameters.Select(f => $"{ToPascal(f.Name)}: {ToCamel(f.Name)}");
             sb.AppendLine($"            return new {recordName}({string.Join(", ", consArgs)});");
         }
         sb.AppendLine("        }");
@@ -408,17 +394,8 @@ internal sealed partial class BoltFfiEmitter(
                 }
                 else
                 {
-                    var orderedFields = Fields(v.PayloadFields).Parameters;
-                    var paramList = new List<string>();
-                    foreach (var f in orderedFields)
-                    {
-                        string def = "";
-                        string? formattedDef = FormatDefaultValue(f.DefaultValue, f.Type);
-                        if (formattedDef != null) def = $" = {formattedDef}";
-                        paramList.Add($"{MapType(f.Type)} {ToPascal(f.Name)}{def}");
-                        AppendParamComment(sb, ToPascal(f.Name), f.DocComment, "        ");
-                    }
-                    sb.AppendLine($"        public sealed partial record {vName}({string.Join(", ", paramList)});");
+                    string parameters = FieldParameters(sb, Fields(v.PayloadFields), "        ");
+                    sb.AppendLine($"        public sealed partial record {vName}({parameters});");
                 }
             }
 
@@ -477,17 +454,8 @@ internal sealed partial class BoltFfiEmitter(
             }
             else
             {
-                var orderedFields = Fields(v.PayloadFields).Parameters;
-                var paramList = new List<string>();
-                foreach (var f in orderedFields)
-                {
-                    string def = "";
-                    string? formattedDef = FormatDefaultValue(f.DefaultValue, f.Type);
-                    if (formattedDef != null) def = $" = {formattedDef}";
-                    paramList.Add($"{MapType(f.Type)} {ToPascal(f.Name)}{def}");
-                    AppendParamComment(sb, ToPascal(f.Name), f.DocComment, "        ");
-                }
-                sb.AppendLine($"        public sealed partial record {vName}({string.Join(", ", paramList)}) : {enumName}");
+                string parameters = FieldParameters(sb, Fields(v.PayloadFields), "        ");
+                sb.AppendLine($"        public sealed partial record {vName}({parameters}) : {enumName}");
                 sb.AppendLine("        {");
                 sb.AppendLine("            [global::System.Runtime.CompilerServices.SkipLocalsInit]");
                 sb.AppendLine("            internal override void Encode(WireWriter writer)");
@@ -539,7 +507,7 @@ internal sealed partial class BoltFfiEmitter(
             tagIndex = tag + 1;
             string vName = ToPascal(v.Name);
 
-            sb.AppendLine($"                {tag} => new {enumName}.{vName}({ReadVariant(v, ownException: true)}),");
+            sb.AppendLine($"                {tag} => new {enumName}.{vName}({ReadVariant(v, FieldOwner.Exception)}),");
         }
         sb.AppendLine($"                uint tag => throw new global::System.InvalidOperationException($\"Invalid {enumName} tag: {{tag}}\")");
         sb.AppendLine("            };");
@@ -576,16 +544,7 @@ internal sealed partial class BoltFfiEmitter(
             }
             else
             {
-                var orderedFields = Fields(v.PayloadFields).Parameters;
-                var paramDecls = new List<string>();
-                foreach (var f in orderedFields)
-                {
-                    string def = "";
-                    string? formattedDef = FormatDefaultValue(f.DefaultValue, f.Type);
-                    if (formattedDef != null) def = $" = {formattedDef}";
-                    paramDecls.Add($"{MapType(f.Type)} {ToCamel(f.Name)}{def}");
-                    AppendParamComment(sb, ToCamel(f.Name), f.DocComment, "        ");
-                }
+                string parameters = FieldParameters(sb, Fields(v.PayloadFields), "        ", FieldOwner.Exception);
                 sb.AppendLine($"        public sealed partial class {vName} : {enumName}");
                 sb.AppendLine("        {");
                 foreach (var f in v.PayloadFields)
@@ -594,11 +553,11 @@ internal sealed partial class BoltFfiEmitter(
                     sb.AppendLine($"            public {MapType(f.Type)} {ToPascal(f.Name)} {{ get; }}");
                 }
                 sb.AppendLine();
-                sb.AppendLine($"            public {vName}({string.Join(", ", paramDecls)}) : base(\"{vName}\")");
+                sb.AppendLine($"            public {vName}({parameters}) : base(\"{vName}\")");
                 sb.AppendLine("            {");
                 foreach (var f in v.PayloadFields)
                 {
-                    sb.AppendLine($"                this.{ToPascal(f.Name)} = {ToCamel(f.Name)};");
+                    sb.AppendLine($"                this.{ToPascal(f.Name)} = {FieldParameterName(f, FieldOwner.Exception)};");
                 }
                 sb.AppendLine("            }");
                 sb.AppendLine();
@@ -1170,42 +1129,6 @@ internal sealed partial class BoltFfiEmitter(
         sb.AppendLine();
     }
 
-    private static string ManagedName(BoltFfiFunctionDecl function) =>
-        BindingNames.WithAsyncSuffix(ToPascal(function.Name), function.IsAsync);
-
-    private static string ManagedParameters(BoltFfiFunctionDecl function, bool includeDefaults = true)
-    {
-        var parameters = new List<string>();
-        foreach (var p in function.Parameters)
-        {
-            string? value = includeDefaults ? FormatDefaultValue(p.DefaultValue, p.Type) : null;
-            string suffix = value == null ? "" : $" = {value}";
-            parameters.Add($"{MapType(p.Type)} {ToCamel(p.Name)}{suffix}");
-        }
-        return string.Join(", ", parameters);
-    }
-
-    private static string ManagedSignature(BoltFfiFunctionDecl function, string name, string result, bool includeDefaults = true)
-    {
-        string parameters = ManagedParameters(function, includeDefaults);
-        if (function.IsAsync)
-        {
-            result = result == "void" ? "Task" : $"Task<{result}>";
-            if (parameters.Length > 0) parameters += ", ";
-            parameters += "CancellationToken cancellationToken = default";
-        }
-        return $"{result} {name}({parameters})";
-    }
-
-    private static void AppendMethodDocumentation(StringBuilder sb, BoltFfiFunctionDecl function, bool hasCancellation)
-    {
-        AppendDocComment(sb, function.DocComment, "        ");
-        foreach (var p in function.Parameters)
-            AppendParamComment(sb, ToCamel(p.Name), p.DocComment, "        ");
-        if (hasCancellation)
-            AppendParamComment(sb, "cancellationToken", "A token to monitor for cancellation requests.", "        ");
-    }
-
     private static string DirectArgument(BoltFfiParamDecl parameter)
     {
         string name = ToCamel(parameter.Name);
@@ -1700,93 +1623,5 @@ internal sealed partial class BoltFfiEmitter(
 
         sb.AppendLine("    }");
         sb.AppendLine();
-    }
-
-    private static string ToPascal(string name) => TypeHelper.ToPascalCase(name);
-    private static string ToPascal(BoltFfiCanonicalName name) => name.ToPascalCase();
-
-    private static string ToCamel(string name) => TypeHelper.ToCamelCase(name);
-    private static string ToCamel(BoltFfiCanonicalName name) => name.ToCamelCase();
-
-    private static void AppendDocComment(StringBuilder sb, string? docComment, string indent)
-    {
-        if (string.IsNullOrWhiteSpace(docComment)) return;
-        sb.AppendLine($"{indent}/// <summary>");
-        var lines = docComment!.Trim().Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
-        foreach (var line in lines)
-        {
-            sb.AppendLine($"{indent}/// {line.TrimEnd()}");
-        }
-        sb.AppendLine($"{indent}/// </summary>");
-    }
-
-    private static void AppendParamComment(StringBuilder sb, string paramName, string? docComment, string indent)
-    {
-        if (string.IsNullOrWhiteSpace(docComment)) return;
-        var lines = docComment!.Trim().Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
-        sb.AppendLine($"{indent}/// <param name=\"{paramName.TrimStart('@')}\">");
-        foreach (var line in lines)
-        {
-            sb.AppendLine($"{indent}/// {line.TrimEnd()}");
-        }
-        sb.AppendLine($"{indent}/// </param>");
-    }
-
-    private static string? FormatDefaultValue(string? rawDefault, BoltFfiType type)
-    {
-        if (rawDefault == null) return null;
-        rawDefault = rawDefault.Trim();
-        if (string.IsNullOrEmpty(rawDefault)) return null;
-
-        if (type.Kind == BoltFfiTypeKind.Option)
-        {
-            if (rawDefault.Equals("None", StringComparison.OrdinalIgnoreCase) || rawDefault.Equals("null", StringComparison.OrdinalIgnoreCase))
-                return "null";
-            if (type.InnerType != null)
-                return FormatDefaultValue(rawDefault, type.InnerType);
-            return rawDefault;
-        }
-
-        if (type.Kind == BoltFfiTypeKind.String)
-        {
-            if (rawDefault.StartsWith("\"") && rawDefault.EndsWith("\""))
-                return rawDefault;
-            return $"\"{TypeHelper.EscapeStringLiteral(rawDefault)}\"";
-        }
-
-        if (type.Kind == BoltFfiTypeKind.Bool)
-        {
-            return rawDefault.Equals("true", StringComparison.OrdinalIgnoreCase) ? "true" : "false";
-        }
-
-        if (type.Kind == BoltFfiTypeKind.Float32)
-        {
-            if (!rawDefault.EndsWith("f", StringComparison.OrdinalIgnoreCase))
-                return rawDefault + "f";
-            return rawDefault;
-        }
-
-        if (type.Kind == BoltFfiTypeKind.Int64)
-        {
-            if (!rawDefault.EndsWith("L", StringComparison.OrdinalIgnoreCase))
-                return rawDefault + "L";
-            return rawDefault;
-        }
-
-        if (type.Kind == BoltFfiTypeKind.UInt64)
-        {
-            if (!rawDefault.EndsWith("UL", StringComparison.OrdinalIgnoreCase))
-                return rawDefault + "UL";
-            return rawDefault;
-        }
-
-        if (type.Kind == BoltFfiTypeKind.UInt32)
-        {
-            if (!rawDefault.EndsWith("U", StringComparison.OrdinalIgnoreCase))
-                return rawDefault + "U";
-            return rawDefault;
-        }
-
-        return rawDefault;
     }
 }

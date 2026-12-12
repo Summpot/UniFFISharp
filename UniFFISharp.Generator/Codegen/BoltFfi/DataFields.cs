@@ -6,12 +6,32 @@ namespace UniFFISharp.Generator.Codegen;
 
 internal sealed partial class BoltFfiEmitter
 {
-    private static ConstructorFields<BoltFfiFieldDecl> Fields(IReadOnlyList<BoltFfiFieldDecl> fields) =>
-        new(fields, static field => field.DefaultValue != null);
+    private enum FieldOwner { Record, DirectRecord, Exception }
 
-    private string ReadVariant(BoltFfiEnumVariant variant, bool ownException = false) =>
+    private static ConstructorFields<BoltFfiFieldDecl> Fields(IReadOnlyList<BoltFfiFieldDecl> fields) =>
+        new(fields, static field => HasDefault(field.DefaultValue));
+
+    private static string FieldParameterName(BoltFfiFieldDecl field, FieldOwner owner) =>
+        owner == FieldOwner.Exception ? ToCamel(field.Name) : ToPascal(field.Name);
+
+    private static string FieldParameters(StringBuilder sb, ConstructorFields<BoltFfiFieldDecl> fields,
+        string indent, FieldOwner owner = FieldOwner.Record)
+    {
+        var parameters = new List<string>(fields.Parameters.Count);
+        foreach (var field in fields.Parameters)
+        {
+            string name = FieldParameterName(field, owner);
+            AppendParamComment(sb, name, field.DocComment, indent);
+            string marshal = owner == FieldOwner.DirectRecord && field.Type.Kind == BoltFfiTypeKind.Bool
+                ? "[field: MarshalAs(UnmanagedType.U1)] " : "";
+            parameters.Add(marshal + Parameter(field.Type, name, field.DefaultValue));
+        }
+        return string.Join(", ", parameters);
+    }
+
+    private string ReadVariant(BoltFfiEnumVariant variant, FieldOwner owner = FieldOwner.Record) =>
         Fields(variant.PayloadFields).ReadArguments(
-            f => ownException ? ToCamel(f.Name) : ToPascal(f.Name), f => WireReadExpr(f.Type));
+            f => FieldParameterName(f, owner), f => WireReadExpr(f.Type));
 
     // Inline the checked fill loop in the generated type to avoid a delegate per element.
     private static void EmitListDecoder(StringBuilder sb, string typeName, bool direct = false)

@@ -111,6 +111,37 @@ public class FieldOrderTests
     }
 
     [Fact]
+    public void WhitespaceWithoutAnEmittedDefaultIsARequiredField()
+    {
+        var envelope = BoltModel(false);
+        var decls = envelope.Bindings.Native!.Decls;
+        var fields = decls[0].Enum!.Variants[0].PayloadFields;
+        fields[1].DefaultValue = "  ";
+        decls.Add(new()
+        {
+            Kind = BoltFfiDeclKind.Record,
+            Record = new() { Name = new() { Parts = { "row" } }, Fields = fields }
+        });
+        string source = BoltFfiCodeGenerator.Generate(envelope, "demo.dll", "Demo");
+        int[] values = Run(source, """
+            using Demo;
+            using UniFFISharp.BoltFfi;
+
+            public static class Probe
+            {
+                public static int[] Read()
+                {
+                    var reader = new WireReader(new byte[] { 0,0,0,0, 11,0,0,0, 22,0,0,0, 33,0,0,0, 44,0,0,0 });
+                    var pair = (Event.Pair)Event.Decode(ref reader);
+                    var row = Row.Decode(ref reader);
+                    return [pair.First, pair.Second, row.First, row.Second, new Row(2).First, new Event.Pair(2).First];
+                }
+            }
+            """);
+        Assert.Equal(new[] { 11, 22, 33, 44, 7, 7 }, values);
+    }
+
+    [Fact]
     public void NativeUnionDecoderBindsArgumentsByNameWithoutReorderingReads()
     {
         string source = BoltFfiCodeGenerator.Generate(BoltModel(false), "demo.dll", "Demo",
