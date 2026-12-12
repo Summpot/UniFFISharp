@@ -29,11 +29,33 @@ before removing any path. The publish workflow is outside this local exercise.
 ## Work queue
 
 In the 40 commits through the baseline, BoltFfiCodeGenerator, UniFFIGenerator,
-and CodeGenerator changed 24, 17 and 16 times. Start with reliable fixtures
-and Release checks, then isolate per-run state, split input discovery from
-binding decisions, and remove repeated ABI and encoding rules. Review archive
-handling, build integration and package consumers. Keep separate policies for
-different wire formats, allocation strategies and native async contracts.
+and CodeGenerator changed 24, 17 and 16 times.
+
+| Status | Change and local verification |
+| --- | --- |
+| Done | Shared test fixtures and Release verification (`d6ad055`, `5b69781`). Negative checks cover a failing assertion and a Cargo exit code of 37. |
+| Done | Per-call BoltFFI state, managed signatures and native imports (`1064029` through `3dbf92b`). Reentry and a complex constructor exposed incorrect output on the base revision. Compilation and reflection check managed and native signatures. |
+| Done | Shared names and signature eligibility (`db534c0`, `7713d33`). Prediction does not require an export. Actual BoltFFI binding requires a symbol and return plan. |
+| Done | Incremental inputs, method ownership, crate routing and output (`3ffba18` through `2d5e891`). 214 tests passed. A local Roslyn probe compared 160 sources and 64 diagnostic logs byte for byte across 64 settings. The matrix checks generation, with separate compilation tests for representative outputs. |
+| Next | Isolate ABI, converter, runtime encoding and lifetime rules. Review file and archive handling, build integration and package consumers. |
+
+### Decisions
+
+The Roslyn entry point owns registration and the analyzer dependency loader.
+`LibraryInputs` owns library invalidation. `GeneratorSettings` and
+`UserDeclarations` normalize independent inputs. `BindingOutput` deduplicates
+per invocation. `CrateMap` scopes names to a library. `MethodBindings` matches
+declarations and passes preferences to `InteropArbitrator`. Emitters never
+change cached metadata. Generated hints, source encoding, SHA-256, diagnostic
+IDs and public entry points remain stable.
+
+Keep distinct wire formats, buffer ownership and native future protocols.
+Changing the behavior of `PreferUniFFI` for shared free methods or adding a
+namespace to paired object-method keys would affect existing source selection.
+Both decisions require a separate compatibility review. The current behavior
+is retained without a fallback path to remove.
+
+### Verification loop
 
 For each change run the affected test class with
 `dotnet test UniFFISharp.Tests -c Release --filter FullyQualifiedName~ClassName`,
