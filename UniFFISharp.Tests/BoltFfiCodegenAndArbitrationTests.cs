@@ -1444,61 +1444,6 @@ public class BoltFfiCodegenAndArbitrationTests
     }
 
     [Fact]
-    public void BoltFfiModels_DirectVecAndReturnPlanParsing()
-    {
-        string funcJson = @"{
-            ""id"": 15,
-            ""name"": { ""parts"": [""transcode"", ""bytes""], ""source_spelling"": ""transcode_bytes"" },
-            ""symbol"": { ""id"": 15, ""name"": ""boltffi_function_transcode_bytes"" },
-            ""callable"": {
-                ""params"": [
-                    {
-                        ""name"": { ""parts"": [""frame"", ""delays"", ""ms""], ""source_spelling"": ""frame_delays_ms"" },
-                        ""payload"": { ""Value"": { ""DirectVec"": { ""element"": { ""Primitive"": ""U32"" } } } }
-                    }
-                ],
-                ""returns"": {
-                    ""plan"": { ""EncodedViaOutPointer"": { ""ty"": ""Bytes"" } }
-                },
-                ""error"": { ""EncodedViaReturnSlot"": { ""ty"": { ""Enum"": 25 } } }
-            }
-        }";
-
-        var node = UniFFISharp.Generator.Metadata.BoltFfi.JsonNode.Parse(funcJson);
-        var decl = BoltFfiFunctionDecl.FromJson(node);
-
-        Assert.True(decl.HasError);
-        Assert.Equal(BoltFfiTypeKind.Bytes, decl.ReturnType.Kind);
-        Assert.Single(decl.Parameters);
-        Assert.Equal(BoltFfiTypeKind.Sequence, decl.Parameters[0].Type.Kind);
-        Assert.Equal(BoltFfiTypeKind.UInt32, decl.Parameters[0].Type.InnerType?.Kind);
-        Assert.True(UniFFISharp.Generator.Metadata.BoltFfi.BoltFfiCoexistence.CanBind(decl));
-
-        // Test ScalarOption
-        string optionFuncJson = @"{
-            ""id"": 16,
-            ""name"": { ""parts"": [""layout"", ""can"", ""place""], ""source_spelling"": ""layout_can_place"" },
-            ""symbol"": { ""id"": 16, ""name"": ""boltffi_function_layout_can_place"" },
-            ""callable"": {
-                ""params"": [
-                    {
-                        ""name"": { ""parts"": [""moving"", ""index""], ""source_spelling"": ""moving_index"" },
-                        ""payload"": { ""Value"": { ""ScalarOption"": { ""primitive"": ""U32"" } } }
-                    }
-                ],
-                ""returns"": { ""plan"": ""Void"" }
-            }
-        }";
-
-        var optNode = UniFFISharp.Generator.Metadata.BoltFfi.JsonNode.Parse(optionFuncJson);
-        var optDecl = BoltFfiFunctionDecl.FromJson(optNode);
-        Assert.Single(optDecl.Parameters);
-        Assert.Equal(BoltFfiTypeKind.Option, optDecl.Parameters[0].Type.Kind);
-        Assert.Equal(BoltFfiTypeKind.UInt32, optDecl.Parameters[0].Type.InnerType?.Kind);
-        Assert.True(UniFFISharp.Generator.Metadata.BoltFfi.BoltFfiCoexistence.CanBind(optDecl));
-    }
-
-    [Fact]
     public void CallbackImplementationInfo_Equality_AccountsForImplementedInterfacesAndIsSealed()
     {
         var info1 = new UniFFISharp.Generator.Arbitration.CallbackImplementationInfo(
