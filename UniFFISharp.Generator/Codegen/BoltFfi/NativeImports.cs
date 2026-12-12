@@ -62,6 +62,7 @@ internal sealed partial class BoltFfiEmitter
                 : emitter.MapNativeType(call.ReturnType);
         }
 
+        internal string OutputName(string managedType) => managedType == ValueType ? "outVal" : "outNativeVal";
         internal string Handle(string value) => Fallible ? $"unchecked((nint)checked((nuint){value}))" : value;
     }
 

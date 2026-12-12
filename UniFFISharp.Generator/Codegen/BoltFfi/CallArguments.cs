@@ -84,12 +84,13 @@ internal sealed partial class BoltFfiEmitter
 
         if (!isAsync && result.HasOutValue)
         {
+            string variable = result.OutputName(managedType);
             if (result.ValueType != managedType)
             {
-                setup.Add($"{result.ValueType} outNativeVal = default;");
-                arguments.Add("out outNativeVal");
+                setup.Add($"{result.ValueType} {variable} = default;");
+                arguments.Add($"out {variable}");
             }
-            else arguments.Add($"out {managedType} outVal");
+            else arguments.Add($"out {managedType} {variable}");
         }
 
         foreach (string line in setup) sb.AppendLine($"{indent}{line}");
