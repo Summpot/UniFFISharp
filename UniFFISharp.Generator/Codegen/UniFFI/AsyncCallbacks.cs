@@ -1,3 +1,5 @@
+using UniFFISharp.Generator.Metadata;
+
 namespace UniFFISharp.Generator.Codegen;
 
 public static partial class CodeGenerator
@@ -6,193 +8,76 @@ public static partial class CodeGenerator
     {
         internal void EmitAsync(CallbackSlot slot)
         {
-            var m = slot.Method;
-            string resultStruct = slot.ResultStruct;
-            string taskRetType = m.ReturnType != null ? $"Task<{ManagedType(m.ReturnType)}>" : "Task";
+            var method = slot.Method;
+            string task = method.ReturnType != null ? $"Task<{ManagedType(method.ReturnType)}>" : "Task";
 
             using (slot.BeginImplementation(cb))
             {
                 using (cb.Block($"if (!FfiConverterType{callback}.handleMap.TryGet(uniffiHandle, out var obj) || obj == null)"))
                 {
-                    cb.AppendLine("var pEarlyDropped = (ForeignFutureDroppedCallbackStruct*)uniffiOutReturn.ToPointer();");
-                    cb.AppendLine("pEarlyDropped->handle = 0;");
-                    cb.AppendLine("pEarlyDropped->free = _UniFFIAsync.DroppedCallbackPointer;");
-                    cb.AppendLine($"var earlyRet = new {resultStruct}();");
-                    cb.AppendLine("earlyRet.callStatus.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
-                    using (cb.Block("try"))
-                    {
-                        cb.AppendLine($"earlyRet.callStatus.error_buf = FfiConverterString.INSTANCE.Lower($\"No callback found for handle {{uniffiHandle}}\");");
-                    }
-                    using (cb.Block("catch")) { }
-                    cb.AppendLine($"((delegate* unmanaged[Cdecl]<ulong, {resultStruct}, void>)uniffiFutureCallback)(uniffiCallbackData, earlyRet);");
+                    DropCallback("pEarlyDropped");
+                    cb.AppendLine($"var earlyRet = new {slot.ResultStruct}();");
+                    UnexpectedError("earlyRet.callStatus.", "$\"No callback found for handle {uniffiHandle}\"");
+                    Reply(slot, "earlyRet");
                     cb.AppendLine("return;");
                 }
                 cb.AppendLine();
 
-                cb.AppendLine($"{taskRetType} callbackTask;");
+                // Dispatch can fail before the implementation returns a Task.
+                cb.AppendLine($"{task} callbackTask;");
                 using (cb.Block("try"))
-                    Dispatch(m, Arguments(m), "callbackTask = ");
-                if (m.Throws != null)
+                    Dispatch(method, Arguments(method), "callbackTask = ");
+                if (method.Throws != null)
                 {
-                    using (cb.Block($"catch ({ManagedType(m.Throws)} syncEx)"))
+                    using (cb.Block($"catch ({ManagedType(method.Throws)} syncEx)"))
                     {
-                        cb.AppendLine("var pSyncErrDrop = (ForeignFutureDroppedCallbackStruct*)uniffiOutReturn.ToPointer();");
-                        cb.AppendLine("pSyncErrDrop->handle = 0;");
-                        cb.AppendLine("pSyncErrDrop->free = _UniFFIAsync.DroppedCallbackPointer;");
-                        cb.AppendLine($"var syncErrRet = new {resultStruct}();");
-                        using (cb.Block("try"))
-                        {
-                            cb.AppendLine("syncErrRet.callStatus.code = UniffiCallbackResponseStatus.ERROR;");
-                            cb.AppendLine($"syncErrRet.callStatus.error_buf = {Converter(m.Throws)}.Lower(syncEx);");
-                        }
-                        using (cb.Block("catch"))
-                        {
-                            cb.AppendLine("syncErrRet.callStatus.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
-                        }
-                        cb.AppendLine($"((delegate* unmanaged[Cdecl]<ulong, {resultStruct}, void>)uniffiFutureCallback)(uniffiCallbackData, syncErrRet);");
+                        DropCallback("pSyncErrDrop");
+                        cb.AppendLine($"var syncErrRet = new {slot.ResultStruct}();");
+                        DeclaredError("syncErrRet.callStatus.", method.Throws, "syncEx");
+                        Reply(slot, "syncErrRet");
                         cb.AppendLine("return;");
                     }
                 }
                 using (cb.Block("catch (Exception syncEx)"))
                 {
-                    cb.AppendLine("var pSyncExDrop = (ForeignFutureDroppedCallbackStruct*)uniffiOutReturn.ToPointer();");
-                    cb.AppendLine("pSyncExDrop->handle = 0;");
-                    cb.AppendLine("pSyncExDrop->free = _UniFFIAsync.DroppedCallbackPointer;");
-                    cb.AppendLine($"var syncExRet = new {resultStruct}();");
-                    cb.AppendLine("syncExRet.callStatus.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
-                    using (cb.Block("try"))
-                    {
-                        cb.AppendLine("syncExRet.callStatus.error_buf = FfiConverterString.INSTANCE.Lower(syncEx.Message);");
-                    }
-                    using (cb.Block("catch")) { }
-                    cb.AppendLine($"((delegate* unmanaged[Cdecl]<ulong, {resultStruct}, void>)uniffiFutureCallback)(uniffiCallbackData, syncExRet);");
+                    DropCallback("pSyncExDrop");
+                    cb.AppendLine($"var syncExRet = new {slot.ResultStruct}();");
+                    UnexpectedError("syncExRet.callStatus.", "syncEx.Message");
+                    Reply(slot, "syncExRet");
                     cb.AppendLine("return;");
                 }
                 cb.AppendLine();
 
-                // Fast path when callback completed synchronously
+                // Already-completed tasks do not need a foreign future handle.
                 using (cb.Block("if (callbackTask.IsCompleted)"))
                 {
-                    cb.AppendLine("var pSyncDrop = (ForeignFutureDroppedCallbackStruct*)uniffiOutReturn.ToPointer();");
-                    cb.AppendLine("pSyncDrop->handle = 0;");
-                    cb.AppendLine("pSyncDrop->free = _UniFFIAsync.DroppedCallbackPointer;");
-                    cb.AppendLine($"var syncRet = new {resultStruct}();");
-                    using (cb.Block("try"))
-                    {
-                        if (m.ReturnType == null)
-                        {
-                            cb.AppendLine("callbackTask.GetAwaiter().GetResult();");
-                        }
-                        else
-                        {
-                            cb.AppendLine("var result = callbackTask.GetAwaiter().GetResult();");
-                            string loweredExpr = Lower(m.ReturnType, "result");
-                            cb.AppendLine($"syncRet.returnValue = {loweredExpr};");
-                        }
-                        cb.AppendLine("syncRet.callStatus.code = UniffiCallbackResponseStatus.SUCCESS;");
-                    }
-                    if (m.Throws != null)
-                    {
-                        using (cb.Block($"catch ({ManagedType(m.Throws)} ex)"))
-                        {
-                            using (cb.Block("try"))
-                            {
-                                cb.AppendLine("syncRet.callStatus.code = UniffiCallbackResponseStatus.ERROR;");
-                                cb.AppendLine($"syncRet.callStatus.error_buf = {Converter(m.Throws)}.Lower(ex);");
-                            }
-                            using (cb.Block("catch"))
-                            {
-                                cb.AppendLine("syncRet.callStatus.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
-                            }
-                        }
-                    }
-                    using (cb.Block("catch (Exception ex)"))
-                    {
-                        cb.AppendLine("syncRet.callStatus.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
-                        using (cb.Block("try"))
-                        {
-                            cb.AppendLine("syncRet.callStatus.error_buf = FfiConverterString.INSTANCE.Lower(ex.Message);");
-                        }
-                        using (cb.Block("catch")) { }
-                    }
-                    cb.AppendLine($"((delegate* unmanaged[Cdecl]<ulong, {resultStruct}, void>)uniffiFutureCallback)(uniffiCallbackData, syncRet);");
+                    DropCallback("pSyncDrop");
+                    TaskResult(slot, deferred: false);
+                    Reply(slot, "syncRet");
                     cb.AppendLine("return;");
                 }
                 cb.AppendLine();
 
-                // Async continuation path: allocate handle without CancellationTokenSource or Task.Run
                 cb.AppendLine("var futureHandle = new UniffiForeignFutureHandle();");
                 cb.AppendLine("var foreignHandle = _UniFFIAsync.ForeignFuturesMap.Insert(futureHandle);");
-                using (cb.Block("unsafe"))
-                {
-                    cb.AppendLine("var pDropped = (ForeignFutureDroppedCallbackStruct*)uniffiOutReturn.ToPointer();");
-                    cb.AppendLine("pDropped->handle = foreignHandle;");
-                    cb.AppendLine("pDropped->free = _UniFFIAsync.DroppedCallbackPointer;");
-                }
+                using (cb.Block("unsafe")) DropCallback("pDropped", "foreignHandle");
                 cb.AppendLine($"CompleteAsyncCallback_{slot.Id}(callbackTask, futureHandle, foreignHandle, uniffiFutureCallback, uniffiCallbackData);");
             }
             cb.AppendLine();
 
             cb.AppendLine("[SkipLocalsInit]");
-            using (cb.Block($"private static async void CompleteAsyncCallback_{slot.Id}({taskRetType} callbackTask, UniffiForeignFutureHandle futureHandle, ulong foreignHandle, IntPtr uniffiFutureCallback, ulong uniffiCallbackData)"))
+            using (cb.Block($"private static async void CompleteAsyncCallback_{slot.Id}({task} callbackTask, " +
+                "UniffiForeignFutureHandle futureHandle, ulong foreignHandle, IntPtr uniffiFutureCallback, ulong uniffiCallbackData)"))
             {
                 using (cb.Block("try"))
                 {
-                    cb.AppendLine($"var ret = new {resultStruct}();");
-                    using (cb.Block("try"))
-                    {
-                        if (m.ReturnType == null)
-                        {
-                            cb.AppendLine("await callbackTask.ConfigureAwait(false);");
-                        }
-                        else
-                        {
-                            cb.AppendLine("var result = await callbackTask.ConfigureAwait(false);");
-                            string loweredExpr = Lower(m.ReturnType, "result");
-                            cb.AppendLine($"ret.returnValue = {loweredExpr};");
-                        }
-                        cb.AppendLine("ret.callStatus.code = UniffiCallbackResponseStatus.SUCCESS;");
-                    }
-                    if (m.Throws != null)
-                    {
-                        using (cb.Block($"catch ({ManagedType(m.Throws)} ex)"))
-                        {
-                            using (cb.Block("try"))
-                            {
-                                cb.AppendLine("ret.callStatus.code = UniffiCallbackResponseStatus.ERROR;");
-                                cb.AppendLine($"ret.callStatus.error_buf = {Converter(m.Throws)}.Lower(ex);");
-                            }
-                            using (cb.Block("catch"))
-                            {
-                                cb.AppendLine("ret.callStatus.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
-                            }
-                        }
-                    }
-                    using (cb.Block("catch (OperationCanceledException) when (futureHandle.IsDropped)"))
-                    {
-                        cb.AppendLine("return;");
-                    }
-                    using (cb.Block("catch (Exception ex)"))
-                    {
-                        cb.AppendLine("ret.callStatus.code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
-                        using (cb.Block("try"))
-                        {
-                            cb.AppendLine("ret.callStatus.error_buf = FfiConverterString.INSTANCE.Lower(ex.Message);");
-                        }
-                        using (cb.Block("catch")) { }
-                    }
-
+                    TaskResult(slot, deferred: true);
                     using (cb.Block("if (futureHandle.TryClaimCallback())"))
                     {
-                        using (cb.Block("unsafe"))
-                        {
-                            cb.AppendLine($"((delegate* unmanaged[Cdecl]<ulong, {resultStruct}, void>)uniffiFutureCallback)(uniffiCallbackData, ret);");
-                        }
+                        using (cb.Block("unsafe")) Reply(slot, "ret");
                     }
                 }
-                using (cb.Block("catch"))
-                {
-                }
+                using (cb.Block("catch")) { }
                 using (cb.Block("finally"))
                 {
                     cb.AppendLine("_UniFFIAsync.ForeignFuturesMap.Remove(foreignHandle, out _);");
@@ -200,6 +85,65 @@ public static partial class CodeGenerator
                 }
             }
             cb.AppendLine();
+        }
+
+        private void DropCallback(string pointer, string handle = "0")
+        {
+            cb.AppendLine($"var {pointer} = (ForeignFutureDroppedCallbackStruct*)uniffiOutReturn.ToPointer();");
+            cb.AppendLine($"{pointer}->handle = {handle};");
+            cb.AppendLine($"{pointer}->free = _UniFFIAsync.DroppedCallbackPointer;");
+        }
+
+        private void Reply(CallbackSlot slot, string result) =>
+            cb.AppendLine($"((delegate* unmanaged[Cdecl]<ulong, {slot.ResultStruct}, void>)uniffiFutureCallback)(uniffiCallbackData, {result});");
+
+        private void TaskResult(CallbackSlot slot, bool deferred)
+        {
+            var method = slot.Method;
+            string result = deferred ? "ret" : "syncRet";
+            string status = $"{result}.callStatus.";
+            cb.AppendLine($"var {result} = new {slot.ResultStruct}();");
+            using (cb.Block("try"))
+            {
+                string read = deferred ? "await callbackTask.ConfigureAwait(false)" : "callbackTask.GetAwaiter().GetResult()";
+                if (method.ReturnType == null) cb.AppendLine($"{read};");
+                else
+                {
+                    cb.AppendLine($"var result = {read};");
+                    cb.AppendLine($"{result}.returnValue = {Lower(method.ReturnType, "result")};");
+                }
+                cb.AppendLine($"{status}code = UniffiCallbackResponseStatus.SUCCESS;");
+            }
+            if (method.Throws != null)
+            {
+                using (cb.Block($"catch ({ManagedType(method.Throws)} ex)"))
+                    DeclaredError(status, method.Throws, "ex");
+            }
+            if (deferred)
+            {
+                using (cb.Block("catch (OperationCanceledException) when (futureHandle.IsDropped)"))
+                    cb.AppendLine("return;");
+            }
+            using (cb.Block("catch (Exception ex)")) UnexpectedError(status, "ex.Message");
+        }
+
+        private void DeclaredError(string status, UniFFIType type, string exception)
+        {
+            using (cb.Block("try"))
+            {
+                cb.AppendLine($"{status}code = UniffiCallbackResponseStatus.ERROR;");
+                cb.AppendLine($"{status}error_buf = {Converter(type)}.Lower({exception});");
+            }
+            using (cb.Block("catch"))
+                cb.AppendLine($"{status}code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
+        }
+
+        private void UnexpectedError(string status, string message)
+        {
+            cb.AppendLine($"{status}code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
+            using (cb.Block("try"))
+                cb.AppendLine($"{status}error_buf = FfiConverterString.INSTANCE.Lower({message});");
+            using (cb.Block("catch")) { }
         }
     }
 }
