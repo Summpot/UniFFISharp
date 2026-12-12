@@ -53,7 +53,8 @@ internal sealed partial class BoltFfiEmitter(
     IReadOnlyList<Arbitration.CallbackImplementationInfo>? callbackImplementations,
     HashSet<string>? uniffiDefinedErrorEnums,
     IReadOnlyList<BoltFfiDecl> decls,
-    IReadOnlyList<BoltFfiDecl> definitions)
+    IReadOnlyList<BoltFfiDecl> definitions,
+    IReadOnlyDictionary<string, BoltFfiRecordDecl>? sharedRecords = null)
 {
     private readonly Dictionary<string, ClassUse> classInputs = FindClassInputs(decls, definitions);
     private readonly HashSet<string> returnedErrors = FindReturnedErrors(decls);
@@ -147,6 +148,7 @@ internal sealed partial class BoltFfiEmitter(
 
         // 5. Public Friendly Methods Class (Functions, Streams, Constants)
         EmitPublicMethods(sb, cratePascal, methodConfigs);
+        EmitSharedCodecs(sb);
 
         sb.AppendLine("}"); // end namespace
 

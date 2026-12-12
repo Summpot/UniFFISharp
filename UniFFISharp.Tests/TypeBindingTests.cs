@@ -38,7 +38,7 @@ public class TypeBindingTests
             Kind = BoltFfiDeclKind.Callback, Callback = new() { Name = { Parts = { "observer" } } }
         };
         var types = new TypeBindings(Settings(preference), (_, _) => Assert.Fail("Unexpected collision"));
-        var (bolt, suppress) = types.ForSharedNamespace("demo", "Demo", component, [version, events, callback], [],
+        var (bolt, suppress, _) = types.ForSharedNamespace("demo", "Demo", component, [version, events, callback], [],
             sameDeclarationNamespace: true);
         if (preference == "Auto")
         {
@@ -65,9 +65,9 @@ public class TypeBindingTests
         };
         var declarations = GeometryFixture.Bolt().Bindings.Native!.Decls;
         var types = new TypeBindings(Settings("PreferUniFFI"), (_, _) => Assert.Fail("Unexpected collision"));
-        var (bolt, _) = types.ForSharedNamespace("geometry_core", "Geo", component, declarations, [],
+        var plan = types.ForSharedNamespace("geometry_core", "Geo", component, declarations, [],
             sameDeclarationNamespace: true);
-        Assert.Equal(keepBolt, bolt.Contains(declarations.Single(d => d.DeclName == "RenderAsync")));
+        Assert.Equal(keepBolt, plan.BoltFFI.Contains(declarations.Single(d => d.DeclName == "RenderAsync")));
     }
 
     [Theory]
@@ -88,7 +88,7 @@ public class TypeBindingTests
         var types = new TypeBindings(Settings(preference), (name, ns) => collisions.Add($"{ns}.{name}"));
         for (int run = 0; run < 2; run++)
         {
-            var (bolt, suppress) = types.ForSharedNamespace("geometry_core", "Geo", component, declarations, [],
+            var (bolt, suppress, _) = types.ForSharedNamespace("geometry_core", "Geo", component, declarations, [],
                 sameDeclarationNamespace: true);
             Assert.Equal(original, declarations);
             Assert.Equal(paired, suppress != null);

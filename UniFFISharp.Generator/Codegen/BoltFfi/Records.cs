@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Text;
 using UniFFISharp.Generator.Metadata.BoltFfi;
 
@@ -5,16 +6,47 @@ namespace UniFFISharp.Generator.Codegen;
 
 internal sealed partial class BoltFfiEmitter
 {
-    private void EmitRecord(StringBuilder sb, BoltFfiRecordDecl record)
+    private HashSet<string>? requestedCodecs;
+    private Queue<BoltFfiRecordDecl>? pendingCodecs;
+
+    private static string CodecName(string name) => "__BoltFfiCodec" + name;
+
+    private string? SharedCodec(BoltFfiType type)
+    {
+        if (sharedRecords == null || type.Kind != BoltFfiTypeKind.Record) return null;
+        string name = MapType(type);
+        if (!sharedRecords.TryGetValue(name, out var record)) return null;
+
+        if ((requestedCodecs ??= new()).Add(name))
+            (pendingCodecs ??= new()).Enqueue(record);
+        return CodecName(name);
+    }
+
+    private void EmitSharedCodecs(StringBuilder sb)
+    {
+        // Writing one codec may request a nested codec. Discover them in use
+        // order and emit each once, including for recursive record graphs.
+        while (pendingCodecs?.Count > 0)
+            EmitRecord(sb, pendingCodecs.Dequeue(), codecOnly: true);
+    }
+
+    private void EmitRecord(StringBuilder sb, BoltFfiRecordDecl record, bool codecOnly = false)
     {
         string recordName = record.Name.ToPascalCase();
         if (string.IsNullOrEmpty(recordName)) return;
 
         var fields = Fields(record.Fields);
-        AppendDocComment(sb, record.DocComment, "    ");
-        string parameters = FieldParameters(sb, fields, "    ", record.IsDirect ? FieldOwner.DirectRecord : FieldOwner.Record);
-        sb.AppendLine("    [StructLayout(LayoutKind.Sequential)]");
-        sb.AppendLine($"    public partial record struct {recordName}({parameters})");
+        if (codecOnly)
+        {
+            sb.AppendLine($"    internal static class {CodecName(recordName)}");
+        }
+        else
+        {
+            AppendDocComment(sb, record.DocComment, "    ");
+            string parameters = FieldParameters(sb, fields, "    ", record.IsDirect ? FieldOwner.DirectRecord : FieldOwner.Record);
+            sb.AppendLine("    [StructLayout(LayoutKind.Sequential)]");
+            sb.AppendLine($"    public partial record struct {recordName}({parameters})");
+        }
         sb.AppendLine("    {");
 
         // Decode
@@ -43,12 +75,17 @@ internal sealed partial class BoltFfiEmitter
         {
             sb.AppendLine();
             sb.AppendLine("        [global::System.Runtime.CompilerServices.SkipLocalsInit]");
-            sb.AppendLine($"        internal void Encode({WriterParameter(byRef)})");
+            sb.AppendLine(codecOnly
+                ? $"        internal static void Encode({recordName} value, {WriterParameter(byRef)})"
+                : $"        internal void Encode({WriterParameter(byRef)})");
             sb.AppendLine("        {");
             if (record.IsDirect)
-                sb.AppendLine(byRef ? "            writer.WriteUnmanaged(in this);" : "            writer.WriteUnmanaged(this);");
+            {
+                string source = codecOnly ? "value" : "this";
+                sb.AppendLine($"            writer.WriteUnmanaged({(byRef ? "in " : "")}{source});");
+            }
             else
-                EmitFieldWrites(sb, record.Fields, "            ", byRef);
+                EmitFieldWrites(sb, record.Fields, "            ", byRef, codecOnly ? "value." : "");
             sb.AppendLine("        }");
         }
     }

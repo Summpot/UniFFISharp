@@ -48,11 +48,11 @@ internal sealed partial class BoltFfiEmitter
         return ty.Kind switch
         {
             BoltFfiTypeKind.Enum when IsIntegerTag(ty) => $"({QualifyType(ty)}){readerVar}.ReadI32()",
-            BoltFfiTypeKind.Record or BoltFfiTypeKind.Enum => $"{QualifyType(ty)}.Decode(ref {readerVar})",
+            BoltFfiTypeKind.Record or BoltFfiTypeKind.Enum => $"{SharedCodec(ty) ?? QualifyType(ty)}.Decode(ref {readerVar})",
             BoltFfiTypeKind.Sequence when ty.IsDirectVec => $"{readerVar}.ReadDirectList<{DirectElement(ty)}>()",
             BoltFfiTypeKind.Sequence when IsBlittablePrimitive(ty.InnerType) => $"{readerVar}.ReadUnmanagedList<{MapType(ty.InnerType!)}>()",
             BoltFfiTypeKind.Sequence when ty.InnerType?.Kind == BoltFfiTypeKind.String => $"{readerVar}.ReadStringList()",
-            BoltFfiTypeKind.Sequence when ty.InnerType?.Kind == BoltFfiTypeKind.Record => $"{QualifyType(ty.InnerType)}.DecodeList(ref {readerVar})",
+            BoltFfiTypeKind.Sequence when ty.InnerType?.Kind == BoltFfiTypeKind.Record => $"{SharedCodec(ty.InnerType) ?? QualifyType(ty.InnerType)}.DecodeList(ref {readerVar})",
             BoltFfiTypeKind.Sequence when ty.InnerType?.Kind == BoltFfiTypeKind.Enum && !IsIntegerTag(ty.InnerType) => $"{QualifyType(ty.InnerType)}.DecodeList(ref {readerVar})",
             BoltFfiTypeKind.Sequence => $"{readerVar}.ReadList({Read(ty.InnerType, elemVar)})",
             BoltFfiTypeKind.Map => $"{readerVar}.ReadMap({Read(MapKey(ty), keyVar)}, {Read(ty.ValueType, valVar)})",
@@ -68,6 +68,8 @@ internal sealed partial class BoltFfiEmitter
     private string WireWriteStatement(BoltFfiType ty, string expr, string writerVar = "writer", bool isValueWriter = false)
     {
         if (WireCodec(ty) is { } codec) return $"{writerVar}.Write{codec}({expr})";
+        if (SharedCodec(ty) is { } shared)
+            return $"{shared}.Encode({expr}, {(isValueWriter ? "ref " : "")}{writerVar})";
 
         string suffix = writerVar.StartsWith("w") && !string.Equals(writerVar, "writer", StringComparison.Ordinal) && !writerVar.EndsWith("_writer", StringComparison.Ordinal)
             ? writerVar.Substring(1) + "_"

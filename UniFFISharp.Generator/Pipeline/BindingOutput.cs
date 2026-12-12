@@ -72,11 +72,12 @@ internal sealed class BindingOutput
             string target = boltNamespaces.ResolveNamespace(crate, crates.IsRoot(crate));
             var component = crates.Find(crate);
             IReadOnlyList<BoltFfiDecl> declarations = envelope.Bindings.Native.Decls;
+            IReadOnlyDictionary<string, BoltFfiRecordDecl>? sharedRecords = null;
             Dictionary<string, MethodEmissionConfig>? configs = null;
             string ns = crates.Resolve(crate);
             if (component != null && Names.Equals(ns, target))
             {
-                (declarations, var suppress) = types.ForSharedNamespace(crate, ns, component, declarations,
+                (declarations, var suppress, sharedRecords) = types.ForSharedNamespace(crate, ns, component, declarations,
                     crates.ErrorEnums, sameDeclarationNamespace: target == crates.ResolveReference(crate));
                 if (suppress != null)
                 {
@@ -90,13 +91,10 @@ internal sealed class BindingOutput
             configs ??= methods.ForBoltFFI(crate, target, declarations, component != null);
 
             if (!generatedBoltFFI.Add(crate)) continue;
-            string source = BoltFfiCodeGenerator.Generate(envelope, fileName, target, configs,
-                additionalUsings: crates.Imports(target),
-                typeToNamespace: crates.TypeNamespaces(target, declarations),
-                options: options,
-                callbackImplementations: callbacks,
-                uniffiDefinedErrorEnums: crates.ErrorEnums,
-                declsOverride: declarations);
+            var emitter = new BoltFfiEmitter(target, crates.TypeNamespaces(target, declarations),
+                options.EffectiveUseNativeUnions, callbacks, crates.ErrorEnums,
+                decls: declarations, definitions: declarations, sharedRecords: sharedRecords);
+            string source = emitter.Generate(envelope.Package, fileName, configs, crates.Imports(target));
             if (!string.IsNullOrEmpty(source)) addSource($"BoltFFIBindings.{crate}.g.cs", source);
         }
 

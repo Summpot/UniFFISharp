@@ -20,12 +20,16 @@ internal sealed class TypeBindings(GeneratorSettings settings, Action<string, st
 
     // A null suppression set leaves the engines' method bindings independent.
     // Filter into a new list only when needed. Input envelopes can be reused.
-    internal (IReadOnlyList<BoltFfiDecl> BoltFFI, HashSet<string>? SuppressUniFFI) ForSharedNamespace(
+    internal (IReadOnlyList<BoltFfiDecl> BoltFFI, HashSet<string>? SuppressUniFFI,
+        IReadOnlyDictionary<string, BoltFfiRecordDecl>? SharedRecords) ForSharedNamespace(
         string crate, string ns, ComponentInterface component, IReadOnlyList<BoltFfiDecl> declarations,
         HashSet<string> errorEnums, bool sameDeclarationNamespace)
     {
         if (!settings.ReportCollisions && settings.PreferredEngine != InteropEngine.UniFFI)
-            return PreferBoltTypes(component, declarations, errorEnums);
+        {
+            var (bolt, suppress) = PreferBoltTypes(component, declarations, errorEnums);
+            return (bolt, suppress, null);
+        }
 
         // Preserve legacy metadata matches. Only a type with the exact same
         // emitted C# name and namespace can create an additional collision.
@@ -40,7 +44,7 @@ internal sealed class TypeBindings(GeneratorSettings settings, Action<string, st
             var seen = new HashSet<string>(Names);
             foreach (var decl in declarations) Report(decl.DeclName, IsType(decl));
             Report(BindingNames.MethodsClass(BindingNames.ToPascalCase(crate)), true);
-            return (declarations, null);
+            return (declarations, null, null);
 
             void Report(string name, bool isType)
             {
@@ -48,16 +52,25 @@ internal sealed class TypeBindings(GeneratorSettings settings, Action<string, st
             }
         }
 
+        var records = new HashSet<string>(component.Records.Select(r => BindingNames.ToPascalCase(r.Name)), StringComparer.Ordinal);
+        Dictionary<string, BoltFfiRecordDecl>? shared = null;
         if (raw.Count != 0)
             declarations = declarations.Where(Keep).ToList();
-        return (declarations, null);
+        return (declarations, null, shared);
 
         bool Keep(BoltFfiDecl decl)
         {
             string name = decl.DeclName;
             bool isType = IsType(decl);
             if (!Matches(name, isType)) return true;
-            if (isType) return false;
+            if (isType)
+            {
+                // A BoltFFI buffer can still contain the shared type, including
+                // a direct record nested inside a field or a list.
+                if (decl.Record is { } record && records.Contains(name))
+                    (shared ??= new(StringComparer.Ordinal))[name] = record;
+                return false;
+            }
 
             // Members live on the methods class. Restore an unrelated member
             // without reintroducing a previously suppressed duplicate export.
