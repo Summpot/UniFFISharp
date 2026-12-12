@@ -83,8 +83,8 @@ public static class TypeHelper
 
         int idx = type.ModulePath.IndexOf("::", StringComparison.Ordinal);
         string cratePart = idx >= 0 ? type.ModulePath.Substring(0, idx) : type.ModulePath;
-        string crate = cratePart.Replace('-', '_');
-        string curr = currentCrate!.Replace('-', '_');
+        string crate = BindingNames.NormalizeCrate(cratePart);
+        string curr = BindingNames.NormalizeCrate(currentCrate!);
         if (!string.Equals(crate, curr, StringComparison.OrdinalIgnoreCase))
         {
             if (namespaceResolver != null)

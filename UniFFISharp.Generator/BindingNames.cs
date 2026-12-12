@@ -8,6 +8,8 @@ namespace UniFFISharp.Generator;
 // BoltFFI canonical name parts are decoded separately by its metadata reader.
 internal static class BindingNames
 {
+    internal static string NormalizeCrate(string crate) => crate.Replace('-', '_');
+
     internal static string MethodsClass(string pascalCrate) => pascalCrate + "Methods";
 
     internal static string WithAsyncSuffix(string name, bool isAsync = true) =>

@@ -133,7 +133,6 @@ namespace UniFFISharp
             var generatedBoltFFICrates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             var callbackImplementations = userSyntaxSnapshot.CallbackImplementations;
-            var crateCiOptions = new Dictionary<string, CodeGeneratorOptions>(StringComparer.OrdinalIgnoreCase);
 
             var nsConfig = new NamespaceConfig(settings.Namespace);
             var boltNsConfig = settings.BoltNamespace.Length == 0 ? nsConfig : new NamespaceConfig(settings.BoltNamespace);
@@ -145,76 +144,16 @@ namespace UniFFISharp
                 if (string.IsNullOrEmpty(libPath) || !File.Exists(libPath))
                     continue;
 
-                var ciList = metadata.ComponentInterfaces;
-                var boltEnvelopes = metadata.BoltEnvelopes;
-
-                if ((ciList == null || ciList.Count == 0) && (boltEnvelopes == null || boltEnvelopes.Count == 0))
-                    continue;
-
-                var validCis = ciList != null ? ciList.Where(c => !c.IsEmpty).ToList() : new List<Metadata.ComponentInterface>();
-
-                var typeToCrate = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var c in validCis)
-                {
-                    string norm = c.CrateName.Replace('-', '_');
-                    foreach (var r in c.Records) { typeToCrate[r.Name] = norm; typeToCrate[BindingNames.ToPascalCase(r.Name)] = norm; }
-                    foreach (var e in c.Enums) { typeToCrate[e.Name] = norm; typeToCrate[BindingNames.ToPascalCase(e.Name)] = norm; }
-                    foreach (var o in c.Objects) { typeToCrate[o.Name] = norm; typeToCrate[BindingNames.ToPascalCase(o.Name)] = norm; }
-                    foreach (var cb in c.CallbackInterfaces) { typeToCrate[cb.Name] = norm; typeToCrate[BindingNames.ToPascalCase(cb.Name)] = norm; }
-                    foreach (var fn in c.Functions) { typeToCrate[fn.Name] = norm; typeToCrate[BindingNames.ToPascalCase(fn.Name)] = norm; }
-                }
-
-                if (validCis.Count > 0)
-                    boltEnvelopes = BoltFfiCoexistence.Prepare(boltEnvelopes, validCis.Select(c => c.CrateName), typeToCrate);
-
-                var crateToNs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < validCis.Count; i++)
-                {
-                    bool isRoot = (i == 0);
-                    string resolvedNs = nsConfig.ResolveNamespace(validCis[i].CrateName, isRoot);
-                    crateToNs[validCis[i].CrateName.Replace('-', '_')] = resolvedNs;
-                }
-
-                string ResolveCiNamespace(Metadata.ComponentInterface ci)
-                {
-                    string norm = ci.CrateName.Replace('-', '_');
-                    return crateToNs.TryGetValue(norm, out var resolved)
-                        ? resolved
-                        : (!string.IsNullOrEmpty(ci.Namespace) ? ci.Namespace : BindingNames.ToPascalCase(ci.CrateName));
-                }
-
-                Func<string, string> nsResolver = crate =>
-                {
-                    string norm = crate.Replace('-', '_');
-                    if (crateToNs.TryGetValue(norm, out var resolvedNs))
-                    {
-                        return resolvedNs;
-                    }
-                    return nsConfig.ResolveNamespace(norm, false);
-                };
-
-                var allUniffiErrorEnums = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var c in validCis)
-                {
-                    foreach (var e in c.Enums)
-                    {
-                        if (e.Shape == EnumShape.ErrorFlat || e.Shape == EnumShape.ErrorComplex)
-                        {
-                            allUniffiErrorEnums.Add(e.Name);
-                            allUniffiErrorEnums.Add(BindingNames.ToPascalCase(e.Name));
-                        }
-                    }
-                }
-
-                // Collision detection and arbitration
-                if (boltEnvelopes != null && boltEnvelopes.Count > 0)
+                var crates = new CrateMap(metadata.ComponentInterfaces, nsConfig);
+                var crateCiOptions = new Dictionary<string, CodeGeneratorOptions>(StringComparer.OrdinalIgnoreCase);
+                var boltEnvelopes = crates.Route(metadata.BoltEnvelopes);
+                if (boltEnvelopes.Count > 0)
                 {
                     foreach (var env in boltEnvelopes)
                     {
                         if (env.Bindings.Native == null) continue;
-                        string crateNorm = env.Package.PackageName.Replace('-', '_');
-                        bool isRootCrate = validCis.Count == 0 || string.Equals(validCis[0].CrateName.Replace('-', '_'), crateNorm, StringComparison.OrdinalIgnoreCase);
-                        string boltTargetNs = boltNsConfig.ResolveNamespace(crateNorm, isRootCrate);
+                        string crateNorm = BindingNames.NormalizeCrate(env.Package.PackageName);
+                        string boltTargetNs = boltNsConfig.ResolveNamespace(crateNorm, crates.IsRoot(crateNorm));
 
                         var boltSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                         foreach (var decl in env.Bindings.Native.Decls)
@@ -234,8 +173,8 @@ namespace UniFFISharp
                         var boltDecls = new List<BoltFfiDecl>(env.Bindings.Native.Decls);
 
                         // Check collision against UniFFI CI
-                        var matchedCi = validCis.FirstOrDefault(c => string.Equals(c.CrateName.Replace('-', '_'), crateNorm, StringComparison.OrdinalIgnoreCase));
-                        string matchedCiNs = matchedCi != null ? ResolveCiNamespace(matchedCi) : string.Empty;
+                        var matchedCi = crates.Find(crateNorm);
+                        string matchedCiNs = matchedCi != null ? crates.Resolve(crateNorm) : string.Empty;
                         if (matchedCi != null)
                         {
                             bool sameNamespace = string.Equals(matchedCiNs, boltTargetNs, StringComparison.OrdinalIgnoreCase);
@@ -243,12 +182,7 @@ namespace UniFFISharp
                             {
                                 if (settings.ReportCollisions)
                                 {
-                                    var uniffiSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                                    foreach (var r in matchedCi.Records) uniffiSymbols.Add(r.Name);
-                                    foreach (var e in matchedCi.Enums) uniffiSymbols.Add(e.Name);
-                                    foreach (var o in matchedCi.Objects) uniffiSymbols.Add(o.Name);
-                                    foreach (var ci in matchedCi.CallbackInterfaces) uniffiSymbols.Add(ci.Name);
-
+                                    var uniffiSymbols = new HashSet<string>(CrateMap.TypeNames(matchedCi), StringComparer.OrdinalIgnoreCase);
                                     foreach (var sym in boltSymbols)
                                     {
                                         if (uniffiSymbols.Contains(sym))
@@ -263,18 +197,7 @@ namespace UniFFISharp
                                 }
                                 else if (settings.PreferredEngine == InteropEngine.UniFFI)
                                 {
-                                    var uniffiSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                                    foreach (var r in matchedCi.Records) uniffiSymbols.Add(r.Name);
-                                    foreach (var e in matchedCi.Enums)
-                                    {
-                                        if (e.Shape != EnumShape.ErrorFlat && e.Shape != EnumShape.ErrorComplex)
-                                        {
-                                            uniffiSymbols.Add(e.Name);
-                                        }
-                                    }
-                                    foreach (var o in matchedCi.Objects) uniffiSymbols.Add(o.Name);
-                                    foreach (var ci in matchedCi.CallbackInterfaces) uniffiSymbols.Add(ci.Name);
-
+                                    var uniffiSymbols = new HashSet<string>(CrateMap.TypeNames(matchedCi, includeErrors: false), StringComparer.OrdinalIgnoreCase);
                                     // Drop colliding symbols from BoltFFI copy (keeping error enums for decoder generation)
                                     boltDecls.RemoveAll(d => uniffiSymbols.Contains(d.DeclName));
                                 }
@@ -304,7 +227,7 @@ namespace UniFFISharp
                                     suppressTypeDefinitions = new HashSet<string>(
                                         boltDecls.Where(d => !string.IsNullOrEmpty(d.DeclName)).Select(d => d.DeclName),
                                         StringComparer.OrdinalIgnoreCase);
-                                    suppressTypeDefinitions.ExceptWith(allUniffiErrorEnums);
+                                    suppressTypeDefinitions.ExceptWith(crates.ErrorEnums);
 
                                     var ciOptions = codeGenOptions.Clone();
                                     ciOptions.ResolvedNamespace = matchedCiNs;
@@ -320,45 +243,16 @@ namespace UniFFISharp
                         // Emit BoltFFI bindings
                         if (generatedBoltFFICrates.Add(crateNorm))
                         {
-                            var allUsings = crateToNs.Values
-                                .Where(s => !string.IsNullOrWhiteSpace(s))
-                                .Select(s => s.StartsWith("global::") ? s.Substring("global::".Length) : s)
-                                .Where(s => !string.Equals(s, boltTargetNs.StartsWith("global::") ? boltTargetNs.Substring("global::".Length) : boltTargetNs, StringComparison.OrdinalIgnoreCase))
-                                .Distinct()
-                                .ToList();
-
-                            var typeToNs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                            if (typeToCrate != null)
-                            {
-                                foreach (var kvp in typeToCrate)
-                                {
-                                    if (crateToNs.TryGetValue(kvp.Value, out var n))
-                                    {
-                                        typeToNs[kvp.Key] = n;
-                                    }
-                                }
-                            }
-
-                            // Types defined in the current BoltFFI crate belong to boltTargetNs
-                            foreach (var decl in boltDecls)
-                            {
-                                if (!string.IsNullOrEmpty(decl.DeclName))
-                                {
-                                    typeToNs[decl.DeclName] = boltTargetNs;
-                                    typeToNs[BindingNames.ToPascalCase(decl.DeclName)] = boltTargetNs;
-                                }
-                            }
-
                             string boltSource = BoltFfiCodeGenerator.Generate(
                                 env,
                                 Path.GetFileName(libPath),
                                 boltTargetNs,
                                 boltMethodConfigs,
-                                additionalUsings: allUsings,
-                                typeToNamespace: typeToNs,
+                                additionalUsings: crates.Imports(boltTargetNs),
+                                typeToNamespace: crates.TypeNamespaces(boltTargetNs, boltDecls),
                                 options: codeGenOptions,
                                 callbackImplementations: callbackImplementations,
-                                uniffiDefinedErrorEnums: allUniffiErrorEnums,
+                                uniffiDefinedErrorEnums: crates.ErrorEnums,
                                 declsOverride: boltDecls);
                             if (!string.IsNullOrEmpty(boltSource))
                             {
@@ -371,14 +265,13 @@ namespace UniFFISharp
                 }
 
                 // Emit remaining UniFFI bindings
-                foreach (var ci in validCis)
+                foreach (var ci in crates.Components)
                 {
-                    if (ci.IsEmpty) continue;
-                    string crateNorm = ci.CrateName.Replace('-', '_');
+                    string crateNorm = BindingNames.NormalizeCrate(ci.CrateName);
                     if (!generatedUniFFICrates.Add(crateNorm))
                         continue;
 
-                    string ciNsResolved = ResolveCiNamespace(ci);
+                    string ciNsResolved = crates.Resolve(crateNorm);
                     CodeGeneratorOptions optionsToUse;
                     if (crateCiOptions.TryGetValue(crateNorm, out var opt))
                     {
@@ -392,7 +285,7 @@ namespace UniFFISharp
 
                     optionsToUse.MethodConfigs ??= methods.ForUniFFI(crateNorm, BindingNames.ToPascalCase(ciNsResolved), ci);
 
-                    string source = CodeGenerator.Generate(ci, Path.GetFileName(libPath), nsResolver, optionsToUse, callbackImplementations);
+                    string source = CodeGenerator.Generate(ci, Path.GetFileName(libPath), crates.Resolve, optionsToUse, callbackImplementations);
                     productionContext.AddSource(
                         $"UniFFIBindings.{crateNorm}.g.cs",
                         SourceText.From(source, Encoding.UTF8, SourceHashAlgorithm.Sha256));

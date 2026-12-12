@@ -59,7 +59,7 @@ internal sealed partial class BoltFfiEmitter(
         IEnumerable<string>? additionalUsings)
     {
         var sb = new StringBuilder();
-        string crateNorm = TypeHelper.SanitizeIdentifier((package.PackageName ?? string.Empty).Replace('-', '_'));
+        string crateNorm = TypeHelper.SanitizeIdentifier(BindingNames.NormalizeCrate(package.PackageName ?? string.Empty));
         string cratePascal = TypeHelper.ToPascalCase(crateNorm);
         if (string.IsNullOrEmpty(cratePascal)) cratePascal = package.Name.ToPascalCase();
         if (string.IsNullOrEmpty(cratePascal)) cratePascal = "BoltModule";

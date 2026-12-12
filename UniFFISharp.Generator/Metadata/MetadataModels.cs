@@ -388,7 +388,7 @@ public class MetadataAggregator
         if (string.IsNullOrEmpty(raw)) return "default";
         int idx = raw.IndexOf("::", System.StringComparison.Ordinal);
         string crate = idx >= 0 ? raw.Substring(0, idx) : raw;
-        return crate.Replace('-', '_');
+        return BindingNames.NormalizeCrate(crate);
     }
 
     private SingleCrateAggregator GetOrCreate(string crateNorm)

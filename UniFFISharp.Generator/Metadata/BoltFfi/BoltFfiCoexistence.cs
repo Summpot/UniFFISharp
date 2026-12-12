@@ -12,7 +12,7 @@ internal static class BoltFfiCoexistence
         IEnumerable<string> crateNames,
         IReadOnlyDictionary<string, string>? typeToCrate = null)
     {
-        var crates = crateNames.Select(n => n.Replace('-', '_')).OrderByDescending(n => n.Length).ToArray();
+        var crates = crateNames.Select(BindingNames.NormalizeCrate).OrderByDescending(n => n.Length).ToArray();
         var groups = new Dictionary<string, BoltFfiMetadataEnvelope>(StringComparer.OrdinalIgnoreCase);
         var symbols = new HashSet<string>(StringComparer.Ordinal);
         foreach (var envelope in envelopes)
@@ -78,7 +78,7 @@ internal static class BoltFfiCoexistence
                         symbol.StartsWith(n + "_", StringComparison.Ordinal));
                 }
                 crate ??= envelope.Package.PackageName;
-                crate = crate.Replace('-', '_');
+                crate = BindingNames.NormalizeCrate(crate);
 
                 if (symbol != null && !symbols.Add($"{crate}::{symbol}")) continue;
 

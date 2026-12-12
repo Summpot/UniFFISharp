@@ -31,7 +31,7 @@ internal sealed class NamespaceConfig
             }
             else
             {
-                string crateKey = trimmed.Substring(0, eqIndex).Trim().Replace('-', '_');
+                string crateKey = BindingNames.NormalizeCrate(trimmed.Substring(0, eqIndex).Trim());
                 string nsVal = trimmed.Substring(eqIndex + 1).Trim();
                 CrateMappings[crateKey] = nsVal;
             }
@@ -40,7 +40,7 @@ internal sealed class NamespaceConfig
 
     public string ResolveNamespace(string crateName, bool isRootCrate)
     {
-        string crateNorm = crateName.Replace('-', '_');
+        string crateNorm = BindingNames.NormalizeCrate(crateName);
         if (CrateMappings.TryGetValue(crateNorm, out var mappedVal))
         {
             if (mappedVal.StartsWith("global::", StringComparison.OrdinalIgnoreCase))
