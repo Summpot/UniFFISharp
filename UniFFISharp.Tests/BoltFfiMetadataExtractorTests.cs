@@ -154,6 +154,28 @@ public class BoltFfiMetadataExtractorTests
         Assert.Equal("geo", envelopes[0].Package.PackageName);
     }
 
+    [Theory]
+    [InlineData(0UL)]
+    [InlineData(1UL << 32)]
+    [InlineData(ulong.MaxValue)]
+    public void InvalidFrameLengthStopsParsingAtTheLastCompleteRecord(ulong invalidSize)
+    {
+        byte[] frame = BoltTestLibrary.Frame("""{"magic":"boltffi.bindings"}""");
+        byte[] broken = BoltTestLibrary.Frame("");
+        BinaryPrimitives.WriteUInt64LittleEndian(broken.AsSpan(8), invalidSize);
+        byte[] section = [.. frame, .. broken, .. frame];
+
+        Assert.Single(BoltFfiMetadataExtractor.DecodeSectionBytes(section));
+    }
+
+    [Fact]
+    public void BadJsonDoesNotHideTheFollowingCompleteRecord()
+    {
+        byte[] frame = BoltTestLibrary.Frame("""{"magic":"boltffi.bindings"}""");
+        byte[] section = [0, .. BoltTestLibrary.Frame("{"), .. frame, .. frame[..15]];
+        Assert.Single(BoltFfiMetadataExtractor.DecodeSectionBytes(section));
+    }
+
     [Fact]
     public void ExtractAll_ReadsCoffSectionAndGeneratesBindings()
     {
