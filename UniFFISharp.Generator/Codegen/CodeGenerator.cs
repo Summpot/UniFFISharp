@@ -1164,8 +1164,7 @@ public static class CodeGenerator
                 }
             }
 
-            string methodName = TypeHelper.ToPascalCase(m.Name);
-            if (m.IsAsync && !methodName.EndsWith("Async")) methodName += "Async";
+            string methodName = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(m.Name), m.IsAsync);
 
             if (m.IsAsync)
             {
@@ -1553,8 +1552,7 @@ public static class CodeGenerator
                     string def = p.DefaultValue != null ? $" = {p.DefaultValue}" : "";
                     paramDecls.Add($"{TypeHelper.ToCSharpType(p.Type, crateNorm, namespaceResolver)} {TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(p.Name))}{def}");
                 }
-                string methodName = TypeHelper.ToPascalCase(m.Name);
-                if (m.IsAsync && !methodName.EndsWith("Async")) methodName += "Async";
+                string methodName = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(m.Name), m.IsAsync);
                 cb.AppendLine($"{retType} {methodName}({string.Join(", ", paramDecls)});");
             }
         }
@@ -2204,8 +2202,7 @@ public static class CodeGenerator
                     string def = p.DefaultValue != null ? $" = {p.DefaultValue}" : "";
                     paramDecls.Add($"{TypeHelper.ToCSharpType(p.Type, crateNorm, namespaceResolver)} {TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(p.Name))}{def}");
                 }
-                string methodName = TypeHelper.ToPascalCase(m.Name);
-                if (m.IsAsync && !methodName.EndsWith("Async")) methodName += "Async";
+                string methodName = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(m.Name), m.IsAsync);
                 if (m.IsAsync)
                 {
                     paramDecls.Add("CancellationToken cancellationToken = default");
@@ -2379,7 +2376,7 @@ public static class CodeGenerator
 
                 if (ctor.IsAsync)
                 {
-                    string asyncCtorName = ctor.Name == "new" ? $"{objName}Async" : (ctorName.EndsWith("Async") ? ctorName : $"{ctorName}Async");
+                    string asyncCtorName = ctor.Name == "new" ? $"{objName}Async" : BindingNames.WithAsyncSuffix(ctorName);
                     var asyncParamDecls = new List<string>(paramDecls) { "CancellationToken cancellationToken = default" };
                     cb.AppendLine("[SkipLocalsInit]");
                     using (cb.Block($"public static Task<{objName}> {asyncCtorName}({string.Join(", ", asyncParamDecls)})"))
@@ -2473,8 +2470,7 @@ public static class CodeGenerator
                 }
 
                 string mLower = TypeHelper.SanitizeIdentifier(m.Name.ToLowerInvariant());
-                string methodName = TypeHelper.ToPascalCase(m.Name);
-                if (m.IsAsync && !methodName.EndsWith("Async")) methodName += "Async";
+                string methodName = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(m.Name), m.IsAsync);
                 bool isPartialMethod = false;
                 if (options.MethodConfigs != null)
                 {
@@ -2666,8 +2662,7 @@ public static class CodeGenerator
 
             if (streamDesc != null)
             {
-                string nextMethodName = TypeHelper.ToPascalCase(streamDesc.NextMethod.Name);
-                if (streamDesc.NextMethod.IsAsync && !nextMethodName.EndsWith("Async")) nextMethodName += "Async";
+                string nextMethodName = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(streamDesc.NextMethod.Name), streamDesc.NextMethod.IsAsync);
 
                 cb.AppendLine("/// <summary>");
                 cb.AppendLine($"/// Returns an async enumerator that iterates through the {streamDesc.CSharpItemType} stream.");
@@ -2729,7 +2724,7 @@ public static class CodeGenerator
 
     private static void GenerateTopLevelMethods(CSharpCodeBuilder cb, ComponentInterface ci, string ns, string crateNorm, Func<string, string>? namespaceResolver = null, Dictionary<string, Arbitration.MethodEmissionConfig>? methodConfigs = null)
     {
-        string className = $"{TypeHelper.ToPascalCase(crateNorm)}Methods";
+        string className = BindingNames.MethodsClass(TypeHelper.ToPascalCase(crateNorm));
 
         var fnsToEmit = new List<(FnMetadata fn, bool isPartial)>();
         foreach (var fn in ci.Functions)
@@ -2784,8 +2779,7 @@ public static class CodeGenerator
                 }
 
                 string fnLower = TypeHelper.SanitizeIdentifier(fn.Name.ToLowerInvariant());
-                string methodName = TypeHelper.ToPascalCase(fn.Name);
-                if (fn.IsAsync && !methodName.EndsWith("Async")) methodName += "Async";
+                string methodName = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(fn.Name), fn.IsAsync);
                 string errorHandler = fn.Throws != null ? TypeHelper.ConverterInstance(fn.Throws, crateNorm, namespaceResolver) : "NullCallStatusErrorHandler.INSTANCE";
                 string partialMod = isPartial ? "partial " : "";
 

@@ -8,19 +8,6 @@ namespace UniFFISharp.Generator.Codegen;
 
 public static class TypeHelper
 {
-    private static readonly HashSet<string> ReservedKeywords = new(StringComparer.Ordinal)
-    {
-        "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked",
-        "class", "const", "continue", "decimal", "default", "delegate", "do", "double", "else",
-        "enum", "event", "explicit", "extern", "false", "finally", "fixed", "float", "for",
-        "foreach", "goto", "if", "implicit", "in", "int", "interface", "internal", "is", "lock",
-        "long", "namespace", "new", "null", "object", "operator", "out", "override", "params",
-        "private", "protected", "public", "readonly", "ref", "return", "sbyte", "sealed",
-        "short", "sizeof", "stackalloc", "static", "string", "struct", "switch", "this", "throw",
-        "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort", "using",
-        "virtual", "void", "volatile", "while"
-    };
-
     public static string SanitizeIdentifier(string name, string fallback = "UniffiItem")
     {
         if (string.IsNullOrWhiteSpace(name)) return fallback;
@@ -83,55 +70,11 @@ public static class TypeHelper
         return sb.ToString();
     }
 
-    public static string ToPascalCase(string name)
-    {
-        if (string.IsNullOrEmpty(name)) return string.Empty;
-        var sb = new StringBuilder(name.Length);
-        bool newPart = true;
-        for (int i = 0; i < name.Length; i++)
-        {
-            char c = name[i];
-            if (c == '_' || c == '-' || c == ' ')
-            {
-                newPart = true;
-                continue;
-            }
+    public static string ToPascalCase(string name) => BindingNames.ToPascalCase(name);
 
-            char clean = (char.IsLetterOrDigit(c) || c == '.' || c == ':') ? c : '_';
-            if (newPart)
-            {
-                sb.Append(char.ToUpperInvariant(clean));
-                newPart = false;
-            }
-            else
-            {
-                sb.Append(clean);
-            }
-        }
-        string result = sb.ToString();
-        if (string.IsNullOrEmpty(result)) return "Item";
-        if (char.IsDigit(result[0])) result = "_" + result;
-        return EscapeIdentifier(result);
-    }
+    public static string ToCamelCase(string name) => BindingNames.ToCamelCase(name);
 
-    public static string ToCamelCase(string name)
-    {
-        string pascal = ToPascalCase(name);
-        if (string.IsNullOrEmpty(pascal)) return string.Empty;
-        bool hasAt = pascal.StartsWith("@");
-        string clean = hasAt ? pascal.Substring(1) : pascal;
-        string camel = char.ToLowerInvariant(clean[0]) + clean.Substring(1);
-        return EscapeIdentifier(camel);
-    }
-
-    public static string EscapeIdentifier(string name)
-    {
-        if (ReservedKeywords.Contains(name))
-        {
-            return "@" + name;
-        }
-        return name;
-    }
+    public static string EscapeIdentifier(string name) => BindingNames.EscapeIdentifier(name);
 
     private static string GetExternalPrefix(UniFFIType type, string? currentCrate, Func<string, string>? namespaceResolver = null)
     {

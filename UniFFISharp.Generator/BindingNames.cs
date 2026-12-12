@@ -1,0 +1,78 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace UniFFISharp.Generator;
+
+// Name matching in arbitration and C# emission must use the same spelling.
+// BoltFFI canonical name parts are decoded separately by its metadata reader.
+internal static class BindingNames
+{
+    internal static string MethodsClass(string pascalCrate) => pascalCrate + "Methods";
+
+    internal static string WithAsyncSuffix(string name, bool isAsync = true) =>
+        isAsync && !name.EndsWith("Async") ? name + "Async" : name;
+
+    private static readonly HashSet<string> ReservedKeywords = new(StringComparer.Ordinal)
+    {
+        "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked",
+        "class", "const", "continue", "decimal", "default", "delegate", "do", "double", "else",
+        "enum", "event", "explicit", "extern", "false", "finally", "fixed", "float", "for",
+        "foreach", "goto", "if", "implicit", "in", "int", "interface", "internal", "is", "lock",
+        "long", "namespace", "new", "null", "object", "operator", "out", "override", "params",
+        "private", "protected", "public", "readonly", "ref", "return", "sbyte", "sealed",
+        "short", "sizeof", "stackalloc", "static", "string", "struct", "switch", "this", "throw",
+        "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort", "using",
+        "virtual", "void", "volatile", "while"
+    };
+
+    internal static string ToPascalCase(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return string.Empty;
+        var sb = new StringBuilder(name.Length);
+        bool newPart = true;
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i];
+            if (c == '_' || c == '-' || c == ' ')
+            {
+                newPart = true;
+                continue;
+            }
+
+            char clean = (char.IsLetterOrDigit(c) || c == '.' || c == ':') ? c : '_';
+            if (newPart)
+            {
+                sb.Append(char.ToUpperInvariant(clean));
+                newPart = false;
+            }
+            else
+            {
+                sb.Append(clean);
+            }
+        }
+        string result = sb.ToString();
+        if (string.IsNullOrEmpty(result)) return "Item";
+        if (char.IsDigit(result[0])) result = "_" + result;
+        return EscapeIdentifier(result);
+    }
+
+    internal static string ToCamelCase(string name)
+    {
+        string pascal = ToPascalCase(name);
+        if (string.IsNullOrEmpty(pascal)) return string.Empty;
+        bool hasAt = pascal.StartsWith("@");
+        string clean = hasAt ? pascal.Substring(1) : pascal;
+        string camel = char.ToLowerInvariant(clean[0]) + clean.Substring(1);
+        return EscapeIdentifier(camel);
+    }
+
+    internal static string EscapeIdentifier(string name)
+    {
+        if (ReservedKeywords.Contains(name))
+        {
+            return "@" + name;
+        }
+        return name;
+    }
+}

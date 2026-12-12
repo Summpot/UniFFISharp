@@ -382,11 +382,11 @@ namespace UniFFISharp
                 foreach (var c in validCis)
                 {
                     string norm = c.CrateName.Replace('-', '_');
-                    foreach (var r in c.Records) { typeToCrate[r.Name] = norm; typeToCrate[TypeHelper.ToPascalCase(r.Name)] = norm; }
-                    foreach (var e in c.Enums) { typeToCrate[e.Name] = norm; typeToCrate[TypeHelper.ToPascalCase(e.Name)] = norm; }
-                    foreach (var o in c.Objects) { typeToCrate[o.Name] = norm; typeToCrate[TypeHelper.ToPascalCase(o.Name)] = norm; }
-                    foreach (var cb in c.CallbackInterfaces) { typeToCrate[cb.Name] = norm; typeToCrate[TypeHelper.ToPascalCase(cb.Name)] = norm; }
-                    foreach (var fn in c.Functions) { typeToCrate[fn.Name] = norm; typeToCrate[TypeHelper.ToPascalCase(fn.Name)] = norm; }
+                    foreach (var r in c.Records) { typeToCrate[r.Name] = norm; typeToCrate[BindingNames.ToPascalCase(r.Name)] = norm; }
+                    foreach (var e in c.Enums) { typeToCrate[e.Name] = norm; typeToCrate[BindingNames.ToPascalCase(e.Name)] = norm; }
+                    foreach (var o in c.Objects) { typeToCrate[o.Name] = norm; typeToCrate[BindingNames.ToPascalCase(o.Name)] = norm; }
+                    foreach (var cb in c.CallbackInterfaces) { typeToCrate[cb.Name] = norm; typeToCrate[BindingNames.ToPascalCase(cb.Name)] = norm; }
+                    foreach (var fn in c.Functions) { typeToCrate[fn.Name] = norm; typeToCrate[BindingNames.ToPascalCase(fn.Name)] = norm; }
                 }
 
                 if (validCis.Count > 0)
@@ -405,7 +405,7 @@ namespace UniFFISharp
                     string norm = ci.CrateName.Replace('-', '_');
                     return crateToNs.TryGetValue(norm, out var resolved)
                         ? resolved
-                        : (!string.IsNullOrEmpty(ci.Namespace) ? ci.Namespace : TypeHelper.ToPascalCase(ci.CrateName));
+                        : (!string.IsNullOrEmpty(ci.Namespace) ? ci.Namespace : BindingNames.ToPascalCase(ci.CrateName));
                 }
 
                 Func<string, string> nsResolver = crate =>
@@ -426,7 +426,7 @@ namespace UniFFISharp
                         if (e.Shape == EnumShape.ErrorFlat || e.Shape == EnumShape.ErrorComplex)
                         {
                             allUniffiErrorEnums.Add(e.Name);
-                            allUniffiErrorEnums.Add(TypeHelper.ToPascalCase(e.Name));
+                            allUniffiErrorEnums.Add(BindingNames.ToPascalCase(e.Name));
                         }
                     }
                 }
@@ -449,7 +449,7 @@ namespace UniFFISharp
                                 boltSymbols.Add(decl.DeclName);
                             }
                         }
-                        boltSymbols.Add($"{TypeHelper.ToPascalCase(crateNorm)}Methods");
+                        boltSymbols.Add(BindingNames.MethodsClass(BindingNames.ToPascalCase(crateNorm)));
 
                         Dictionary<string, MethodEmissionConfig>? boltMethodConfigs = null;
                         Dictionary<string, MethodEmissionConfig>? uniffiMethodConfigs = null;
@@ -525,7 +525,7 @@ namespace UniFFISharp
 
                                     boltMethodConfigs = new Dictionary<string, MethodEmissionConfig>(StringComparer.OrdinalIgnoreCase);
                                     uniffiMethodConfigs = new Dictionary<string, MethodEmissionConfig>(StringComparer.OrdinalIgnoreCase);
-                                    string methodsClassName = $"{TypeHelper.ToPascalCase(crateNorm)}Methods";
+                                    string methodsClassName = BindingNames.MethodsClass(BindingNames.ToPascalCase(crateNorm));
 
                                     var classPref = userTypePreferences.FirstOrDefault(tp =>
                                         string.Equals(tp.TypeName, methodsClassName, StringComparison.OrdinalIgnoreCase) &&
@@ -536,13 +536,13 @@ namespace UniFFISharp
 
                                     foreach (var fn in matchedCi.Functions)
                                     {
-                                        string p = TypeHelper.ToPascalCase(fn.Name);
+                                        string p = BindingNames.ToPascalCase(fn.Name);
                                         allFnNames.Add(p);
                                         uniffiFnLookup[p] = fn;
                                         uniffiFnLookup[fn.Name] = fn;
-                                        if (fn.IsAsync && !p.EndsWith("Async"))
+                                        string pAsync = BindingNames.WithAsyncSuffix(p, fn.IsAsync);
+                                        if (pAsync != p)
                                         {
-                                            string pAsync = p + "Async";
                                             allFnNames.Add(pAsync);
                                             uniffiFnLookup[pAsync] = fn;
                                         }
@@ -557,9 +557,9 @@ namespace UniFFISharp
                                             allFnNames.Add(p);
                                             boltDeclLookup[p] = decl;
                                             boltDeclLookup[decl.Function.Name.ToSnakeCase()] = decl;
-                                            if (decl.Function.IsAsync && !p.EndsWith("Async"))
+                                            string pAsync = BindingNames.WithAsyncSuffix(p, decl.Function.IsAsync);
+                                            if (pAsync != p)
                                             {
-                                                string pAsync = p + "Async";
                                                 allFnNames.Add(pAsync);
                                                 boltDeclLookup[pAsync] = decl;
                                             }
@@ -573,10 +573,7 @@ namespace UniFFISharp
                                             (string.IsNullOrEmpty(m.ContainingNamespace) || string.Equals(m.ContainingNamespace, matchedCiNs, StringComparison.OrdinalIgnoreCase)))
                                         {
                                             userMethodLookup[m.MethodName] = m;
-                                            if (!m.MethodName.EndsWith("Async"))
-                                            {
-                                                userMethodLookup[m.MethodName + "Async"] = m;
-                                            }
+                                            userMethodLookup[BindingNames.WithAsyncSuffix(m.MethodName)] = m;
                                         }
                                     }
 
@@ -668,7 +665,7 @@ namespace UniFFISharp
 
                         if (boltMethodConfigs == null)
                         {
-                            string methodsClassName = $"{TypeHelper.ToPascalCase(crateNorm)}Methods";
+                            string methodsClassName = BindingNames.MethodsClass(BindingNames.ToPascalCase(crateNorm));
                             foreach (var userMethod in userPartialMethods)
                             {
                                 if (string.IsNullOrEmpty(userMethod.ContainingNamespace) || string.Equals(userMethod.ContainingNamespace, boltTargetNs, StringComparison.OrdinalIgnoreCase))
@@ -690,7 +687,7 @@ namespace UniFFISharp
 
                         if (warnSuboptimal == true && matchedCi == null)
                         {
-                            string methodsClassName = $"{TypeHelper.ToPascalCase(crateNorm)}Methods";
+                            string methodsClassName = BindingNames.MethodsClass(BindingNames.ToPascalCase(crateNorm));
                             var classPref = userTypePreferences.FirstOrDefault(tp =>
                                 string.Equals(tp.TypeName, methodsClassName, StringComparison.OrdinalIgnoreCase) &&
                                 (string.IsNullOrEmpty(tp.ContainingNamespace) || string.Equals(tp.ContainingNamespace, boltTargetNs, StringComparison.OrdinalIgnoreCase)));
@@ -702,10 +699,7 @@ namespace UniFFISharp
                                     (string.IsNullOrEmpty(m.ContainingNamespace) || string.Equals(m.ContainingNamespace, boltTargetNs, StringComparison.OrdinalIgnoreCase)))
                                 {
                                     userMethodLookup[m.MethodName] = m;
-                                    if (!m.MethodName.EndsWith("Async"))
-                                    {
-                                        userMethodLookup[m.MethodName + "Async"] = m;
-                                    }
+                                    userMethodLookup[BindingNames.WithAsyncSuffix(m.MethodName)] = m;
                                 }
                             }
 
@@ -773,7 +767,7 @@ namespace UniFFISharp
                                 if (!string.IsNullOrEmpty(decl.DeclName))
                                 {
                                     typeToNs[decl.DeclName] = boltTargetNs;
-                                    typeToNs[TypeHelper.ToPascalCase(decl.DeclName)] = boltTargetNs;
+                                    typeToNs[BindingNames.ToPascalCase(decl.DeclName)] = boltTargetNs;
                                 }
                             }
 
@@ -820,8 +814,8 @@ namespace UniFFISharp
 
                     if (optionsToUse.MethodConfigs == null)
                     {
-                        string ciNs = TypeHelper.ToPascalCase(ciNsResolved);
-                        string methodsClassName = $"{TypeHelper.ToPascalCase(crateNorm)}Methods";
+                        string ciNs = BindingNames.ToPascalCase(ciNsResolved);
+                        string methodsClassName = BindingNames.MethodsClass(BindingNames.ToPascalCase(crateNorm));
                         Dictionary<string, MethodEmissionConfig>? uniffiPartialConfigs = null;
 
                         foreach (var userMethod in userPartialMethods)
@@ -861,16 +855,13 @@ namespace UniFFISharp
                                     (string.IsNullOrEmpty(m.ContainingNamespace) || string.Equals(m.ContainingNamespace, ciNs, StringComparison.OrdinalIgnoreCase)))
                                 {
                                     userMethodLookup[m.MethodName] = m;
-                                    if (!m.MethodName.EndsWith("Async"))
-                                    {
-                                        userMethodLookup[m.MethodName + "Async"] = m;
-                                    }
+                                    userMethodLookup[BindingNames.WithAsyncSuffix(m.MethodName)] = m;
                                 }
                             }
 
                             foreach (var fn in ci.Functions)
                             {
-                                string p = TypeHelper.ToPascalCase(fn.Name);
+                                string p = BindingNames.ToPascalCase(fn.Name);
                                 userMethodLookup.TryGetValue(p, out var userMethod);
                                 var overrideEngine = InteropEngine.Auto;
                                 if (userMethod != null && userMethod.HasExplicitOverride && userMethod.Engine != InteropEngine.Auto)
@@ -1280,10 +1271,10 @@ internal sealed class NamespaceConfig
 
         if (isRootCrate)
         {
-            return !string.IsNullOrEmpty(RootNamespace) ? RootNamespace : TypeHelper.ToPascalCase(crateName);
+            return !string.IsNullOrEmpty(RootNamespace) ? RootNamespace : BindingNames.ToPascalCase(crateName);
         }
 
-        string subNs = TypeHelper.ToPascalCase(crateName);
+        string subNs = BindingNames.ToPascalCase(crateName);
         return !string.IsNullOrEmpty(RootNamespace) ? $"{RootNamespace}.{subNs}" : subNs;
     }
 

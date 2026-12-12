@@ -1308,11 +1308,8 @@ internal sealed partial class BoltFfiEmitter(
         sb.AppendLine();
     }
 
-    private static string ManagedName(BoltFfiFunctionDecl function)
-    {
-        string name = ToPascal(function.Name);
-        return function.IsAsync && !name.EndsWith("Async") ? name + "Async" : name;
-    }
+    private static string ManagedName(BoltFfiFunctionDecl function) =>
+        BindingNames.WithAsyncSuffix(ToPascal(function.Name), function.IsAsync);
 
     private static string ManagedParameters(BoltFfiFunctionDecl function, bool includeDefaults = true)
     {
@@ -1768,7 +1765,7 @@ internal sealed partial class BoltFfiEmitter(
 
         if (funcsToEmit.Count == 0 && streamsToEmit.Count == 0 && constantsToEmit.Count == 0) return;
 
-        sb.AppendLine($"    public static partial class {cratePascal}Methods");
+        sb.AppendLine($"    public static partial class {BindingNames.MethodsClass(cratePascal)}");
         sb.AppendLine("    {");
 
         // Emit Constants

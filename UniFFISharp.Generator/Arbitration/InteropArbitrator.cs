@@ -47,9 +47,6 @@ public static class InteropArbitrator
     /// <summary>
     /// Arbitrates between UniFFI and BoltFFI for a given function signature,
     /// returning detailed decision metadata including suboptimal missing export detection.
-    /// <summary>
-    /// Arbitrates between UniFFI and BoltFFI for a given function signature,
-    /// returning detailed decision metadata including suboptimal missing export detection.
     /// </summary>
     public static ArbitrationDecision Arbitrate(
         FnMetadata? uniffiFn,
@@ -409,7 +406,7 @@ public static class InteropArbitrator
         var match = boltFn.Parameters.FirstOrDefault(p =>
             string.Equals(p.Name, paramName, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(p.Name.Replace("_", ""), paramName.Replace("_", ""), StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(Codegen.TypeHelper.ToPascalCase(p.Name), Codegen.TypeHelper.ToPascalCase(paramName), StringComparison.OrdinalIgnoreCase));
+            string.Equals(BindingNames.ToPascalCase(p.Name), BindingNames.ToPascalCase(paramName), StringComparison.OrdinalIgnoreCase));
         return match?.Type;
     }
 
