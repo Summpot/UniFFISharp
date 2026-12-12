@@ -45,15 +45,28 @@ internal sealed partial class BoltFfiEmitter
         }
     }
 
-    // Inline the checked fill loop so the generated code avoids per-element delegate calls.
-    private static void EmitListDecoder(StringBuilder sb, string typeName, bool direct = false)
+    private enum ListItem { Direct, Encoded, Tagged }
+
+    // Direct records use the runtime's checked bulk copy. Inline the other
+    // fill loops to avoid per-element delegate calls.
+    private static void EmitListDecoder(StringBuilder sb, string typeName, ListItem item)
     {
         sb.AppendLine("        [global::System.Runtime.CompilerServices.SkipLocalsInit]");
         sb.AppendLine($"        internal static global::System.Collections.Generic.List<{typeName}> DecodeList(ref WireReader reader)");
         sb.AppendLine("        {");
+        if (item == ListItem.Direct)
+        {
+            sb.AppendLine($"            return reader.ReadUnmanagedList<{typeName}>();");
+            sb.AppendLine("        }");
+            return;
+        }
+
         sb.AppendLine("            int count = checked((int)reader.ReadU32());");
         sb.AppendLine($"            if (count == 0) return new global::System.Collections.Generic.List<{typeName}>(0);");
-        sb.AppendLine("            if (count > reader.Length - reader.Position)");
+        string limit = item == ListItem.Tagged
+            ? "(reader.Length - reader.Position) / sizeof(uint)"
+            : "reader.Length - reader.Position";
+        sb.AppendLine($"            if (count > {limit})");
         sb.AppendLine("            {");
         sb.AppendLine("                throw new global::System.IO.EndOfStreamException($\"Corrupt wire buffer: list count {count} exceeds remaining buffer bytes {reader.Length - reader.Position}\");");
         sb.AppendLine("            }");
@@ -62,7 +75,7 @@ internal sealed partial class BoltFfiEmitter
         sb.AppendLine("            var dest = global::System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list);");
         sb.AppendLine("            for (int i = 0; i < dest.Length; i++)");
         sb.AppendLine("            {");
-        sb.AppendLine(direct ? $"                dest[i] = reader.ReadUnmanaged<{typeName}>();" : "                dest[i] = Decode(ref reader);");
+        sb.AppendLine("                dest[i] = Decode(ref reader);");
         sb.AppendLine("            }");
         sb.AppendLine("            return list;");
         sb.AppendLine("        }");

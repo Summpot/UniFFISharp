@@ -98,7 +98,7 @@ internal sealed partial class BoltFfiEmitter
             sb.AppendLine($"                uint tag => throw new global::System.InvalidOperationException($\"Invalid {name} tag: {{tag}}\")");
             sb.AppendLine("            };");
             sb.AppendLine();
-            EmitListDecoder(sb, name);
+            EmitListDecoder(sb, name, ListItem.Tagged);
         }
 
         private void EmitVariants()

@@ -64,4 +64,68 @@ public class BoltFfiListDecoderTests
             """);
         assembly.GetType("Demo.Probe", true)!.GetMethod("Run")!.Invoke(null, null);
     }
+
+    [Theory]
+    [InlineData("Point")]
+    [InlineData("Node")]
+    [InlineData("Problem")]
+    public void TruncatedListsRejectImpossibleCountsBeforeDecodingTheFirstItem(string type)
+    {
+        var envelope = BoltFfiMetadataEnvelope.Parse("""
+            {"magic":"boltffi.bindings","bindings":{"Native":{"decls":[
+              {"Record":{"Direct":{"name":"point","fields":[{"key":"x","ty":"I32"}]}}},
+              {"Enum":{"Data":{"name":"node","variants":[{"name":"leaf","tag":3}]}}},
+              {"Enum":{"Data":{"name":"problem","is_error":true,"variants":[{"name":"missing","tag":3}]}}}
+            ]}}}
+            """)!;
+        string source = BoltFfiCodeGenerator.Generate(envelope, "demo.dll", "Demo");
+        var assembly = GeneratedBindings.Compile(source, $$"""
+            using System;
+            using System.IO;
+            using UniFFISharp.BoltFfi;
+            namespace Demo;
+
+            public static class Probe
+            {
+                public static int Read()
+                {
+                    var reader = new WireReader(new byte[] { 2,0,0,0, 3,0,0,0 });
+                    try { {{type}}.DecodeList(ref reader); }
+                    catch (EndOfStreamException) { return reader.Position; }
+                    throw new InvalidOperationException("Truncated list accepted");
+                }
+            }
+            """);
+        Assert.Equal(4, assembly.GetType("Demo.Probe", true)!.GetMethod("Read")!.Invoke(null, null));
+    }
+
+    [Fact]
+    public void ACountedDirectListConsumesExactlyItsPayload()
+    {
+        var envelope = BoltFfiMetadataEnvelope.Parse("""
+            {"magic":"boltffi.bindings","bindings":{"Native":{"decls":[
+              {"Record":{"Direct":{"name":"point","fields":[{"key":"x","ty":"I16"},{"key":"y","ty":"I32"}]}}}
+            ]}}}
+            """)!;
+        string source = BoltFfiCodeGenerator.Generate(envelope, "demo.dll", "Demo");
+        var assembly = GeneratedBindings.Compile(source, """
+            using UniFFISharp.BoltFfi;
+            namespace Demo;
+
+            public static class Probe
+            {
+                public static int[] Read()
+                {
+                    var reader = new WireReader(new byte[] {
+                        6, 2,0,0,0, 1,0,0,0, 2,0,0,0, 3,0,0,0, 4,0,0,0, 5
+                    });
+                    int prefix = reader.ReadU8();
+                    var list = Point.DecodeList(ref reader);
+                    return [prefix, list.Count, list[0].X, list[0].Y, list[1].X, list[1].Y, reader.ReadU8()];
+                }
+            }
+            """);
+        var read = assembly.GetType("Demo.Probe", true)!.GetMethod("Read")!;
+        Assert.Equal(new[] { 6, 2, 1, 2, 3, 4, 5 }, (int[])read.Invoke(null, null)!);
+    }
 }

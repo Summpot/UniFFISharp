@@ -32,7 +32,7 @@ internal sealed partial class BoltFfiEmitter
         sb.AppendLine("        }");
 
         sb.AppendLine();
-        EmitListDecoder(sb, recordName, record.IsDirect);
+        EmitListDecoder(sb, recordName, record.IsDirect ? ListItem.Direct : ListItem.Encoded);
 
         EmitEncoder(byRef: false);
         EmitEncoder(byRef: true);
