@@ -1,7 +1,6 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using UniFFISharp.Collections;
 using UniFFISharp.Exceptions;
@@ -77,6 +76,50 @@ public class ConcurrentHandleMapTests
         // New handle h2 retrieves item2
         Assert.True(map.TryGet(h2, out var res2));
         Assert.Same(item2, res2);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1023)]
+    [InlineData(1024)]
+    [InlineData(4096)]
+    public void ChunkBoundariesValidateTheSameOddHandlesAndRejectLateRemovals(int slot)
+    {
+        var map = new ConcurrentHandleMap<TestItem>();
+        var original = new TestItem("first");
+        for (int i = 0; i < slot; i++) map.Insert(original);
+        ulong handle = map.Insert(original);
+        Assert.Equal(1UL << 32 | (ulong)slot << 1 | 1UL, handle);
+
+        // Even, version zero, unknown generation, missing chunk and beyond the table.
+        foreach (ulong invalid in new[] { handle ^ 1UL, (uint)handle, handle + (1UL << 32),
+                                         (1UL << 32) | (1UL << 20) | 1, ulong.MaxValue })
+        {
+            Assert.False(map.TryGet(invalid, out var found));
+            Assert.Null(found);
+            Assert.False(map.Remove(invalid, out var removed));
+            Assert.Null(removed);
+        }
+
+        var replacement = new TestItem("next");
+        int winners = 0;
+        ulong next = 0;
+        Parallel.For(0, 32, _ =>
+        {
+            if (map.Remove(handle, out var item))
+            {
+                Assert.Same(original, item);
+                Interlocked.Increment(ref winners);
+                next = map.Insert(replacement);
+            }
+        });
+        Assert.Equal(1, winners);
+        Assert.Equal(handle + (1UL << 32), next);
+        Assert.False(map.TryGet(handle, out _));
+        Assert.False(map.Remove(handle));
+        Assert.Same(replacement, map.Get(next));
+        Assert.True(map.Remove(next, out var last));
+        Assert.Same(replacement, last);
     }
 
     [Fact]
