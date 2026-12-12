@@ -106,6 +106,7 @@ internal sealed partial class BoltFfiEmitter
             foreach (string line in declarations) sb.AppendLine($"{indent}{line}");
             if (cleanup.Count != 0) Open("try");
             foreach (string line in setup) sb.AppendLine($"{indent}{line}");
+            if (kind == CallKind.Method) sb.AppendLine($"{indent}{EnterHandleCall}");
             if (pins.Count != 0) Open("unsafe");
             foreach (var (type, name, span) in pins)
             {

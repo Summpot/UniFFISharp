@@ -41,7 +41,7 @@ internal sealed partial class BoltFfiEmitter
         sb.AppendLine("        internal nint GetHandle()");
         sb.AppendLine("        {");
         sb.AppendLine("            nint h = handle;");
-        sb.AppendLine("            if (h == 0) ThrowDisposed();");
+        sb.AppendLine("            if (h == 0 || global::System.Threading.Volatile.Read(ref __active) < 0) ThrowDisposed();");
         sb.AppendLine("            return h;");
         sb.AppendLine("        }");
         sb.AppendLine();
@@ -99,20 +99,10 @@ internal sealed partial class BoltFfiEmitter
         if (nextMethod != null && streamItemType != null)
             EmitEnumerator(sb, nextMethod, streamItemType);
 
-        sb.AppendLine("        public void Dispose()");
-        sb.AppendLine("        {");
-        sb.AppendLine("            nint old = handle;");
-        sb.AppendLine("            if (old != 0 && global::System.Threading.Interlocked.CompareExchange(ref handle, 0, old) == old)");
-        sb.AppendLine("            {");
-        if (!string.IsNullOrEmpty(classDecl.ReleaseSymbol))
-        {
-            sb.AppendLine($"                NativeMethods.{classDecl.ReleaseSymbol}(old);");
-        }
-        sb.AppendLine("            }");
-        sb.AppendLine("            GC.SuppressFinalize(this);");
-        sb.AppendLine("        }");
-        sb.AppendLine();
-        sb.AppendLine($"        ~{className}() => Dispose();");
+        string release = string.IsNullOrEmpty(classDecl.ReleaseSymbol)
+            ? "handle = 0;"
+            : $"NativeMethods.{classDecl.ReleaseSymbol}(global::System.Threading.Interlocked.Exchange(ref handle, 0));";
+        EmitHandleLifetime(sb, className, "handle == 0", release);
         sb.AppendLine("    }");
         sb.AppendLine();
     }

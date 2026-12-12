@@ -7,8 +7,6 @@ namespace UniFFISharp.Generator.Codegen;
 
 internal sealed partial class BoltFfiEmitter
 {
-    private const string EnterProxyCall = "            using var __call = new __Call(this);";
-
     private static void EmitCallbackProxy(StringBuilder sb, string ifaceName, string proxyName,
         string bridgeName, CallbackMethod[] methods)
     {
@@ -16,7 +14,6 @@ internal sealed partial class BoltFfiEmitter
         sb.AppendLine("    {");
         sb.AppendLine("        private readonly BoltFFICallbackHandle handle;");
         sb.AppendLine($"        private readonly {bridgeName}.VTable vtable;");
-        sb.AppendLine("        private int active;");
         sb.AppendLine();
         sb.AppendLine($"        internal {proxyName}(BoltFFICallbackHandle handle)");
         sb.AppendLine("        {");
@@ -24,47 +21,13 @@ internal sealed partial class BoltFfiEmitter
         sb.AppendLine($"            this.vtable = *(({bridgeName}.VTable*)handle.vtable);");
         sb.AppendLine("        }");
         sb.AppendLine();
-        sb.AppendLine("        // The sign bit closes the proxy to new calls. The low bits count");
-        sb.AppendLine("        // borrowers, including a clone in progress. Never lock across a callback.");
-        sb.AppendLine("        private readonly struct __Call : IDisposable");
-        sb.AppendLine("        {");
-        sb.AppendLine($"            private readonly {proxyName} owner;");
-        sb.AppendLine();
-        sb.AppendLine($"            internal __Call({proxyName} owner)");
-        sb.AppendLine("            {");
-        sb.AppendLine("                this.owner = owner;");
-        sb.AppendLine("                int count;");
-        sb.AppendLine("                do");
-        sb.AppendLine("                {");
-        sb.AppendLine("                    count = global::System.Threading.Volatile.Read(ref owner.active);");
-        sb.AppendLine("                    if (count < 0 || owner.handle.IsNull)");
-        sb.AppendLine($"                        throw new global::System.ObjectDisposedException(nameof({proxyName}));");
-        sb.AppendLine("                }");
-        sb.AppendLine("                while (global::System.Threading.Interlocked.CompareExchange(ref owner.active, checked(count + 1), count) != count);");
-        sb.AppendLine("            }");
-        sb.AppendLine();
-        sb.AppendLine("            public void Dispose()");
-        sb.AppendLine("            {");
-        sb.AppendLine("                if (global::System.Threading.Interlocked.Decrement(ref owner.active) == int.MinValue)");
-        sb.AppendLine("                    owner.vtable.free(owner.handle.handle);");
-        sb.AppendLine("            }");
-        sb.AppendLine("        }");
-        sb.AppendLine();
         sb.AppendLine("        internal BoltFFICallbackHandle CloneHandle()");
         sb.AppendLine("        {");
-        sb.AppendLine(EnterProxyCall);
+        sb.AppendLine($"            {EnterHandleCall}");
         sb.AppendLine("            return new BoltFFICallbackHandle { handle = vtable.clone(handle.handle), vtable = handle.vtable };");
         sb.AppendLine("        }");
         sb.AppendLine();
-        sb.AppendLine("        public void Dispose()");
-        sb.AppendLine("        {");
-        sb.AppendLine("            if (global::System.Threading.Interlocked.Or(ref active, int.MinValue) == 0 && !handle.IsNull)");
-        sb.AppendLine("                vtable.free(handle.handle);");
-        sb.AppendLine("            GC.SuppressFinalize(this);");
-        sb.AppendLine("        }");
-        sb.AppendLine();
-        sb.AppendLine($"        ~{proxyName}() => Dispose();");
-        sb.AppendLine();
+        EmitHandleLifetime(sb, proxyName, "handle.IsNull", "vtable.free(handle.handle);");
         foreach (var method in methods) method.EmitProxy(sb);
         sb.AppendLine("    }");
         sb.AppendLine();
@@ -85,7 +48,7 @@ internal sealed partial class BoltFfiEmitter
             sb.AppendLine("        [global::System.Runtime.CompilerServices.SkipLocalsInit]");
             sb.AppendLine($"        public {managedType} {name}({managedParameters})");
             sb.AppendLine("        {");
-            sb.AppendLine(EnterProxyCall);
+            sb.AppendLine($"            {EnterHandleCall}");
             var slices = parameters.Where(p => p.IsSlice).ToArray();
             var encoded = slices.Where(p => !p.IsVector).ToArray();
             foreach (var p in encoded)
