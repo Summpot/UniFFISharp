@@ -50,14 +50,15 @@ public static class BoltFfiAsync
             }
         }
 
+        public void RequestCancel()
+        {
+            if (Interlocked.Exchange(ref Canceled, 1) == 0 && FutureHandle != 0)
+                CancelAction?.Invoke(FutureHandle);
+        }
+
         public void SetCanceled()
         {
-            Volatile.Write(ref Canceled, 1);
-            nint handle = FutureHandle;
-            if (handle != 0)
-            {
-                try { CancelAction?.Invoke(handle); } catch { }
-            }
+            try { RequestCancel(); } catch { }
             if (Interlocked.Exchange(ref PollSignaled, 1) == 0)
             {
                 try { _core.SetException(new OperationCanceledException(CancellationToken)); } catch { }
@@ -199,7 +200,9 @@ public static class BoltFfiAsync
         }
         catch (OperationCanceledException)
         {
-            cancel(futureHandle);
+            // The token callback may already have requested native cancellation.
+            // A cancellation surfaced by completion alone still needs that request.
+            state.RequestCancel();
             throw;
         }
         finally
@@ -232,7 +235,11 @@ public static class BoltFfiAsync
         CancellationToken cancellationToken = default)
     {
         if (futureHandle == 0) ThrowNullFutureHandle();
-        return CallAsyncVoidCore(futureHandle, poll, static (future, state, _) => ((Action<nint>)state!)(future), complete, cancel, free, cancellationToken);
+        return CallAsyncCore(futureHandle, poll, static (future, state, _) =>
+        {
+            ((Action<nint>)state!)(future);
+            return true;
+        }, complete, cancel, free, cancellationToken);
     }
 
     public static Task CallAsyncVoid(
@@ -244,64 +251,11 @@ public static class BoltFfiAsync
         CancellationToken cancellationToken = default)
     {
         if (futureHandle == 0) ThrowNullFutureHandle();
-        return CallAsyncVoidCore(futureHandle, poll, static (future, state, ct) => ((Action<nint, CancellationToken>)state!)(future, ct), complete, cancel, free, cancellationToken);
-    }
-
-    private static async Task CallAsyncVoidCore(
-        nint futureHandle,
-        Action<nint, ulong, nint> poll,
-        Action<nint, object?, CancellationToken> invokeComplete,
-        object? completeState,
-        Action<nint> cancel,
-        Action<nint> free,
-        CancellationToken cancellationToken)
-    {
-        var state = RentState(futureHandle, cancel, cancellationToken);
-        ulong callbackData = Continuations.Insert(state);
-        CancellationTokenRegistration cancellationRegistration = default;
-        if (cancellationToken.CanBeCanceled)
+        return CallAsyncCore(futureHandle, poll, static (future, state, ct) =>
         {
-            cancellationRegistration = cancellationToken.Register(static s => ((BoltFfiFutureState)s!).SetCanceled(), state);
-        }
-
-        bool pollCompletedNormally = false;
-        try
-        {
-            sbyte pollResult;
-            do
-            {
-                state.PrepareForPoll();
-                cancellationToken.ThrowIfCancellationRequested();
-                poll(futureHandle, callbackData, ContinuationPointer);
-                pollResult = await state.AsValueTask().ConfigureAwait(false);
-                if (pollResult != PollReady)
-                {
-                    state.ResetForNextPoll();
-                }
-            }
-            while (pollResult != PollReady);
-
-            pollCompletedNormally = Volatile.Read(ref state.Canceled) == 0;
-            cancellationRegistration.Dispose();
-            cancellationRegistration = default;
-
-            invokeComplete(futureHandle, completeState, cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            cancel(futureHandle);
-            throw;
-        }
-        finally
-        {
-            cancellationRegistration.Dispose();
-            Continuations.Remove(callbackData, out _);
-            free(futureHandle);
-            if (pollCompletedNormally)
-            {
-                ReturnState(state);
-            }
-        }
+            ((Action<nint, CancellationToken>)state!)(future, ct);
+            return true;
+        }, complete, cancel, free, cancellationToken);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
