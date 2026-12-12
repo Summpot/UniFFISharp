@@ -10,6 +10,7 @@ public static partial class CodeGenerator
     {
         string className = BindingNames.MethodsClass(TypeHelper.ToPascalCase(crateNorm));
 
+        var calls = new ManagedCalls(crateNorm, namespaceResolver);
         var fnsToEmit = new List<(FnMetadata fn, bool isPartial)>();
         foreach (var fn in ci.Functions)
         {
@@ -37,72 +38,28 @@ public static partial class CodeGenerator
         {
             foreach (var (fn, isPartial) in fnsToEmit)
             {
-                AppendDocComment(cb, fn.Docstring);
-                foreach (var p in fn.Inputs)
-                {
-                    AppendParamComment(cb, TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(p.Name)), p.Docstring);
-                }
+                AppendCallDocs(cb, fn.Docstring, fn.Inputs);
+                var signature = calls.Signature(fn.Name, fn.Inputs, fn.ReturnType, fn.IsAsync);
+                string arguments = calls.Arguments(fn.Inputs, fn.IsAsync);
+                string entryPoint = new NativeSymbols(crateNorm).Function(fn.Name);
+                string errorHandler = calls.ErrorHandler(fn.Throws);
+                string partialMod = isPartial ? "partial " : "";
 
-                string rawRetType = fn.ReturnType != null ? TypeHelper.ToCSharpType(fn.ReturnType, crateNorm, namespaceResolver) : "void";
-                string retType = fn.IsAsync ? (fn.ReturnType != null ? $"Task<{rawRetType}>" : "Task") : rawRetType;
-                var paramDecls = new List<string>();
-                var callArgs = new List<string>();
-
-                foreach (var p in fn.Inputs)
+                if (!fn.IsAsync) cb.AppendLine("[MethodImpl(MethodImplOptions.AggressiveInlining)]");
+                cb.AppendLine("[SkipLocalsInit]");
+                using (cb.Block($"public static {partialMod}{signature.Declaration}"))
                 {
-                    string def = p.DefaultValue != null ? $" = {p.DefaultValue}" : "";
-                    paramDecls.Add($"{TypeHelper.ToCSharpType(p.Type, crateNorm, namespaceResolver)} {TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(p.Name))}{def}");
-                    if (TypeHelper.IsFfiPrimitive(p.Type))
+                    string call = $"_UniFFILib.{entryPoint}({arguments});";
+                    if (fn.IsAsync)
                     {
-                        callArgs.Add(TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(p.Name)));
+                        cb.AppendLine($"ulong futureHandle = {call}");
+                        EmitFutureCall(cb, fn.ReturnType, crateNorm, namespaceResolver, errorHandler);
                     }
                     else
                     {
-                        callArgs.Add($"{TypeHelper.ConverterInstance(p.Type, crateNorm, namespaceResolver)}.Lower({TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(p.Name))})");
-                    }
-                }
-
-                string entryPoint = new NativeSymbols(crateNorm).Function(fn.Name);
-                string methodName = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(fn.Name), fn.IsAsync);
-                string errorHandler = fn.Throws != null ? TypeHelper.ConverterInstance(fn.Throws, crateNorm, namespaceResolver) : "NullCallStatusErrorHandler.INSTANCE";
-                string partialMod = isPartial ? "partial " : "";
-
-                if (fn.IsAsync)
-                {
-                    var asyncParamDecls = new List<string>(paramDecls) { "CancellationToken cancellationToken = default" };
-                    cb.AppendLine("[SkipLocalsInit]");
-                    using (cb.Block($"public static {partialMod}{retType} {methodName}({string.Join(", ", asyncParamDecls)})"))
-                    {
-                        cb.AppendLine($"ulong futureHandle = _UniFFILib.{entryPoint}({string.Join(", ", callArgs)});");
-                        EmitFutureCall(cb, fn.ReturnType, crateNorm, namespaceResolver, errorHandler);
-                    }
-                }
-                else
-                {
-                    callArgs.Add("ref status");
-                    cb.AppendLine("[MethodImpl(MethodImplOptions.AggressiveInlining)]");
-                    cb.AppendLine("[SkipLocalsInit]");
-                    using (cb.Block($"public static {partialMod}{retType} {methodName}({string.Join(", ", paramDecls)})"))
-                    {
                         cb.AppendLine("var status = new UniffiRustCallStatus();");
-                        if (fn.ReturnType == null)
-                        {
-                            cb.AppendLine($"_UniFFILib.{entryPoint}({string.Join(", ", callArgs)});");
-                            cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
-                        }
-                        else
-                        {
-                            cb.AppendLine($"var res = _UniFFILib.{entryPoint}({string.Join(", ", callArgs)});");
-                            cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
-                            if (TypeHelper.IsFfiPrimitive(fn.ReturnType))
-                            {
-                                cb.AppendLine("return res;");
-                            }
-                            else
-                            {
-                                cb.AppendLine($"return {TypeHelper.ConverterInstance(fn.ReturnType, crateNorm, namespaceResolver)}.Lift(res);");
-                            }
-                        }
+                        cb.AppendLine(fn.ReturnType == null ? call : $"var res = {call}");
+                        calls.EmitResult(cb, fn.ReturnType, errorHandler);
                     }
                 }
                 cb.AppendLine();

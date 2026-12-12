@@ -21,8 +21,7 @@ public static partial class CodeGenerator
         cb.AppendLine($"static (ulong f) => _UniFFILib.{future.Free}(f),");
         if (result != null)
         {
-            string lift = constructor ? "CreateInternal(res)" : TypeHelper.IsFfiPrimitive(result)
-                ? "res" : $"{TypeHelper.ConverterInstance(result, crate, namespaceResolver)}.Lift(res)";
+            string lift = constructor ? "CreateInternal(res)" : LiftResult(result, crate, namespaceResolver);
             cb.AppendLine($"static res => {lift},");
         }
         cb.AppendLine($"{errorHandler},");

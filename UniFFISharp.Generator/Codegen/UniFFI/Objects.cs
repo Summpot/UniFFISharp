@@ -12,6 +12,7 @@ public static partial class CodeGenerator
         string objName = TypeHelper.ToPascalCase(obj.Name);
         string ifaceName = "I" + objName;
         var symbols = new NativeSymbols(crateNorm);
+        var calls = new ManagedCalls(crateNorm, namespaceResolver);
 
         var streamDesc = AsyncStreamHeuristic.Detect(obj, ci, options.EffectiveUseNativeUnions);
 
@@ -24,28 +25,9 @@ public static partial class CodeGenerator
         {
             foreach (var m in obj.Methods)
             {
-                AppendDocComment(cb, m.Docstring);
-                foreach (var p in m.Inputs)
-                {
-                    AppendParamComment(cb, TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(p.Name)), p.Docstring);
-                }
-                string retType = m.ReturnType != null ? TypeHelper.ToCSharpType(m.ReturnType, crateNorm, namespaceResolver) : "void";
-                if (m.IsAsync)
-                {
-                    retType = m.ReturnType != null ? $"Task<{retType}>" : "Task";
-                }
-                var paramDecls = new List<string>();
-                foreach (var p in m.Inputs)
-                {
-                    string def = p.DefaultValue != null ? $" = {p.DefaultValue}" : "";
-                    paramDecls.Add($"{TypeHelper.ToCSharpType(p.Type, crateNorm, namespaceResolver)} {TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(p.Name))}{def}");
-                }
-                string methodName = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(m.Name), m.IsAsync);
-                if (m.IsAsync)
-                {
-                    paramDecls.Add("CancellationToken cancellationToken = default");
-                }
-                cb.AppendLine($"{retType} {methodName}({string.Join(", ", paramDecls)});");
+                AppendCallDocs(cb, m.Docstring, m.Inputs);
+                var signature = calls.Signature(m.Name, m.Inputs, m.ReturnType, m.IsAsync);
+                cb.AppendLine($"{signature.Declaration};");
             }
         }
         cb.AppendLine();
@@ -186,67 +168,36 @@ public static partial class CodeGenerator
             // Constructors
             foreach (var ctor in obj.Constructors)
             {
-                AppendDocComment(cb, ctor.Docstring);
-                foreach (var p in ctor.Inputs)
-                {
-                    AppendParamComment(cb, TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(p.Name)), p.Docstring);
-                }
-
-                var paramDecls = new List<string>();
-                var callArgs = new List<string>();
-                foreach (var p in ctor.Inputs)
-                {
-                    string def = p.DefaultValue != null ? $" = {p.DefaultValue}" : "";
-                    paramDecls.Add($"{TypeHelper.ToCSharpType(p.Type, crateNorm, namespaceResolver)} {TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(p.Name))}{def}");
-                    if (TypeHelper.IsFfiPrimitive(p.Type))
-                    {
-                        callArgs.Add(TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(p.Name)));
-                    }
-                    else
-                    {
-                        callArgs.Add($"{TypeHelper.ConverterInstance(p.Type, crateNorm, namespaceResolver)}.Lower({TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(p.Name))})");
-                    }
-                }
-
+                AppendCallDocs(cb, ctor.Docstring, ctor.Inputs);
+                string parameters = calls.Parameters(ctor.Inputs, cancellation: ctor.IsAsync);
+                string arguments = calls.Arguments(ctor.Inputs, ctor.IsAsync);
                 string constructor = symbols.Constructor(obj.Name, ctor.Name);
-                string ctorName = ctor.Name == "new" ? objName : TypeHelper.ToPascalCase(ctor.Name);
-                string errorHandler = ctor.Throws != null ? TypeHelper.ConverterInstance(ctor.Throws, crateNorm, namespaceResolver) : "NullCallStatusErrorHandler.INSTANCE";
-
+                bool primary = ctor.Name == "new";
+                string ctorName = primary ? objName : TypeHelper.ToPascalCase(ctor.Name);
+                string errorHandler = calls.ErrorHandler(ctor.Throws);
                 if (ctor.IsAsync)
                 {
-                    string asyncCtorName = ctor.Name == "new" ? $"{objName}Async" : BindingNames.WithAsyncSuffix(ctorName);
-                    var asyncParamDecls = new List<string>(paramDecls) { "CancellationToken cancellationToken = default" };
+                    string asyncCtorName = primary ? $"{objName}Async" : BindingNames.WithAsyncSuffix(ctorName);
                     cb.AppendLine("[SkipLocalsInit]");
-                    using (cb.Block($"public static Task<{objName}> {asyncCtorName}({string.Join(", ", asyncParamDecls)})"))
+                    using (cb.Block($"public static Task<{objName}> {asyncCtorName}({parameters})"))
                     {
-                        cb.AppendLine($"ulong futureHandle = _UniFFILib.{constructor}({string.Join(", ", callArgs)});");
+                        cb.AppendLine($"ulong futureHandle = _UniFFILib.{constructor}({arguments});");
                         EmitFutureCall(cb, UniFFIType.Primitive(TypeKind.Interface), crateNorm, namespaceResolver,
                             errorHandler, constructor: true);
                     }
                 }
-                else if (ctor.Name == "new")
-                {
-                    callArgs.Add("ref status");
-                    cb.AppendLine("[MethodImpl(MethodImplOptions.AggressiveInlining)]");
-                    cb.AppendLine("[SkipLocalsInit]");
-                    using (cb.Block($"public {objName}({string.Join(", ", paramDecls)})"))
-                    {
-                        cb.AppendLine("var status = new UniffiRustCallStatus();");
-                        cb.AppendLine($"_pointer = _UniFFILib.{constructor}({string.Join(", ", callArgs)});");
-                        cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
-                    }
-                }
                 else
                 {
-                    callArgs.Add("ref status");
                     cb.AppendLine("[MethodImpl(MethodImplOptions.AggressiveInlining)]");
                     cb.AppendLine("[SkipLocalsInit]");
-                    using (cb.Block($"public static {objName} {ctorName}({string.Join(", ", paramDecls)})"))
+                    string declaration = primary ? objName : $"static {objName} {ctorName}";
+                    using (cb.Block($"public {declaration}({parameters})"))
                     {
                         cb.AppendLine("var status = new UniffiRustCallStatus();");
-                        cb.AppendLine($"var ptr = _UniFFILib.{constructor}({string.Join(", ", callArgs)});");
-                        cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
-                        cb.AppendLine($"return CreateInternal(ptr);");
+                        string target = primary ? "_pointer" : "var ptr";
+                        cb.AppendLine($"{target} = _UniFFILib.{constructor}({arguments});");
+                        calls.EmitResult(cb, null, errorHandler);
+                        if (!primary) cb.AppendLine("return CreateInternal(ptr);");
                     }
                 }
                 cb.AppendLine();
@@ -255,30 +206,21 @@ public static partial class CodeGenerator
             // Methods
             foreach (var m in obj.Methods)
             {
-                AppendDocComment(cb, m.Docstring);
-                foreach (var p in m.Inputs)
-                {
-                    AppendParamComment(cb, TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(p.Name)), p.Docstring);
-                }
-
-                string rawRetType = m.ReturnType != null ? TypeHelper.ToCSharpType(m.ReturnType, crateNorm, namespaceResolver) : "void";
-                string retType = m.IsAsync ? (m.ReturnType != null ? $"Task<{rawRetType}>" : "Task") : rawRetType;
-                var paramDecls = new List<string>();
+                AppendCallDocs(cb, m.Docstring, m.Inputs);
+                var (methodName, rawRetType, declaration) = calls.Signature(m.Name, m.Inputs, m.ReturnType, m.IsAsync);
                 bool hasEmbeddedHandles = false;
                 var lowered = new List<(string Type, string Name, string Lower, string? Release)>();
                 var callArgs = new List<string>();
                 foreach (var p in m.Inputs)
                 {
-                    string def = p.DefaultValue != null ? $" = {p.DefaultValue}" : "";
-                    string pEscaped = TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(p.Name));
-                    paramDecls.Add($"{TypeHelper.ToCSharpType(p.Type, crateNorm, namespaceResolver)} {pEscaped}{def}");
+                    string pEscaped = TypeHelper.ToCamelCase(p.Name);
                     if (TypeHelper.IsFfiPrimitive(p.Type))
                     {
                         callArgs.Add(pEscaped);
                     }
                     else
                     {
-                        string loweredVar = $"{TypeHelper.SanitizeIdentifier(TypeHelper.ToCamelCase(p.Name))}_lowered";
+                        string loweredVar = $"{TypeHelper.SanitizeIdentifier(pEscaped)}_lowered";
                         string converter = TypeHelper.ConverterClassName(p.Type, crateNorm, namespaceResolver);
                         string ffiType = TypeHelper.ToFfiType(p.Type);
                         string? release = p.Type.Kind switch
@@ -298,7 +240,6 @@ public static partial class CodeGenerator
                 }
 
                 string entryPoint = symbols.Method(obj.Name, m.Name);
-                string methodName = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(m.Name), m.IsAsync);
                 bool isPartialMethod = false;
                 if (options.MethodConfigs != null)
                 {
@@ -311,7 +252,7 @@ public static partial class CodeGenerator
                     }
                 }
                 string partialMod = isPartialMethod ? "partial " : "";
-                string errorHandler = m.Throws != null ? TypeHelper.ConverterInstance(m.Throws, crateNorm, namespaceResolver) : "NullCallStatusErrorHandler.INSTANCE";
+                string errorHandler = calls.ErrorHandler(m.Throws);
                 string argsPrefix = callArgs.Count > 0 ? ", " + string.Join(", ", callArgs) : "";
                 bool isStreamNext = streamDesc != null && ReferenceEquals(streamDesc.NextMethod, m);
 
@@ -364,8 +305,7 @@ public static partial class CodeGenerator
 
                 if (m.IsAsync)
                 {
-                    var asyncParamDecls = new List<string>(paramDecls) { "CancellationToken cancellationToken = default" };
-                    string signature = $"public {partialMod}{retType} {methodName}({string.Join(", ", asyncParamDecls)})";
+                    string signature = $"public {partialMod}{declaration}";
                     cb.AppendLine("[SkipLocalsInit]");
                     using (cb.Block(isStreamNext
                         ? $"private ValueTask<{rawRetType}> {methodName}ValueTask(CancellationToken cancellationToken = default)"
@@ -393,32 +333,16 @@ public static partial class CodeGenerator
                 {
                     cb.AppendLine("[MethodImpl(MethodImplOptions.AggressiveInlining)]");
                     cb.AppendLine("[SkipLocalsInit]");
-                    using (cb.Block($"public {partialMod}{retType} {methodName}({string.Join(", ", paramDecls)})"))
+                    using (cb.Block($"public {partialMod}{declaration}"))
                     {
 
                         cb.AppendLine("IncrementCallCounter();");
                         using (cb.Block("try"))
                         {
                             cb.AppendLine("var status = new UniffiRustCallStatus();");
-                            if (m.ReturnType == null)
-                            {
-                                EmitObjectCall("", ", ref status");
-                                cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
-                            }
-                            else
-                            {
-                                cb.AppendLine($"{TypeHelper.ToFfiType(m.ReturnType)} res;");
-                                EmitObjectCall("res = ", ", ref status");
-                                cb.AppendLine($"if (!status.IsSuccess()) UniffiHelpers.ThrowCallStatus(ref status, {errorHandler}, _UniFFILib.Free);");
-                                if (TypeHelper.IsFfiPrimitive(m.ReturnType))
-                                {
-                                    cb.AppendLine("return res;");
-                                }
-                                else
-                                {
-                                    cb.AppendLine($"return {TypeHelper.ConverterInstance(m.ReturnType, crateNorm, namespaceResolver)}.Lift(res);");
-                                }
-                            }
+                            if (m.ReturnType != null) cb.AppendLine($"{TypeHelper.ToFfiType(m.ReturnType)} res;");
+                            EmitObjectCall(m.ReturnType == null ? "" : "res = ", ", ref status");
+                            calls.EmitResult(cb, m.ReturnType, errorHandler);
                         }
                         using (cb.Block("finally"))
                         {
