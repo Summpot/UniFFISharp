@@ -12,6 +12,8 @@ internal static class BindingNames
 
     internal static string MethodsClass(string pascalCrate) => pascalCrate + "Methods";
 
+    internal static string CallbackInterface(string pascalName) => "I" + pascalName.TrimStart('@');
+
     internal static string WithAsyncSuffix(string name, bool isAsync = true) =>
         isAsync && !name.EndsWith("Async") ? name + "Async" : name;
 

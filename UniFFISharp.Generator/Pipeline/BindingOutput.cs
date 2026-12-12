@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -56,12 +57,18 @@ internal sealed class BindingOutput
             decision.OptimalEngine, decision.PerformanceReason, decision.MissingMacro)));
     }
 
-    internal void EmitLibrary(string fileName, IReadOnlyList<ComponentInterface> components,
-        IReadOnlyList<BoltFfiMetadataEnvelope> envelopes)
+    internal void Emit(IReadOnlyList<ExtractedLibraryMetadata> libraries)
     {
-        var crates = new CrateMap(components, namespaces);
+        var callbacks = CallbackTargets.Select(users.CallbackImplementations, libraries);
+        foreach (var library in libraries) EmitLibrary(library, callbacks);
+    }
+
+    private void EmitLibrary(ExtractedLibraryMetadata library, IReadOnlyList<CallbackImplementationInfo> callbacks)
+    {
+        string fileName = Path.GetFileName(library.LibraryPath);
+        var crates = new CrateMap(library.ComponentInterfaces, namespaces);
         var paired = new Dictionary<string, CodeGeneratorOptions>(Names);
-        foreach (var envelope in crates.Route(envelopes))
+        foreach (var envelope in crates.Route(library.BoltEnvelopes))
         {
             if (envelope.Bindings.Native == null) continue;
             string crate = BindingNames.NormalizeCrate(envelope.Package.PackageName);
@@ -86,7 +93,7 @@ internal sealed class BindingOutput
                 additionalUsings: crates.Imports(target),
                 typeToNamespace: crates.TypeNamespaces(target, declarations),
                 options: options,
-                callbackImplementations: users.CallbackImplementations,
+                callbackImplementations: callbacks,
                 uniffiDefinedErrorEnums: crates.ErrorEnums,
                 declsOverride: declarations);
             if (!string.IsNullOrEmpty(source)) addSource($"BoltFFIBindings.{crate}.g.cs", source);
@@ -100,7 +107,7 @@ internal sealed class BindingOutput
             var uni = paired.TryGetValue(crate, out var shared) ? shared : options.Clone();
             uni.ResolvedNamespace = ns;
             uni.MethodConfigs ??= methods.ForUniFFI(crate, BindingNames.ToPascalCase(ns), component);
-            string source = CodeGenerator.Generate(component, fileName, crates.Resolve, uni, users.CallbackImplementations);
+            string source = CodeGenerator.Generate(component, fileName, crates.Resolve, uni, callbacks);
             addSource($"UniFFIBindings.{crate}.g.cs", source);
         }
     }

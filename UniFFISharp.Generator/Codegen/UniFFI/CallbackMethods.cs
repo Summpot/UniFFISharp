@@ -69,7 +69,7 @@ public static partial class CodeGenerator
         internal void EmitSync(CallbackSlot slot)
         {
             var m = slot.Method;
-            var hook = new List<string> { $"I{callback} target" };
+            var hook = new List<string> { $"{BindingNames.CallbackInterface(callback)} target" };
             foreach (var input in m.Inputs)
                 hook.Add($"{ManagedType(input.Type)} {TypeHelper.EscapeIdentifier(TypeHelper.ToCamelCase(input.Name))}");
             if (m.ReturnType != null) hook.Add($"ref {ManagedType(m.ReturnType)} result");

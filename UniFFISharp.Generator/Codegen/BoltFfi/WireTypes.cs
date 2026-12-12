@@ -110,7 +110,7 @@ internal sealed partial class BoltFfiEmitter
             BoltFfiTypeKind.Record => !string.IsNullOrEmpty(ty.CustomTypeName) ? ToPascal(ty.CustomTypeName) : "object",
             BoltFfiTypeKind.Enum => !string.IsNullOrEmpty(ty.CustomTypeName) ? ToPascal(ty.CustomTypeName) : "int",
             BoltFfiTypeKind.Class => !string.IsNullOrEmpty(ty.CustomTypeName) ? ToPascal(ty.CustomTypeName) : "object",
-            BoltFfiTypeKind.Callback => !string.IsNullOrEmpty(ty.CustomTypeName) ? $"I{ToPascal(ty.CustomTypeName).TrimStart('@')}" : "object",
+            BoltFfiTypeKind.Callback => !string.IsNullOrEmpty(ty.CustomTypeName) ? BindingNames.CallbackInterface(ToPascal(ty.CustomTypeName)) : "object",
             BoltFfiTypeKind.Option => $"{MapType(ty.InnerType ?? BoltFfiType.Void)}?",
             BoltFfiTypeKind.Sequence => $"global::System.Collections.Generic.List<{MapType(ty.InnerType ?? BoltFfiType.Void)}>",
             BoltFfiTypeKind.Map => $"global::System.Collections.Generic.Dictionary<{MapType(MapKey(ty))}, {MapType(ty.ValueType ?? BoltFfiType.Void)}>",

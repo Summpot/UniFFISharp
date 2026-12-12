@@ -14,7 +14,7 @@ public static partial class CodeGenerator
     {
         string cbiName = TypeHelper.ToPascalCase(cbi.Name);
         string init = new NativeSymbols(crateNorm).InitCallback(cbi.Name);
-        string ifaceName = $"I{cbiName}";
+        string ifaceName = BindingNames.CallbackInterface(cbiName);
         var matchedImplementations = callbacks.Implementations(ifaceName);
 
         var slots = new CallbackSlot[cbi.Methods.Count];
@@ -95,7 +95,7 @@ public static partial class CodeGenerator
     private static void GenerateCallbackInterface(CSharpCodeBuilder cb, CallbackInterfaceMetadata cbi, string crateNorm, Func<string, string>? namespaceResolver = null)
     {
         string cbiName = TypeHelper.ToPascalCase(cbi.Name);
-        string ifaceName = "I" + cbiName;
+        string ifaceName = BindingNames.CallbackInterface(cbiName);
 
         // Interface definition
         var calls = new ManagedCalls(crateNorm, namespaceResolver);

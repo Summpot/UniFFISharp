@@ -112,7 +112,7 @@ public static class TypeHelper
             TypeKind.String => "string",
             TypeKind.Bytes => "byte[]",
             TypeKind.Record or TypeKind.Enum or TypeKind.Interface or TypeKind.Custom => prefix + ToPascalCase(type.Name),
-            TypeKind.CallbackInterface => prefix + "I" + ToPascalCase(type.Name),
+            TypeKind.CallbackInterface => prefix + BindingNames.CallbackInterface(ToPascalCase(type.Name)),
             TypeKind.Option => ToCSharpType(type.InnerType!, currentCrate, namespaceResolver) + "?",
             TypeKind.Sequence => $"List<{ToCSharpType(type.InnerType!, currentCrate, namespaceResolver)}>",
             TypeKind.Map => $"Dictionary<{ToCSharpType(type.KeyType!, currentCrate, namespaceResolver)}, {ToCSharpType(type.ValueType!, currentCrate, namespaceResolver)}>",

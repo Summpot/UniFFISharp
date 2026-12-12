@@ -36,7 +36,7 @@ public class BindingOutputTests
         Variants = { new VariantMetadata { Name = "Circle" }, new VariantMetadata { Name = "Square" } }
     });
 
-    private BindingOutput Emit(string preference, string redirect = "")
+    private void Emit(string preference, string redirect = "", bool duplicate = false)
     {
         var settings = new GeneratorSettings(new BoltTestLibrary.OptionsProvider(new Dictionary<string, string>
         {
@@ -45,11 +45,13 @@ public class BindingOutputTests
             ["build_property.UniFFIEnginePrefer"] = preference
         }).GlobalOptions);
         var output = new BindingOutput(settings, LanguageVersion.Default, UserSyntaxSnapshot.Empty, sources.Add, diagnostics.Add);
-        output.EmitLibrary("geometry_core.dll", [component], [envelope]);
+        var first = new ExtractedLibraryMetadata("geometry", "geometry_core.dll", [component], [envelope]);
+        output.Emit(duplicate
+            ? [first, new ExtractedLibraryMetadata("second", "second.dll", [component], [envelope])]
+            : [first]);
         Assert.Equal(2, sources.Count);
         Assert.Equal(5, envelope.Bindings.Native!.Decls.Count);
         Assert.Equal("Point", component.Records[0].Name);
-        return output;
     }
 
     [Fact]
@@ -94,8 +96,7 @@ public class BindingOutputTests
     [Fact]
     public void RedirectKeepsBothDeclarationsAndDeduplicatesEachEngineAcrossInputs()
     {
-        var output = Emit("Error", "Geometry.Core.Bolt");
-        output.EmitLibrary("second.dll", [component], [envelope]);
+        Emit("Error", "Geometry.Core.Bolt", duplicate: true);
         Assert.Contains("namespace Geometry.Core", Uni);
         Assert.Contains("namespace Geometry.Core.Bolt", Bolt);
         Assert.Contains("public partial record struct Point", Uni);

@@ -13,7 +13,7 @@ internal sealed partial class BoltFfiEmitter
         string cbName = callback.Name.ToPascalCase();
         if (string.IsNullOrEmpty(cbName)) return;
         string cleanCb = cbName.TrimStart('@');
-        string ifaceName = $"I{cleanCb}";
+        string ifaceName = BindingNames.CallbackInterface(cbName);
         string proxyName = $"{cleanCb}Proxy";
         string bridgeName = $"{cleanCb}Bridge";
 

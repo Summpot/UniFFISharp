@@ -108,12 +108,7 @@ namespace UniFFISharp
                 (hint, source) => productionContext.AddSource(hint, SourceText.From(source, Encoding.UTF8, SourceHashAlgorithm.Sha256)),
                 productionContext.ReportDiagnostic);
 
-            foreach (var metadata in libraryMetadatas)
-            {
-                var path = metadata.LibraryPath;
-                if (!string.IsNullOrEmpty(path) && File.Exists(path))
-                    output.EmitLibrary(Path.GetFileName(path), metadata.ComponentInterfaces, metadata.BoltEnvelopes);
-            }
+            output.Emit(libraryMetadatas.Where(library => File.Exists(library.LibraryPath)).ToArray());
         });
     }
 }
