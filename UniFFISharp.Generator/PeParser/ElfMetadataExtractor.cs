@@ -158,7 +158,7 @@ public static class ElfMetadataExtractor
 
                 int strStart = (int)strsec.offset + (int)st_name;
                 int nullPos = Array.IndexOf<byte>(data, 0, strStart);
-                if (nullPos < 0 || !ArchiveMetadataExtractor.StartsWithUniffiMetaAscii(data, strStart, nullPos - strStart)) continue;
+                if (nullPos < 0 || !UniffiSymbols.HasPrefix(data, strStart, nullPos - strStart)) continue;
                 string symName = Encoding.ASCII.GetString(data, strStart, nullPos - strStart);
 
                 {
@@ -239,7 +239,7 @@ public static class ElfMetadataExtractor
 
                 int strStart = (int)strsec.offset + (int)st_name;
                 int nullPos = Array.IndexOf<byte>(data, 0, strStart);
-                if (nullPos < 0 || !ArchiveMetadataExtractor.StartsWithUniffiMetaAscii(data, strStart, nullPos - strStart)) continue;
+                if (nullPos < 0 || !UniffiSymbols.HasPrefix(data, strStart, nullPos - strStart)) continue;
                 string symName = Encoding.ASCII.GetString(data, strStart, nullPos - strStart);
 
                 {

@@ -100,15 +100,41 @@ public class ArchiveMetadataExtractorRobustnessTests
         Assert.Single(PeMetadataExtractor.ExtractAll(path));
     }
 
-    [Fact]
-    public void LinkerOffsetsSelectOnlyTheReferencedObject()
+    [Theory]
+    [InlineData("coff-first")]
+    [InlineData("coff-second")]
+    [InlineData("bsd32")]
+    [InlineData("bsd64")]
+    [InlineData("bsd64-extended")]
+    public void LinkerOffsetsSelectOnlyTheReferencedObject(string format)
     {
         byte[] first = Coff(UniRecord("First"), "UNIFFI_META_FIRST");
         byte[] second = Coff(UniRecord("Second"), "UNIFFI_META_SECOND");
-        byte[] index = [0, 0, 0, 1, 0, 0, 0, 0, .. "UNIFFI_META_SECOND\0"u8];
-        int secondOffset = Archive(("/", index), ("first.obj", first)).Length;
-        BinaryPrimitives.WriteUInt32BigEndian(index.AsSpan(4), (uint)secondOffset);
-        byte[] bytes = Archive(("/", index), ("first.obj", first), ("second.obj", second));
+        byte[] name = "UNIFFI_META_SECOND\0"u8.ToArray();
+        (string Name, byte[] Data)[] Index(uint offset)
+        {
+            byte[] word = new byte[4];
+            BinaryPrimitives.WriteUInt32LittleEndian(word, offset);
+            byte size = (byte)(name.Length + 1);
+            switch (format)
+            {
+                case "coff-first":
+                    Array.Reverse(word);
+                    return [("/", [0, 0, 0, 1, .. word, .. name])];
+                case "coff-second":
+                    return [("/", [0, 0, 0, 0]), ("/", [1, 0, 0, 0, .. word, 1, 0, 0, 0, 1, 0, .. name])];
+                case "bsd32":
+                    return [("__.SYMDEF", [8, 0, 0, 0, 0, 0, 0, 0, .. word, size, 0, 0, 0, 95, .. name])];
+                case "bsd64":
+                    return [("__.SYMDEF_64", [16, .. new byte[15], .. word, 0, 0, 0, 0, size, .. new byte[7], 95, .. name])];
+                case "bsd64-extended":
+                    return [("#1/12", [.. "__.SYMDEF_64"u8, 16, .. new byte[15], .. word, 0, 0, 0, 0, size, .. new byte[7], 95, .. name])];
+                default: throw new ArgumentException(format);
+            }
+        }
+
+        uint offset = (uint)Archive([.. Index(0), ("first.obj", first)]).Length;
+        byte[] bytes = Archive([.. Index(offset), ("first.obj", first), ("second.obj", second)]);
         Assert.Equal("Second", Assert.Single(Assert.Single(ArchiveMetadataExtractor.ExtractAll(bytes)).Records).Name);
     }
 

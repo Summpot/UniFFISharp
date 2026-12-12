@@ -218,7 +218,7 @@ public static class MachOMetadataExtractor
 
             int matchStart = data[strStart] == (byte)'_' ? strStart + 1 : strStart;
             int matchLen = nullPos - matchStart;
-            if (!ArchiveMetadataExtractor.StartsWithUniffiMetaAscii(data, matchStart, matchLen)) continue;
+            if (!UniffiSymbols.HasPrefix(data, matchStart, matchLen)) continue;
 
             string symName = Encoding.ASCII.GetString(data, matchStart, matchLen);
             {

@@ -21,22 +21,6 @@ public static class ArchiveMetadataExtractor
     /// </summary>
     public static int MaxArchiveSymbols { get; set; } = 1_000_000;
 
-    internal static bool StartsWithUniffiMetaAscii(byte[] data, int offset, int length)
-    {
-        if (length < 11 || offset < 0 || offset + 11 > data.Length) return false;
-        return (data[offset + 0] | 0x20) == 'u' &&
-               (data[offset + 1] | 0x20) == 'n' &&
-               (data[offset + 2] | 0x20) == 'i' &&
-               (data[offset + 3] | 0x20) == 'f' &&
-               (data[offset + 4] | 0x20) == 'f' &&
-               (data[offset + 5] | 0x20) == 'i' &&
-               data[offset + 6] == (byte)'_' &&
-               (data[offset + 7] | 0x20) == 'm' &&
-               (data[offset + 8] | 0x20) == 'e' &&
-               (data[offset + 9] | 0x20) == 't' &&
-               (data[offset + 10] | 0x20) == 'a';
-    }
-
     public static bool IsArchive(byte[] data)
     {
         if (data == null || data.Length < 8) return false;
@@ -107,7 +91,7 @@ public static class ArchiveMetadataExtractor
         HashSet<long> selected;
         try
         {
-            selected = FindUniffiMemberOffsets(archive, stream);
+            selected = ArchiveIndex.FindMetadata(archive, MaxArchiveSymbols);
         }
         catch
         {
@@ -117,7 +101,7 @@ public static class ArchiveMetadataExtractor
         foreach (var member in archive.Objects(selected))
         {
             if (member.Size < 20) continue;
-            byte[]? objBytes = member.ReadBytes(stream);
+            byte[]? objBytes = member.ReadBytes();
             if (objBytes == null) continue;
 
             List<(string, ArraySegment<byte>)> extractedSymbols;
@@ -171,214 +155,6 @@ public static class ArchiveMetadataExtractor
         }
 
         return aggregator.BuildAll();
-    }
-
-    private static HashSet<long> FindUniffiMemberOffsets(ArchiveReader archive, Stream stream)
-    {
-        var result = new HashSet<long>();
-        foreach (var member in archive.Members())
-        {
-            bool first = member.HeaderOffset == ArchiveReader.FirstHeader;
-            bool bsd = member.Name.StartsWith("__.SYMDEF", StringComparison.Ordinal) ||
-                       (first && member.Name.StartsWith("#1/", StringComparison.Ordinal));
-            if (!bsd && member.Name != "/") continue;
-
-            byte[]? data = member.ReadBytes(stream);
-            if (data == null) continue;
-            if (bsd)
-            {
-                ParseBsdLinkerMember(data, 0, data.Length, result);
-            }
-            else if (first)
-            {
-                ParseFirstLinkerMember(data, 0, data.Length, result);
-                continue; // The second linker member may name additional objects.
-            }
-            else
-            {
-                ParseSecondLinkerMember(data, 0, data.Length, result);
-            }
-            if (result.Count > 0) break;
-        }
-
-        return result;
-    }
-
-    private static void ParseFirstLinkerMember(byte[] archive, int bodyPos, int size, HashSet<long> result)
-    {
-        if (size < 4) return;
-        uint numSymbols = BinaryPrimitives.ReadUInt32BigEndian(archive.AsSpan(bodyPos, 4));
-        int offsetsStart = bodyPos + 4;
-        long requiredOffsetBytes = (long)numSymbols * 4L;
-        if (requiredOffsetBytes > size - 4 || numSymbols > (uint)MaxArchiveSymbols) return;
-
-        int stringsStart = (int)(offsetsStart + requiredOffsetBytes);
-        if (stringsStart > bodyPos + size) return;
-
-        var offsets = new uint[numSymbols];
-        for (int i = 0; i < numSymbols; i++)
-        {
-            offsets[i] = BinaryPrimitives.ReadUInt32BigEndian(archive.AsSpan(offsetsStart + i * 4, 4));
-        }
-
-        int curStr = stringsStart;
-        for (int i = 0; i < numSymbols && curStr < bodyPos + size; i++)
-        {
-            int nextNull = Array.IndexOf<byte>(archive, 0, curStr);
-            if (nextNull < 0 || nextNull > bodyPos + size) break;
-
-            string sym = Encoding.ASCII.GetString(archive, curStr, nextNull - curStr);
-            curStr = nextNull + 1;
-
-            if (sym.StartsWith("UNIFFI_META", StringComparison.OrdinalIgnoreCase) &&
-                !sym.StartsWith("__imp_", StringComparison.OrdinalIgnoreCase))
-            {
-                result.Add(offsets[i]);
-            }
-        }
-    }
-
-    private static void ParseSecondLinkerMember(byte[] archive, int bodyPos, int size, HashSet<long> result)
-    {
-        if (size < 4) return;
-        uint numMembers = BitConverter.ToUInt32(archive, bodyPos);
-        long memberOffsetsBytes = (long)numMembers * 4L;
-        if (memberOffsetsBytes > size - 4 || numMembers > (uint)MaxArchiveSymbols) return;
-
-        int memberOffsetsStart = bodyPos + 4;
-        long numSymbolsPosLong = (long)memberOffsetsStart + memberOffsetsBytes;
-        if (numSymbolsPosLong + 4 > bodyPos + size) return;
-        int numSymbolsPos = (int)numSymbolsPosLong;
-
-        var memberOffsets = new uint[numMembers];
-        for (int i = 0; i < numMembers; i++)
-        {
-            memberOffsets[i] = BitConverter.ToUInt32(archive, memberOffsetsStart + i * 4);
-        }
-
-        uint numSymbols = BitConverter.ToUInt32(archive, numSymbolsPos);
-        long indicesBytes = (long)numSymbols * 2L;
-        if (indicesBytes > (bodyPos + size) - (numSymbolsPos + 4) || numSymbols > (uint)MaxArchiveSymbols) return;
-
-        int indicesStart = numSymbolsPos + 4;
-        long stringsStartLong = (long)indicesStart + indicesBytes;
-        if (stringsStartLong > bodyPos + size) return;
-        int stringsStart = (int)stringsStartLong;
-
-        var symbolIndices = new ushort[numSymbols];
-        for (int i = 0; i < numSymbols; i++)
-        {
-            symbolIndices[i] = BitConverter.ToUInt16(archive, indicesStart + i * 2);
-        }
-
-        int curStr = stringsStart;
-        for (int i = 0; i < numSymbols && curStr < bodyPos + size; i++)
-        {
-            int nextNull = Array.IndexOf<byte>(archive, 0, curStr);
-            if (nextNull < 0 || nextNull > bodyPos + size) break;
-
-            string sym = Encoding.ASCII.GetString(archive, curStr, nextNull - curStr);
-            curStr = nextNull + 1;
-
-            if (sym.StartsWith("UNIFFI_META", StringComparison.OrdinalIgnoreCase) &&
-                !sym.StartsWith("__imp_", StringComparison.OrdinalIgnoreCase))
-            {
-                int memberIdx = symbolIndices[i] - 1;
-                if (memberIdx >= 0 && memberIdx < memberOffsets.Length)
-                {
-                    result.Add(memberOffsets[memberIdx]);
-                }
-            }
-        }
-    }
-
-    private static void ParseBsdLinkerMember(byte[] archive, int bodyPos, int size, HashSet<long> result)
-    {
-        if (size < 4) return;
-        uint ranlibBytes = BinaryPrimitives.ReadUInt32LittleEndian(archive.AsSpan(bodyPos, 4));
-        if (ranlibBytes > (uint)Math.Max(0, size - 4)) return;
-        int ranlibCount = (int)(ranlibBytes / 8);
-        if (ranlibCount > MaxArchiveSymbols) return;
-        int offsetsStart = bodyPos + 4;
-        long strSizePosLong = (long)offsetsStart + (long)ranlibCount * 8L;
-
-        if (strSizePosLong + 4 <= bodyPos + size)
-        {
-            int strSizePos = (int)strSizePosLong;
-            uint strBytes = BinaryPrimitives.ReadUInt32LittleEndian(archive.AsSpan(strSizePos, 4));
-            int stringsStart = strSizePos + 4;
-
-            if ((long)stringsStart + (long)strBytes <= bodyPos + size)
-            {
-                for (int i = 0; i < ranlibCount; i++)
-                {
-                    int entryPos = offsetsStart + i * 8;
-                    uint strx = BinaryPrimitives.ReadUInt32LittleEndian(archive.AsSpan(entryPos, 4));
-                    uint off = BinaryPrimitives.ReadUInt32LittleEndian(archive.AsSpan(entryPos + 4, 4));
-
-                    long curStrLong = (long)stringsStart + (long)strx;
-                    if (curStrLong >= bodyPos + size) continue;
-                    int curStr = (int)curStrLong;
-
-                    int nextNull = Array.IndexOf<byte>(archive, 0, curStr);
-                    if (nextNull < 0 || nextNull > bodyPos + size) nextNull = bodyPos + size;
-
-                    string rawName = Encoding.ASCII.GetString(archive, curStr, nextNull - curStr);
-                    string sym = rawName.StartsWith("_") ? rawName.Substring(1) : rawName;
-
-                    if (sym.StartsWith("UNIFFI_META", StringComparison.OrdinalIgnoreCase) &&
-                        !sym.StartsWith("__imp_", StringComparison.OrdinalIgnoreCase))
-                    {
-                        result.Add(off);
-                    }
-                }
-                return;
-            }
-        }
-
-        // Try 64-bit BSD ranlib if 32-bit was invalid
-        if (size >= 16)
-        {
-            ulong ranlibBytes64 = BinaryPrimitives.ReadUInt64LittleEndian(archive.AsSpan(bodyPos, 8));
-            if (ranlibBytes64 > (ulong)Math.Max(0, size - 8)) return;
-            ulong ranlibCount64 = ranlibBytes64 / 16;
-            if (ranlibCount64 > (ulong)MaxArchiveSymbols) return;
-            int offsetsStart64 = bodyPos + 8;
-            long strSizePos64Long = (long)offsetsStart64 + (long)ranlibCount64 * 16L;
-
-            if (strSizePos64Long + 8 <= bodyPos + size)
-            {
-                int strSizePos64 = (int)strSizePos64Long;
-                ulong strBytes64 = BinaryPrimitives.ReadUInt64LittleEndian(archive.AsSpan(strSizePos64, 8));
-                int stringsStart64 = strSizePos64 + 8;
-
-                if ((long)stringsStart64 + (long)strBytes64 <= bodyPos + size)
-                {
-                    for (int i = 0; i < (int)ranlibCount64; i++)
-                    {
-                        int entryPos = offsetsStart64 + i * 16;
-                        ulong strx = BinaryPrimitives.ReadUInt64LittleEndian(archive.AsSpan(entryPos, 8));
-                        ulong off = BinaryPrimitives.ReadUInt64LittleEndian(archive.AsSpan(entryPos + 8, 8));
-
-                        long curStrLong = (long)stringsStart64 + (long)strx;
-                        if (curStrLong >= bodyPos + size) continue;
-                        int curStr = (int)curStrLong;
-
-                        int nextNull = Array.IndexOf<byte>(archive, 0, curStr);
-                        if (nextNull < 0 || nextNull > bodyPos + size) nextNull = bodyPos + size;
-
-                        string rawName = Encoding.ASCII.GetString(archive, curStr, nextNull - curStr);
-                        string sym = rawName.StartsWith("_") ? rawName.Substring(1) : rawName;
-
-                        if (sym.StartsWith("UNIFFI_META", StringComparison.OrdinalIgnoreCase) &&
-                            !sym.StartsWith("__imp_", StringComparison.OrdinalIgnoreCase))
-                        {
-                            result.Add((long)off);
-                        }
-                    }
-                }
-            }
-        }
     }
 
     internal static List<(string Name, ArraySegment<byte> Data)> ExtractFromObject(byte[] objBytes)
@@ -464,7 +240,7 @@ public static class ArchiveMetadataExtractor
             int nullPos = Array.IndexOf<byte>(objBytes, 0, strStart);
             if (nullPos < 0) nullPos = objBytes.Length;
             int strLen = nullPos - strStart;
-            if (!StartsWithUniffiMetaAscii(objBytes, strStart, strLen)) continue;
+            if (!UniffiSymbols.HasPrefix(objBytes, strStart, strLen)) continue;
 
             string symName = Encoding.ASCII.GetString(objBytes, strStart, strLen);
             uint symValue = BitConverter.ToUInt32(objBytes, entryOffset + 8);
@@ -539,7 +315,7 @@ public static class ArchiveMetadataExtractor
 
                 int strStart = (int)strsec.offset + (int)st_name;
                 int nullPos = Array.IndexOf<byte>(objBytes, 0, strStart);
-                if (nullPos < 0 || !StartsWithUniffiMetaAscii(objBytes, strStart, nullPos - strStart)) continue;
+                if (nullPos < 0 || !UniffiSymbols.HasPrefix(objBytes, strStart, nullPos - strStart)) continue;
                 string symName = Encoding.ASCII.GetString(objBytes, strStart, nullPos - strStart);
 
                 {

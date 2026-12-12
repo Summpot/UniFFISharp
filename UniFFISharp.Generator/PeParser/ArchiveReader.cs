@@ -7,7 +7,7 @@ namespace UniFFISharp.Generator.PeParser;
 
 // ar offsets in linker tables point to the member header. Object readers need
 // the payload after the header and any BSD extended filename, without padding.
-internal readonly struct ArchiveMember(long headerOffset, string name, long offset, int size)
+internal readonly struct ArchiveMember(Stream stream, long headerOffset, string name, long offset, int size)
 {
     internal long HeaderOffset { get; } = headerOffset;
     internal string Name { get; } = name;
@@ -15,7 +15,7 @@ internal readonly struct ArchiveMember(long headerOffset, string name, long offs
     internal int Size { get; } = size;
     internal bool IsIndex => Name == "/" || Name == "//" || Name.StartsWith("__.SYMDEF", StringComparison.Ordinal);
 
-    internal byte[]? ReadBytes(Stream stream)
+    internal byte[]? ReadBytes()
     {
         stream.Position = Offset;
         byte[] bytes = new byte[Size];
@@ -71,11 +71,20 @@ internal sealed class ArchiveReader(Stream stream)
         {
             if (!int.TryParse(name.Substring(3), out int length) || length < 0 || length > size)
                 return false;
+            // Apple stores the index filename in the payload of a #1 member.
+            // Read only the fixed prefix needed to distinguish ranlib widths.
+            if (position == FirstHeader && length >= 9)
+            {
+                int count = Math.Min(12, length);
+                if (!ReadExactly(stream, _header, count)) return false;
+                string prefix = Encoding.ASCII.GetString(_header, 0, count);
+                if (prefix.StartsWith("__.SYMDEF", StringComparison.Ordinal)) name = prefix;
+            }
             offset += length;
             size -= length;
         }
 
-        member = new ArchiveMember(position, name, offset, size);
+        member = new ArchiveMember(stream, position, name, offset, size);
         return true;
     }
 
