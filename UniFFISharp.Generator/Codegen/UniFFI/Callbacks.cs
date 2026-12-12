@@ -102,19 +102,6 @@ public static partial class CodeGenerator
                 ffiParams.Add($"{TypeHelper.ToFfiType(p.Type)} {TypeHelper.ToCamelCase(p.Name)}");
             }
 
-            var callArgs = new List<string>();
-            foreach (var p in m.Inputs)
-            {
-                if (TypeHelper.IsFfiPrimitive(p.Type))
-                {
-                    callArgs.Add(TypeHelper.ToCamelCase(p.Name));
-                }
-                else
-                {
-                    callArgs.Add($"{TypeHelper.ConverterInstance(p.Type, crateNorm, namespaceResolver)}.Lift({TypeHelper.ToCamelCase(p.Name)})");
-                }
-            }
-
             string methodName = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(m.Name), m.IsAsync);
 
             if (m.IsAsync)
@@ -147,7 +134,7 @@ public static partial class CodeGenerator
                     }
                     cb.AppendLine();
 
-                    string callArgsJoined = string.Join(", ", callArgs);
+                    string callArgsJoined = string.Join(", ", CallbackArguments(cb, m, crateNorm, namespaceResolver));
                     cb.AppendLine($"{taskRetType} callbackTask;");
                     using (cb.Block("try"))
                     {
@@ -371,6 +358,7 @@ public static partial class CodeGenerator
                     }
                     using (cb.Block("try"))
                     {
+                        var callArgs = CallbackArguments(cb, m, crateNorm, namespaceResolver);
                         string callArgsJoined = string.Join(", ", callArgs);
                         if (m.ReturnType == null)
                         {
@@ -473,6 +461,30 @@ public static partial class CodeGenerator
             }
         }
         cb.AppendLine();
+    }
+
+    private static List<string> CallbackArguments(CSharpCodeBuilder cb, TraitMethodMetadata method,
+        string crate, Func<string, string>? resolve)
+    {
+        var arguments = new List<string>();
+        foreach (var input in method.Inputs)
+        {
+            string argument = TypeHelper.ToCamelCase(input.Name);
+            if (!TypeHelper.IsFfiPrimitive(input.Type))
+            {
+                string lift = $"{TypeHelper.ConverterInstance(input.Type, crate, resolve)}.Lift({argument})";
+                if (method.IsAsync) argument = lift;
+                else
+                {
+                    // Lift may consume a RustBuffer. A partial hook that declines
+                    // the call and the subsequent implementation share one value.
+                    argument = $"__uniffiArg{arguments.Count}";
+                    cb.AppendLine($"var {argument} = {lift};");
+                }
+            }
+            arguments.Add(argument);
+        }
+        return arguments;
     }
 
     private static void GenerateCallbackInterface(CSharpCodeBuilder cb, CallbackInterfaceMetadata cbi, string crateNorm, Func<string, string>? namespaceResolver = null)
