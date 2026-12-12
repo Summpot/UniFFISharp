@@ -3,8 +3,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <UniFFIRustLibrary>$(DynamicLibrary)</UniFFIRustLibrary>
     <UniFFIRustStaticLibrary>$(StaticLibrary)</UniFFIRustStaticLibrary>
-    <UniFFINamespace>UniffiBench</UniFFINamespace>
-    <BoltFFINamespace>UniffiBench.Bolt</BoltFFINamespace>
+    <!-- Both bindings require the mapping after the editorconfig comment delimiter. -->
+    <UniFFINamespace>DefaultRoot;uniffi_bench=global::UniffiBench</UniFFINamespace>
+    <BoltFFINamespace>UniffiBench;uniffi_bench=Bolt</BoltFFINamespace>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="UniFFISharp" Version="$(TestPackageVersion)" />

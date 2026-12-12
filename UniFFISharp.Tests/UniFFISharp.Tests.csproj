@@ -6,14 +6,10 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <UniFFINamespace>MyCompany.Sdk;sub_alpha=Security;sub_legacy=global::LegacyVendor</UniFFINamespace>
-    <_UniFFINamespaceEncoded>$([System.Uri]::EscapeDataString('$(UniFFINamespace)'))</_UniFFINamespaceEncoded>
   </PropertyGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="..\UniFFISharp\build\UniFFISharp.props" LogicalName="UniFFISharp.props" />
-    <CompilerVisibleProperty Include="UniFFINamespace" />
-    <CompilerVisibleProperty Include="_UniFFINamespaceEncoded" />
   </ItemGroup>
 
   <ItemGroup>

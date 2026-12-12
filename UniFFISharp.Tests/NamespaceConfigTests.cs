@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using System.IO;
 using Microsoft.CodeAnalysis;
 using Xunit;
 using UniFFISharp.Generator;
@@ -6,62 +8,39 @@ namespace UniFFISharp.Tests;
 
 public class NamespaceConfigTests
 {
-    [Fact]
-    public void TestEditorConfigCommentBehavior()
+    private static string ReadEditorConfig(string key, string value)
     {
-        string editorConfigWithSemicolon = "is_global = true\r\nbuild_property.UniFFINamespace = MyCompany.Sdk;sub_alpha=Security;sub_legacy=global::LegacyVendor\r\n";
-        string editorConfigWithComma = "is_global = true\r\nbuild_property.UniFFINamespace = MyCompany.Sdk,sub_alpha=Security,sub_legacy=global::LegacyVendor\r\n";
-        string editorConfigWithPipe = "is_global = true\r\nbuild_property.UniFFINamespace = MyCompany.Sdk|sub_alpha=Security|sub_legacy=global::LegacyVendor\r\n";
-        
-        var match = typeof(Microsoft.CodeAnalysis.Compilation).Assembly.GetType("Microsoft.CodeAnalysis.AnalyzerConfig")!;
-        var parseMethod = match.GetMethod("Parse", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static, null, new[] { typeof(string), typeof(string) }, null)!;
-        string dummyPath(string name) => System.IO.Path.Combine(System.IO.Path.GetTempPath(), name);
-        
-        // 1. Semicolon gets truncated because ';' is an EditorConfig comment!
-        var configSemi = parseMethod.Invoke(null, new object[] { editorConfigWithSemicolon, dummyPath("dummy1.editorconfig") })!;
-        var valSemi = GetProperty(configSemi, "build_property.UniFFINamespace");
-        Assert.Equal("MyCompany.Sdk", valSemi); // Truncated!
-
-        // 2. Comma is NOT a comment! Preserves entire string!
-        var configComma = parseMethod.Invoke(null, new object[] { editorConfigWithComma, dummyPath("dummy2.editorconfig") })!;
-        var valComma = GetProperty(configComma, "build_property.UniFFINamespace");
-        Assert.Equal("MyCompany.Sdk,sub_alpha=Security,sub_legacy=global::LegacyVendor", valComma);
-
-        // 3. Pipe is also NOT a comment!
-        var configPipe = parseMethod.Invoke(null, new object[] { editorConfigWithPipe, dummyPath("dummy3.editorconfig") })!;
-        var valPipe = GetProperty(configPipe, "build_property.UniFFINamespace");
-        Assert.Equal("MyCompany.Sdk|sub_alpha=Security|sub_legacy=global::LegacyVendor", valPipe);
-
-        // 4. _UniFFINamespaceEncoded (URL encoded by MSBuild) survives EditorConfig with zero truncation!
-        string rawWithSemi = "MyCompany.Sdk;sub_alpha=Security;sub_legacy=global::LegacyVendor";
-        string escapedUri = System.Uri.EscapeDataString(rawWithSemi);
-        string editorConfigWithEncoded = $"is_global = true\r\nbuild_property._UniFFINamespaceEncoded = {escapedUri}\r\n";
-        var configEncoded = parseMethod.Invoke(null, new object[] { editorConfigWithEncoded, dummyPath("dummy4.editorconfig") })!;
-        var valEncoded = GetProperty(configEncoded, "build_property._UniFFINamespaceEncoded");
-        Assert.NotNull(valEncoded);
-        var nsConfigFromEncoded = new NamespaceConfig(valEncoded!);
-        Assert.Equal("MyCompany.Sdk", nsConfigFromEncoded.RootNamespace);
-        Assert.Equal("MyCompany.Sdk.Security", nsConfigFromEncoded.ResolveNamespace("sub_alpha", false));
-        Assert.Equal("LegacyVendor", nsConfigFromEncoded.ResolveNamespace("sub_legacy", false));
-
-        // 5. Base64 in EditorConfig also survives with zero truncation!
-        string b64 = "base64:" + System.Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(rawWithSemi));
-        string editorConfigWithB64 = $"is_global = true\r\nbuild_property.UniFFINamespace = {b64}\r\n";
-        var configB64 = parseMethod.Invoke(null, new object[] { editorConfigWithB64, dummyPath("dummy5.editorconfig") })!;
-        var valB64 = GetProperty(configB64, "build_property.UniFFINamespace");
-        Assert.NotNull(valB64);
-        var nsConfigFromB64 = new NamespaceConfig(valB64!);
-        Assert.Equal("MyCompany.Sdk", nsConfigFromB64.RootNamespace);
-        Assert.Equal("MyCompany.Sdk.Security", nsConfigFromB64.ResolveNamespace("sub_alpha", false));
-        Assert.Equal("LegacyVendor", nsConfigFromB64.ResolveNamespace("sub_legacy", false));
+        var config = AnalyzerConfig.Parse($"is_global = true\r\n{key} = {value}\r\n",
+            Path.Combine(Path.GetTempPath(), "config.editorconfig"));
+        return AnalyzerConfigSet.Create(ImmutableArray.Create(config)).GlobalConfigOptions.AnalyzerOptions[key];
     }
 
-    private static string? GetProperty(object config, string key)
+    [Theory]
+    [InlineData(";", "MyCompany.Sdk")]
+    [InlineData(",", "MyCompany.Sdk,sub_alpha=Security,sub_legacy=global::LegacyVendor")]
+    [InlineData("|", "MyCompany.Sdk|sub_alpha=Security|sub_legacy=global::LegacyVendor")]
+    public void RawEditorConfigValuesRespectRoslynCommentSyntax(string separator, string expected)
     {
-        var globalSection = config.GetType().GetProperty("GlobalSection", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(config);
-        var propsDict = globalSection!.GetType().GetProperty("Properties", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(globalSection);
-        var itemProp = propsDict!.GetType().GetProperty("Item", new[] { typeof(string) });
-        return itemProp?.GetValue(propsDict, new object[] { key })?.ToString();
+        string value = $"MyCompany.Sdk{separator}sub_alpha=Security{separator}sub_legacy=global::LegacyVendor";
+        Assert.Equal(expected, ReadEditorConfig("build_property.UniFFINamespace", value));
+    }
+
+    [Fact]
+    public void EncodedMappingsSurviveEditorConfigParsing()
+    {
+        const string value = "MyCompany.Sdk;sub_alpha=Security;sub_legacy=global::LegacyVendor";
+        string base64 = "base64:" + System.Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value));
+        foreach (string encoded in new[]
+        {
+            ReadEditorConfig("build_property._UniFFINamespaceEncoded", System.Uri.EscapeDataString(value)),
+            ReadEditorConfig("build_property.UniFFINamespace", base64)
+        })
+        {
+            var config = new NamespaceConfig(encoded);
+            Assert.Equal("MyCompany.Sdk", config.RootNamespace);
+            Assert.Equal("MyCompany.Sdk.Security", config.ResolveNamespace("sub_alpha", false));
+            Assert.Equal("LegacyVendor", config.ResolveNamespace("sub_legacy", false));
+        }
     }
 
     [Fact]
