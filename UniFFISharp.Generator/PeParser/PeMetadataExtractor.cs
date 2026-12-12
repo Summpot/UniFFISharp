@@ -221,8 +221,7 @@ public static class PeMetadataExtractor
             return Array.Empty<ComponentInterface>();
         }
 
-        var aggregator = new MetadataAggregator();
-        var seenSymbols = new HashSet<string>(StringComparer.Ordinal);
+        var exports = new UniffiSymbols();
 
         foreach (var export in peImage.Exports.Entries)
         {
@@ -236,23 +235,13 @@ public static class PeMetadataExtractor
                 name = name.Substring(1);
             }
 
-            aggregator.AllExports.Add(name);
-
-            if (!name.StartsWith("UNIFFI_META", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!seenSymbols.Add(name))
-            {
-                continue;
-            }
+            if (!exports.Register(name)) continue;
 
             try
             {
                 if (export.Address == null || !export.Address.CanRead)
                 {
-                    aggregator.DiscoveredSymbols.Add($"{name} (cannot read address)");
+                    exports.Metadata.DiscoveredSymbols.Add($"{name} (cannot read address)");
                     continue;
                 }
 
@@ -262,7 +251,7 @@ public static class PeMetadataExtractor
 
                 if (data.Length == 0)
                 {
-                    aggregator.DiscoveredSymbols.Add($"{name} (len=0)");
+                    exports.Metadata.DiscoveredSymbols.Add($"{name} (len=0)");
                     continue;
                 }
 
@@ -283,19 +272,19 @@ public static class PeMetadataExtractor
 
                 if (item == null)
                 {
-                    aggregator.DiscoveredSymbols.Add($"{name} (item is null, code={data[0]})");
+                    exports.Metadata.DiscoveredSymbols.Add($"{name} (item is null, code={data[0]})");
                     continue;
                 }
-                aggregator.DiscoveredSymbols.Add($"{name} (parsed {item.GetType().Name})");
+                exports.Metadata.DiscoveredSymbols.Add($"{name} (parsed {item.GetType().Name})");
 
-                aggregator.AddItem(item);
+                exports.Metadata.AddItem(item);
             }
             catch (Exception ex)
             {
-                aggregator.DiscoveredSymbols.Add($"{name} (read/parse ex: {ex.Message})");
+                exports.Metadata.DiscoveredSymbols.Add($"{name} (read/parse ex: {ex.Message})");
             }
         }
 
-        return aggregator.BuildAll();
+        return exports.Metadata.BuildAll();
     }
 }

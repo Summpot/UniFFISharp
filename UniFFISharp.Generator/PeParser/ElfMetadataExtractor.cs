@@ -54,55 +54,14 @@ public static class ElfMetadataExtractor
         bool is64 = fileBytes[4] == 2;
         bool isLE = fileBytes[5] == 1;
 
-        var aggregator = new MetadataAggregator();
-        var seenSymbols = new HashSet<string>(StringComparer.Ordinal);
+        var exports = new UniffiSymbols();
 
         var symbols = is64
             ? ExtractSymbolsElf64(fileBytes, isLE)
             : ExtractSymbolsElf32(fileBytes, isLE);
 
-        foreach (var (symName, symData) in symbols)
-        {
-            aggregator.AllExports.Add(symName);
-
-            if (!symName.StartsWith("UNIFFI_META", StringComparison.OrdinalIgnoreCase) ||
-                symName.StartsWith("__imp_", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!seenSymbols.Add(symName))
-            {
-                continue;
-            }
-
-            if (symData.Count == 0)
-            {
-                aggregator.DiscoveredSymbols.Add($"{symName} (empty data)");
-                continue;
-            }
-
-            try
-            {
-                var metadataReader = new MetadataReader(symData.Array!, symData.Offset, symData.Count);
-                object? item = metadataReader.ReadItem();
-                if (item == null)
-                {
-                    aggregator.DiscoveredSymbols.Add($"{symName} (item is null)");
-                    continue;
-                }
-
-                aggregator.DiscoveredSymbols.Add($"{symName} (parsed {item.GetType().Name})");
-
-                aggregator.AddItem(item);
-            }
-            catch (Exception ex)
-            {
-                aggregator.DiscoveredSymbols.Add($"{symName} (read ex: {ex.Message})");
-            }
-        }
-
-        return aggregator.BuildAll();
+        exports.AddRange(symbols);
+        return exports.Metadata.BuildAll();
     }
 
     private static List<(string Name, ArraySegment<byte> Data)> ExtractSymbolsElf64(byte[] data, bool isLE)

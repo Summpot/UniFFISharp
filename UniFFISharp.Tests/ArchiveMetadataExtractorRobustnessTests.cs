@@ -167,4 +167,22 @@ public class ArchiveMetadataExtractorRobustnessTests
         using var stream = new ShortReads(bytes);
         Assert.Empty(new ArchiveReader(stream).Members());
     }
+
+    [Fact]
+    public void SymbolsAreDeduplicatedAcrossMembersBeforeParsing()
+    {
+        const string broken = "UNIFFI_META_BROKEN";
+        const string valid = "uniffi_meta_widget";
+        byte[] bytes = Archive(
+            ("broken.obj", Coff([2], broken)),
+            ("repeat.obj", Coff(UniRecord("Ignored"), broken)),
+            ("other.obj", Coff(UniRecord("AlsoIgnored"), "__imp_UNIFFI_META_OTHER")),
+            ("ok.obj", Coff(UniRecord("Present"), valid)));
+        var ci = Assert.Single(ArchiveMetadataExtractor.ExtractAll(bytes));
+        Assert.Equal("Present", Assert.Single(ci.Records).Name);
+        Assert.Equal(new[] { broken, broken, valid }, ci.AllExports);
+        Assert.Collection(ci.DiscoveredSymbols,
+            error => Assert.StartsWith($"{broken} (read ex", error),
+            parsed => Assert.Equal($"{valid} (parsed RecordMetadata)", parsed));
+    }
 }

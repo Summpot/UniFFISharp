@@ -75,47 +75,12 @@ public static class MachOMetadataExtractor
         uint magic = BinaryPrimitives.ReadUInt32LittleEndian(machOData.AsSpan(0, 4));
         bool isLE = (magic == MH_MAGIC_64);
 
-        var aggregator = new MetadataAggregator();
-        var seenSymbols = new HashSet<string>(StringComparer.Ordinal);
+        var exports = new UniffiSymbols();
 
         var symbols = ExtractSymbolsMachO64(machOData, isLE);
 
-        foreach (var (symName, symData) in symbols)
-        {
-            aggregator.AllExports.Add(symName);
-
-            if (!symName.StartsWith("UNIFFI_META", StringComparison.OrdinalIgnoreCase) ||
-                symName.StartsWith("__imp_", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!seenSymbols.Add(symName))
-            {
-                continue;
-            }
-
-            try
-            {
-                var metadataReader = new MetadataReader(symData.Array!, symData.Offset, symData.Count);
-                object? item = metadataReader.ReadItem();
-                if (item == null)
-                {
-                    aggregator.DiscoveredSymbols.Add($"{symName} (item is null)");
-                    continue;
-                }
-
-                aggregator.DiscoveredSymbols.Add($"{symName} (parsed {item.GetType().Name})");
-
-                aggregator.AddItem(item);
-            }
-            catch (Exception ex)
-            {
-                aggregator.DiscoveredSymbols.Add($"{symName} (read ex: {ex.Message})");
-            }
-        }
-
-        return aggregator.BuildAll();
+        exports.AddRange(symbols);
+        return exports.Metadata.BuildAll();
     }
 
     private static byte[] ExtractFromFatBinary(byte[] data)

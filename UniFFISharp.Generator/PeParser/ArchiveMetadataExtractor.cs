@@ -85,8 +85,7 @@ public static class ArchiveMetadataExtractor
             return Array.Empty<ComponentInterface>();
         }
 
-        var aggregator = new MetadataAggregator();
-        var seenSymbols = new HashSet<string>(StringComparer.Ordinal);
+        var exports = new UniffiSymbols();
         var archive = new ArchiveReader(stream);
         HashSet<long> selected;
         try
@@ -114,47 +113,10 @@ public static class ArchiveMetadataExtractor
                 continue;
             }
 
-            foreach (var (symName, symData) in extractedSymbols)
-            {
-                aggregator.AllExports.Add(symName);
-
-                if (!symName.StartsWith("UNIFFI_META", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (symName.StartsWith("__imp_", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (!seenSymbols.Add(symName))
-                {
-                    continue;
-                }
-
-                try
-                {
-                    var metadataReader = new MetadataReader(symData.Array!, symData.Offset, symData.Count);
-                    object? item = metadataReader.ReadItem();
-                    if (item == null)
-                    {
-                        aggregator.DiscoveredSymbols.Add($"{symName} (item is null)");
-                        continue;
-                    }
-
-                    aggregator.DiscoveredSymbols.Add($"{symName} (parsed {item.GetType().Name})");
-
-                    aggregator.AddItem(item);
-                }
-                catch (Exception ex)
-                {
-                    aggregator.DiscoveredSymbols.Add($"{symName} (read ex: {ex.Message})");
-                }
-            }
+            exports.AddRange(extractedSymbols);
         }
 
-        return aggregator.BuildAll();
+        return exports.Metadata.BuildAll();
     }
 
     internal static List<(string Name, ArraySegment<byte> Data)> ExtractFromObject(byte[] objBytes)
