@@ -10,41 +10,6 @@ internal sealed partial class BoltFfiEmitter
 {
     private enum CallKind { Function, Method, Initializer }
 
-    // Both DllImport and the callback table expand a buffered parameter to a
-    // pointer/length pair. Names and types must stay in the same order.
-    private readonly struct NativeParameter
-    {
-        internal readonly BoltFfiType Type;
-        internal readonly string Name;
-        internal readonly string Local;
-        private readonly string? directType;
-
-        internal NativeParameter(BoltFfiEmitter emitter, BoltFfiType type, string name)
-        {
-            Type = type;
-            Name = name;
-            Local = Name.TrimStart('@');
-            directType = emitter.NeedsWireBuffer(Type) ? null : emitter.MapNativeType(Type);
-        }
-
-        internal bool IsSlice => directType == null;
-        internal string? CallbackBridge => Type.Kind == BoltFfiTypeKind.Callback && !string.IsNullOrEmpty(Type.CustomTypeName)
-            ? $"{ToPascal(Type.CustomTypeName)}Bridge" : null;
-        internal bool RequiresScope => IsSlice || CallbackBridge != null;
-
-        internal string Argument => Type.Kind switch
-        {
-            BoltFfiTypeKind.Class => $"{Name}.GetHandle()",
-            BoltFfiTypeKind.Bool => $"({Name} ? (byte)1 : (byte)0)",
-            _ => Name
-        };
-
-        internal string Types => directType ?? "nint, nuint";
-        internal string Declaration(string? value = null) => IsSlice
-            ? $"nint {Local}_ptr, nuint {Local}_len"
-            : $"{directType} {value ?? Name}";
-    }
-
     // A fallible export returns an encoded error and writes its success value
     // through an out pointer. The native class handle carrier is a u64, even
     // when the managed wrapper stores the underlying pointer as nint.

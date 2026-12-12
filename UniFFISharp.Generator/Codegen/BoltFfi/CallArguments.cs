@@ -56,24 +56,17 @@ internal sealed partial class BoltFfiEmitter
                     string length = text ? $"{local}_utf8Len" : $"{local}_len";
                     Pin("byte", local, span, $"(nuint)(4 + {length})");
                 }
-                else if (p.Type.IsDirectVec)
-                {
-                    string element = owner.DirectElement(p.Type);
-                    setup.Add($"int {local}_count = {value} != null ? {value}.Count : 0;");
-                    setup.Add($"var {local}_span = {value} != null ? global::System.Runtime.InteropServices.CollectionsMarshal.AsSpan({value}) : global::System.ReadOnlySpan<{element}>.Empty;");
-                    // The direct record ABI counts bytes. Primitive vectors count elements.
-                    string length = p.Type.InnerType?.Kind == BoltFfiTypeKind.Record
-                        ? $"(nuint)({local}_count * global::System.Runtime.CompilerServices.Unsafe.SizeOf<{element}>())"
-                        : $"(nuint){local}_count";
-                    Pin(element, local, $"{local}_span", length);
-                }
                 else if (p.IsSlice)
                 {
-                    declarations.Add($"Span<byte> {local}_stack = stackalloc byte[256];");
-                    declarations.Add($"var {local}_writer = new ValueWireWriter({local}_stack);");
-                    setup.Add($"{owner.WireWriteStatement(p.Type, value, $"{local}_writer", isValueWriter: true)};");
-                    cleanup.Add($"{local}_writer.Dispose();");
-                    Pin("byte", local, $"{local}_writer.RawBufferSpan", $"(nuint){local}_writer.Length");
+                    if (p.IsVector) setup.Add(p.VectorDeclaration);
+                    else
+                    {
+                        declarations.Add($"Span<byte> {local}_stack = stackalloc byte[256];");
+                        declarations.Add($"var {local}_writer = new ValueWireWriter({local}_stack);");
+                        setup.Add($"{owner.WireWriteStatement(p.Type, value, $"{local}_writer", isValueWriter: true)};");
+                        cleanup.Add($"{local}_writer.Dispose();");
+                    }
+                    Pin(p.PinnedType, local, p.PinnedSpan, p.NativeLength);
                 }
                 else if (p.CallbackBridge is { } bridge)
                 {

@@ -203,7 +203,7 @@ internal sealed partial class BoltFfiEmitter
             var args = new List<string> { "this.handle.handle" };
             foreach (var p in parameters)
             {
-                if (p.IsSlice) args.Add($"(nint){p.Local}_ptr, (nuint){p.Local}_writer.Length");
+                if (p.IsSlice) args.Add($"(nint){p.Local}_ptr, {p.NativeLength}");
                 else if (p.Type.Kind == BoltFfiTypeKind.Bool) args.Add($"({p.Name} ? (byte)1 : (byte)0)");
                 else args.Add(p.Name);
             }
@@ -212,33 +212,45 @@ internal sealed partial class BoltFfiEmitter
             sb.AppendLine($"        public {managedType} {name}({managedParameters})");
             sb.AppendLine("        {");
             sb.AppendLine($"            if (this.handle.IsNull) throw new global::System.ObjectDisposedException(nameof({proxyName}));");
-            foreach (var p in slices)
+            var encoded = slices.Where(p => !p.IsVector).ToArray();
+            foreach (var p in encoded)
             {
                 string writer = p.Local + "_writer";
                 sb.AppendLine($"            Span<byte> {writer}_stack = stackalloc byte[256];");
                 sb.AppendLine($"            var {writer} = new ValueWireWriter({writer}_stack);");
             }
-            if (slices.Length > 0)
+            string indent = "            ";
+            if (encoded.Length > 0)
             {
                 sb.AppendLine("            try");
                 sb.AppendLine("            {");
-                foreach (var p in slices)
-                    sb.AppendLine($"                {owner.WireWriteStatement(p.Type, p.Name, p.Local + "_writer", isValueWriter: true)};");
-                foreach (var p in slices)
-                    sb.AppendLine($"                fixed (byte* {p.Local}_ptr = {p.Local}_writer.RawBufferSpan)");
-                sb.AppendLine("                {");
+                indent += "    ";
             }
+            foreach (var p in slices)
+            {
+                string prepare = p.IsVector ? p.VectorDeclaration
+                    : owner.WireWriteStatement(p.Type, p.Name, p.Local + "_writer", isValueWriter: true) + ";";
+                sb.AppendLine($"{indent}{prepare}");
+            }
+            foreach (var p in slices)
+                sb.AppendLine($"{indent}fixed ({p.PinnedType}* {p.Local}_ptr = {p.PinnedSpan})");
+
             string prefix = managedType == "void" ? "" : "return ";
             string suffix = method.ReturnType.Kind == BoltFfiTypeKind.Bool ? " != 0" : "";
-            string indent = slices.Length > 0 ? "                    " : "            ";
-            sb.AppendLine($"{indent}{prefix}this.vtable.{Slot}({string.Join(", ", args)}){suffix};");
+            string statement = $"{prefix}this.vtable.{Slot}({string.Join(", ", args)}){suffix};";
             if (slices.Length > 0)
             {
-                sb.AppendLine("                }");
+                sb.AppendLine($"{indent}{{");
+                sb.AppendLine($"{indent}    {statement}");
+                sb.AppendLine($"{indent}}}");
+            }
+            else sb.AppendLine($"{indent}{statement}");
+            if (encoded.Length > 0)
+            {
                 sb.AppendLine("            }");
                 sb.AppendLine("            finally");
                 sb.AppendLine("            {");
-                foreach (var p in slices) sb.AppendLine($"                {p.Local}_writer.Dispose();");
+                foreach (var p in encoded) sb.AppendLine($"                {p.Local}_writer.Dispose();");
                 sb.AppendLine("            }");
             }
             sb.AppendLine("        }");
@@ -273,7 +285,7 @@ internal sealed partial class BoltFfiEmitter
             {
                 var p = parameters[i];
                 if (!p.IsSlice) continue;
-                sb.AppendLine($"                    var {p.Local}_reader = new WireReader((byte*){p.Local}_ptr, checked((int){p.Local}_len));");
+                sb.AppendLine($"                    var {p.Local}_reader = new WireReader((byte*){p.Local}_ptr, {p.ReaderBytes});");
                 sb.AppendLine($"                    var {CallbackDispatch.Argument(i)} = {owner.WireReadExpr(p.Type, p.Local + "_reader")};");
             }
             EmitDispatch(sb, implementations, args, returns);
