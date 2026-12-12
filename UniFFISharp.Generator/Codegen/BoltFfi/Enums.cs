@@ -8,7 +8,7 @@ internal sealed partial class BoltFfiEmitter
 {
     private enum EnumForm { Flat, Record, NativeUnion, Exception, UniFfiExtension }
 
-    private void EmitEnum(StringBuilder sb, BoltFfiEnumDecl definition)
+    private void EmitEnum(StringBuilder sb, BoltFfiEnumDecl definition, bool codecOnly = false)
     {
         string name = definition.Name.ToPascalCase();
         if (name.Length == 0) return;
@@ -19,11 +19,11 @@ internal sealed partial class BoltFfiEmitter
         else if (definition.IsCStyle) form = EnumForm.Flat;
         else form = useNativeUnions ? EnumForm.NativeUnion : EnumForm.Record;
 
-        new EnumEmitter(this, sb, name, definition, form).Emit();
+        new EnumEmitter(this, sb, name, definition, form, codecOnly).Emit();
     }
 
     private sealed class EnumEmitter(BoltFfiEmitter owner, StringBuilder sb, string name,
-        BoltFfiEnumDecl definition, EnumForm form)
+        BoltFfiEnumDecl definition, EnumForm form, bool codecOnly)
     {
         private readonly (BoltFfiEnumVariant Value, string Name, long Tag)[] variants = Number(definition);
 
@@ -45,7 +45,7 @@ internal sealed partial class BoltFfiEmitter
             return result;
         }
 
-        internal void Emit()
+        private void Declare()
         {
             if (form != EnumForm.UniFfiExtension) AppendDocComment(sb, definition.DocComment, "    ");
             string header = form switch
@@ -57,6 +57,12 @@ internal sealed partial class BoltFfiEmitter
                 _ => $"abstract partial record {name}"
             };
             sb.AppendLine($"    public {header}");
+        }
+
+        internal void Emit()
+        {
+            if (codecOnly) sb.AppendLine($"    internal static class {CodecName(name)}");
+            else Declare();
             sb.AppendLine("    {");
             if (form == EnumForm.Flat)
             {
@@ -81,17 +87,19 @@ internal sealed partial class BoltFfiEmitter
             sb.AppendLine();
         }
 
+        private string VariantType(string variant) =>
+            codecOnly || form is EnumForm.Exception or EnumForm.UniFfiExtension ? $"{name}.{variant}" : variant;
+
         private void EmitDecoder()
         {
-            bool exception = form is EnumForm.Exception or EnumForm.UniFfiExtension;
             sb.AppendLine("        [global::System.Runtime.CompilerServices.SkipLocalsInit]");
             sb.AppendLine($"        internal static {name} Decode(ref WireReader reader) =>");
             sb.AppendLine("            reader.ReadU32() switch");
             sb.AppendLine("            {");
             foreach (var (v, variantName, tag) in variants)
             {
-                string type = exception ? $"{name}.{variantName}" : variantName;
-                string value = $"new {type}({owner.ReadVariant(v, ParameterOwner)})";
+                string args = owner.ReadVariant(v, ParameterOwner, alwaysNamed: codecOnly);
+                string value = $"new {VariantType(variantName)}({args})";
                 if (form == EnumForm.NativeUnion) value = $"new {name}({value})";
                 sb.AppendLine($"                {tag} => {value},");
             }
@@ -104,10 +112,11 @@ internal sealed partial class BoltFfiEmitter
         private void EmitVariants()
         {
             sb.AppendLine();
-            if (form == EnumForm.NativeUnion)
+            if (codecOnly || form == EnumForm.NativeUnion)
             {
                 EmitUnionEncoder(byRef: false);
                 EmitUnionEncoder(byRef: true);
+                if (codecOnly) return;
             }
             else
             {
@@ -187,14 +196,14 @@ internal sealed partial class BoltFfiEmitter
         private void EmitUnionEncoder(bool byRef)
         {
             sb.AppendLine("        [global::System.Runtime.CompilerServices.SkipLocalsInit]");
-            sb.AppendLine($"        internal void Encode({WriterParameter(byRef)})");
+            sb.AppendLine(EncoderSignature(name, byRef, codecOnly));
             sb.AppendLine("        {");
-            sb.AppendLine("            switch (this)");
+            sb.AppendLine(codecOnly ? "            switch (value)" : "            switch (this)");
             sb.AppendLine("            {");
             foreach (var (variant, variantName, tag) in variants)
             {
                 string capture = variant.PayloadFields.Count == 0 ? "" : " v";
-                sb.AppendLine($"                case {variantName}{capture}:");
+                sb.AppendLine($"                case {VariantType(variantName)}{capture}:");
                 sb.AppendLine($"                    writer.WriteU32({tag});");
                 owner.EmitFieldWrites(sb, variant.PayloadFields, "                    ", byRef, "v.");
                 sb.AppendLine("                    break;");

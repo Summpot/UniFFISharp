@@ -21,7 +21,7 @@ internal sealed class TypeBindings(GeneratorSettings settings, Action<string, st
     // A null suppression set leaves the engines' method bindings independent.
     // Filter into a new list only when needed. Input envelopes can be reused.
     internal (IReadOnlyList<BoltFfiDecl> BoltFFI, HashSet<string>? SuppressUniFFI,
-        IReadOnlyDictionary<string, BoltFfiRecordDecl>? SharedRecords) ForSharedNamespace(
+        IReadOnlyDictionary<string, BoltFfiDecl>? SharedData) ForSharedNamespace(
         string crate, string ns, ComponentInterface component, IReadOnlyList<BoltFfiDecl> declarations,
         HashSet<string> errorEnums, bool sameDeclarationNamespace)
     {
@@ -52,8 +52,14 @@ internal sealed class TypeBindings(GeneratorSettings settings, Action<string, st
             }
         }
 
-        var records = new HashSet<string>(component.Records.Select(r => BindingNames.ToPascalCase(r.Name)), StringComparer.Ordinal);
-        Dictionary<string, BoltFfiRecordDecl>? shared = null;
+        var data = new HashSet<(BoltFfiDeclKind, string)>();
+        foreach (var record in component.Records)
+            data.Add((BoltFfiDeclKind.Record, BindingNames.ToPascalCase(record.Name)));
+        foreach (var en in component.Enums)
+            if (!en.IsError && !en.IsFlat)
+                data.Add((BoltFfiDeclKind.Enum, BindingNames.ToPascalCase(en.Name)));
+
+        Dictionary<string, BoltFfiDecl>? shared = null;
         if (raw.Count != 0)
             declarations = declarations.Where(Keep).ToList();
         return (declarations, null, shared);
@@ -67,8 +73,9 @@ internal sealed class TypeBindings(GeneratorSettings settings, Action<string, st
             {
                 // A BoltFFI buffer can still contain the shared type, including
                 // a direct record nested inside a field or a list.
-                if (decl.Record is { } record && records.Contains(name))
-                    (shared ??= new(StringComparer.Ordinal))[name] = record;
+                if (data.Contains((decl.Kind, name)) &&
+                    (decl.Record != null || decl.Enum is { IsCStyle: false, IsError: false }))
+                    (shared ??= new(StringComparer.Ordinal))[name] = decl;
                 return false;
             }
 

@@ -1,6 +1,3 @@
-using System.Collections.Generic;
-using Microsoft.CodeAnalysis.CSharp;
-using UniFFISharp.Generator;
 using UniFFISharp.Generator.Metadata;
 using UniFFISharp.Generator.Metadata.BoltFfi;
 using Xunit;
@@ -47,7 +44,7 @@ public class SharedRecordTests
         };
         string metadata = Records.Replace("$layout", directTag ? "Direct" : "Encoded");
         var envelope = BoltFfiMetadataEnvelope.Parse(metadata)!;
-        var (uni, bolt) = Generate(component, envelope, ns, preference);
+        var (uni, bolt) = SharedDataFixture.Generate(component, envelope, ns, preference);
         Assert.Equal(preference == "PreferUniFFI", uni.Contains("public partial record struct Card("));
         Assert.Equal(preference != "PreferUniFFI", bolt.Contains("public partial record struct Card("));
         Assert.Equal(4, envelope.Bindings.Native!.Decls.Count);
@@ -122,7 +119,7 @@ public class SharedRecordTests
               {"Record":{"Encoded":{"id":1,"name":"tree","fields":[{"key":"root","ty":{"Record":0}}]}}}
             ]}}}
             """)!;
-        var (uni, bolt) = Generate(component, envelope, "Demo", "PreferUniFFI");
+        var (uni, bolt) = SharedDataFixture.Generate(component, envelope, "Demo", "PreferUniFFI");
         var compiled = GeneratedBindings.Compile(uni, bolt, """
             using UniFFISharp.BoltFfi;
             using Demo;
@@ -141,22 +138,5 @@ public class SharedRecordTests
             }
             """);
         Assert.Equal(2, compiled.GetType("Check")!.GetMethod("Run")!.Invoke(null, null));
-    }
-
-    private static (string Uni, string Bolt) Generate(ComponentInterface component, BoltFfiMetadataEnvelope envelope,
-        string ns, string preference)
-    {
-        var input = new ExtractedLibraryMetadata("cards", "cards.dll", [component], [envelope]);
-        var settings = new GeneratorSettings(new BoltTestLibrary.OptionsProvider(new Dictionary<string, string>
-        {
-            ["build_property.UniFFINamespace"] = ns,
-            ["build_property.UniFFIEnginePrefer"] = preference
-        }).GlobalOptions);
-        var sources = new Dictionary<string, string>();
-        var output = new BindingOutput(settings, LanguageVersion.Default, UserSyntaxSnapshot.Empty,
-            sources.Add, diagnostic => Assert.Fail(diagnostic.ToString()));
-        output.Emit([input]);
-
-        return (sources["UniFFIBindings.cards.g.cs"], sources["BoltFFIBindings.cards.g.cs"]);
     }
 }

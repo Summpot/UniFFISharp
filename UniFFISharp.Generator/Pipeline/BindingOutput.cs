@@ -72,12 +72,12 @@ internal sealed class BindingOutput
             string target = boltNamespaces.ResolveNamespace(crate, crates.IsRoot(crate));
             var component = crates.Find(crate);
             IReadOnlyList<BoltFfiDecl> declarations = envelope.Bindings.Native.Decls;
-            IReadOnlyDictionary<string, BoltFfiRecordDecl>? sharedRecords = null;
+            IReadOnlyDictionary<string, BoltFfiDecl>? sharedData = null;
             Dictionary<string, MethodEmissionConfig>? configs = null;
             string ns = crates.Resolve(crate);
             if (component != null && Names.Equals(ns, target))
             {
-                (declarations, var suppress, sharedRecords) = types.ForSharedNamespace(crate, ns, component, declarations,
+                (declarations, var suppress, sharedData) = types.ForSharedNamespace(crate, ns, component, declarations,
                     crates.ErrorEnums, sameDeclarationNamespace: target == crates.ResolveReference(crate));
                 if (suppress != null)
                 {
@@ -93,7 +93,7 @@ internal sealed class BindingOutput
             if (!generatedBoltFFI.Add(crate)) continue;
             var emitter = new BoltFfiEmitter(target, crates.TypeNamespaces(target, declarations),
                 options.EffectiveUseNativeUnions, callbacks, crates.ErrorEnums,
-                decls: declarations, definitions: declarations, sharedRecords: sharedRecords);
+                decls: declarations, definitions: declarations, sharedData: sharedData);
             string source = emitter.Generate(envelope.Package, fileName, configs, crates.Imports(target));
             if (!string.IsNullOrEmpty(source)) addSource($"BoltFFIBindings.{crate}.g.cs", source);
         }

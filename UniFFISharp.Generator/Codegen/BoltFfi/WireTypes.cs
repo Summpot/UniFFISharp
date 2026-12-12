@@ -34,9 +34,13 @@ internal sealed partial class BoltFfiEmitter
     private static BoltFfiType MapKey(BoltFfiType map) =>
         map.KeyType ?? BoltFfiType.Primitive(BoltFfiTypeKind.String);
 
+    private bool HasDataCodec(BoltFfiType type) => type.Kind == BoltFfiTypeKind.Record ||
+        (type.Kind == BoltFfiTypeKind.Enum && !IsIntegerTag(type));
+
     private string WireReadExpr(BoltFfiType ty, string readerVar = "reader")
     {
         if (WireCodec(ty) is { } codec) return $"{readerVar}.Read{codec}()";
+        if (HasDataCodec(ty)) return $"{SharedCodec(ty) ?? QualifyType(ty)}.Decode(ref {readerVar})";
 
         string Read(BoltFfiType? type, string name) =>
             $"static (ref WireReader {name}) => {WireReadExpr(type ?? BoltFfiType.Void, name)}";
@@ -47,13 +51,12 @@ internal sealed partial class BoltFfiEmitter
 
         return ty.Kind switch
         {
-            BoltFfiTypeKind.Enum when IsIntegerTag(ty) => $"({QualifyType(ty)}){readerVar}.ReadI32()",
-            BoltFfiTypeKind.Record or BoltFfiTypeKind.Enum => $"{SharedCodec(ty) ?? QualifyType(ty)}.Decode(ref {readerVar})",
+            BoltFfiTypeKind.Enum => $"({QualifyType(ty)}){readerVar}.ReadI32()",
             BoltFfiTypeKind.Sequence when ty.IsDirectVec => $"{readerVar}.ReadDirectList<{DirectElement(ty)}>()",
             BoltFfiTypeKind.Sequence when IsBlittablePrimitive(ty.InnerType) => $"{readerVar}.ReadUnmanagedList<{MapType(ty.InnerType!)}>()",
             BoltFfiTypeKind.Sequence when ty.InnerType?.Kind == BoltFfiTypeKind.String => $"{readerVar}.ReadStringList()",
-            BoltFfiTypeKind.Sequence when ty.InnerType?.Kind == BoltFfiTypeKind.Record => $"{SharedCodec(ty.InnerType) ?? QualifyType(ty.InnerType)}.DecodeList(ref {readerVar})",
-            BoltFfiTypeKind.Sequence when ty.InnerType?.Kind == BoltFfiTypeKind.Enum && !IsIntegerTag(ty.InnerType) => $"{QualifyType(ty.InnerType)}.DecodeList(ref {readerVar})",
+            BoltFfiTypeKind.Sequence when ty.InnerType is { } item && HasDataCodec(item) =>
+                $"{SharedCodec(item) ?? QualifyType(item)}.DecodeList(ref {readerVar})",
             BoltFfiTypeKind.Sequence => $"{readerVar}.ReadList({Read(ty.InnerType, elemVar)})",
             BoltFfiTypeKind.Map => $"{readerVar}.ReadMap({Read(MapKey(ty), keyVar)}, {Read(ty.ValueType, valVar)})",
             BoltFfiTypeKind.Set => $"{readerVar}.ReadSet({Read(ty.InnerType, elemVar)})",
@@ -68,8 +71,13 @@ internal sealed partial class BoltFfiEmitter
     private string WireWriteStatement(BoltFfiType ty, string expr, string writerVar = "writer", bool isValueWriter = false)
     {
         if (WireCodec(ty) is { } codec) return $"{writerVar}.Write{codec}({expr})";
-        if (SharedCodec(ty) is { } shared)
-            return $"{shared}.Encode({expr}, {(isValueWriter ? "ref " : "")}{writerVar})";
+        if (HasDataCodec(ty))
+        {
+            string writer = isValueWriter ? "ref " + writerVar : writerVar;
+            return SharedCodec(ty) is { } shared
+                ? $"{shared}.Encode({expr}, {writer})"
+                : $"({expr}).Encode({writer})";
+        }
 
         string suffix = writerVar.StartsWith("w") && !string.Equals(writerVar, "writer", StringComparison.Ordinal) && !writerVar.EndsWith("_writer", StringComparison.Ordinal)
             ? writerVar.Substring(1) + "_"
@@ -91,9 +99,7 @@ internal sealed partial class BoltFfiEmitter
 
         return ty.Kind switch
         {
-            BoltFfiTypeKind.Enum when IsIntegerTag(ty) => $"{writerVar}.WriteI32((int)({expr}))",
-            BoltFfiTypeKind.Record or BoltFfiTypeKind.Enum =>
-                isValueWriter ? $"({expr}).Encode(ref {writerVar})" : $"({expr}).Encode({writerVar})",
+            BoltFfiTypeKind.Enum => $"{writerVar}.WriteI32((int)({expr}))",
             BoltFfiTypeKind.Sequence when IsBlittablePrimitive(ty.InnerType) => $"{writerVar}.WriteUnmanagedList({expr})",
             BoltFfiTypeKind.Sequence => $"{writerVar}.WriteList({expr}, {Write(ty.InnerType, itemVar)})",
             BoltFfiTypeKind.Map => $"{writerVar}.WriteMap({expr}, {Write(MapKey(ty), keyVar)}, {Write(ty.ValueType, valVar)})",

@@ -29,9 +29,9 @@ internal sealed partial class BoltFfiEmitter
         return string.Join(", ", parameters);
     }
 
-    private string ReadVariant(BoltFfiEnumVariant variant, FieldOwner owner = FieldOwner.Record) =>
+    private string ReadVariant(BoltFfiEnumVariant variant, FieldOwner owner, bool alwaysNamed) =>
         Fields(variant.PayloadFields).ReadArguments(
-            f => FieldParameterName(f, owner), f => WireReadExpr(f.Type));
+            f => FieldParameterName(f, owner), f => WireReadExpr(f.Type), alwaysNamed);
 
     private static string WriterParameter(bool byRef) => byRef ? "ref ValueWireWriter writer" : "WireWriter writer";
 
