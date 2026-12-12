@@ -184,15 +184,7 @@ public class BoltFfiMetadataExtractorTests
              "bindings":{"Native":{"decls":[{"Record":{"Direct":{"name":{"parts":["point"]},"fields":[]}}}]}}}
             """;
         byte[] frame = BoltTestLibrary.Frame(json);
-        const int dataOffset = 20 + 40; // COFF file header and one section header
-        byte[] coff = new byte[dataOffset + frame.Length];
-        BinaryPrimitives.WriteUInt16LittleEndian(coff.AsSpan(2), 1);
-        ".boltffi"u8.CopyTo(coff.AsSpan(20));
-        BinaryPrimitives.WriteUInt32LittleEndian(coff.AsSpan(36), (uint)frame.Length);
-        BinaryPrimitives.WriteUInt32LittleEndian(coff.AsSpan(40), dataOffset);
-        frame.CopyTo(coff, dataOffset);
-
-        using var library = new BoltTestLibrary(coff);
+        using var library = new BoltTestLibrary(NativeObjectFixture.Coff(frame));
         var envelope = Assert.Single(BoltFfiMetadataExtractor.ExtractAll(library.LibraryPath));
         string code = BoltFfiCodeGenerator.Generate(envelope, "test_bolt.dll", "TestBolt");
         Assert.Contains("namespace TestBolt", code);

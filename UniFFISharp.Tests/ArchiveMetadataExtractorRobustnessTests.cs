@@ -1,5 +1,7 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
+using static UniFFISharp.Tests.NativeObjectFixture;
 using System.Text;
 using Xunit;
 using UniFFISharp.Generator.PeParser;
@@ -72,5 +74,71 @@ public class ArchiveMetadataExtractorRobustnessTests
         {
             ArchiveMetadataExtractor.MaxArchiveSymbols = original;
         }
+    }
+
+    private sealed class ShortReads(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override int Read(byte[] buffer, int offset, int count) => base.Read(buffer, offset, Math.Min(count, 3));
+    }
+
+    [Fact]
+    public void BothReadersHandlePaddingBsdNamesAndShortReads()
+    {
+        byte[] bolt = Coff(BoltTestLibrary.Frame("""{"magic":"boltffi.bindings"}"""));
+        byte[] uni = Coff(UniRecord("Widget"), "UNIFFI_META_WIDGET");
+        byte[] bytes = Archive(("//", [1]), ("#1/5", [.. "a.obj"u8, .. bolt]), ("#1/5", [.. "b.obj"u8, .. uni]));
+        using var stream = new ShortReads(bytes);
+        Assert.True(ArchiveMetadataExtractor.IsArchive(stream));
+        Assert.Equal(0, stream.Position);
+        Assert.Equal("Widget", Assert.Single(Assert.Single(ArchiveMetadataExtractor.ExtractAll(stream)).Records).Name);
+        Assert.Single(BoltFfiMetadataExtractor.ExtractAll(bytes));
+
+        using var library = new BoltTestLibrary(bytes);
+        string path = Path.ChangeExtension(library.LibraryPath, ".a");
+        File.WriteAllBytes(path, bytes);
+        Assert.Single(BoltFfiMetadataExtractor.ExtractAll(path));
+        Assert.Single(PeMetadataExtractor.ExtractAll(path));
+    }
+
+    [Fact]
+    public void LinkerOffsetsSelectOnlyTheReferencedObject()
+    {
+        byte[] first = Coff(UniRecord("First"), "UNIFFI_META_FIRST");
+        byte[] second = Coff(UniRecord("Second"), "UNIFFI_META_SECOND");
+        byte[] index = [0, 0, 0, 1, 0, 0, 0, 0, .. "UNIFFI_META_SECOND\0"u8];
+        int secondOffset = Archive(("/", index), ("first.obj", first)).Length;
+        BinaryPrimitives.WriteUInt32BigEndian(index.AsSpan(4), (uint)secondOffset);
+        byte[] bytes = Archive(("/", index), ("first.obj", first), ("second.obj", second));
+        Assert.Equal("Second", Assert.Single(Assert.Single(ArchiveMetadataExtractor.ExtractAll(bytes)).Records).Name);
+    }
+
+    [Fact]
+    public void TruncatedMemberDoesNotInvalidateEarlierMetadata()
+    {
+        byte[] obj = Coff(UniRecord("Intact"), "UNIFFI_META_INTACT");
+        byte[] bytes = Archive(("good.obj", obj), ("short.obj", obj))[..^3];
+        Assert.Equal("Intact", Assert.Single(Assert.Single(ArchiveMetadataExtractor.ExtractAll(bytes)).Records).Name);
+    }
+
+    [Theory]
+    [InlineData("-60")]
+    [InlineData("2147483647")]
+    [InlineData("9999999999")]
+    public void InvalidSizeCannotMoveTheReaderBackwardOrPastTheArchive(string size)
+    {
+        byte[] bytes = Archive(("bad", [1]), ("valid", [1]));
+        Encoding.ASCII.GetBytes(size.PadRight(10), bytes.AsSpan(56));
+        using var stream = new ShortReads(bytes);
+        Assert.Empty(new ArchiveReader(stream).Members());
+        Assert.Empty(ArchiveMetadataExtractor.ExtractAll(bytes));
+        Assert.Empty(BoltFfiMetadataExtractor.ExtractAll(bytes));
+    }
+
+    [Fact]
+    public void InvalidExtendedNameCannotConsumeTheNextMember()
+    {
+        byte[] bytes = Archive(("#1/8", [1, 2]), ("valid", [1]));
+        using var stream = new ShortReads(bytes);
+        Assert.Empty(new ArchiveReader(stream).Members());
     }
 }

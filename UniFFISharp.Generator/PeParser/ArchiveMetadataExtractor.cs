@@ -52,10 +52,14 @@ public static class ArchiveMetadataExtractor
         if (stream == null || stream.Length < 8) return false;
         long origPos = stream.Position;
         byte[] magic = new byte[8];
-        int read = ReadFully(stream, magic, 0, 8);
-        stream.Position = origPos;
-        if (read < 8) return false;
-        return IsArchive(magic);
+        try
+        {
+            return ArchiveReader.ReadExactly(stream, magic, magic.Length) && IsArchive(magic);
+        }
+        finally
+        {
+            stream.Position = origPos;
+        }
     }
 
     public static ComponentInterface? Extract(string filePath)
@@ -99,49 +103,22 @@ public static class ArchiveMetadataExtractor
 
         var aggregator = new MetadataAggregator();
         var seenSymbols = new HashSet<string>(StringComparer.Ordinal);
-        byte[] headerBuf = new byte[60];
-
-        // Find member offsets containing UNIFFI_META symbols
-        HashSet<long> targetMemberOffsets;
+        var archive = new ArchiveReader(stream);
+        HashSet<long> selected;
         try
         {
-            targetMemberOffsets = FindUniffiMemberOffsets(stream);
-            if (targetMemberOffsets.Count == 0)
-            {
-                // Fallback: scan all members in the archive
-                targetMemberOffsets = new HashSet<long>(GetAllMemberOffsets(stream));
-            }
+            selected = FindUniffiMemberOffsets(archive, stream);
         }
         catch
         {
-            targetMemberOffsets = new HashSet<long>();
+            return Array.Empty<ComponentInterface>();
         }
 
-        foreach (long memberOffset in targetMemberOffsets)
+        foreach (var member in archive.Objects(selected))
         {
-            if (memberOffset + 60 > stream.Length) continue;
-
-            stream.Position = memberOffset;
-            if (ReadFully(stream, headerBuf, 0, 60) < 60) continue;
-
-            string name = Encoding.ASCII.GetString(headerBuf, 0, 16).Trim();
-            string sizeStr = Encoding.ASCII.GetString(headerBuf, 48, 10).Trim();
-            if (!int.TryParse(sizeStr, out int memberSize) || memberSize <= 0) continue;
-
-            long objStart = memberOffset + 60;
-            int bsdNameLen = 0;
-            if (name.StartsWith("#1/") && int.TryParse(name.Substring(3).Trim(), out int nLen) && nLen > 0 && nLen < memberSize)
-            {
-                bsdNameLen = nLen;
-                objStart += bsdNameLen;
-                memberSize -= bsdNameLen;
-            }
-
-            if (objStart + memberSize > stream.Length) continue;
-
-            byte[] objBytes = new byte[memberSize];
-            stream.Position = objStart;
-            if (ReadFully(stream, objBytes, 0, memberSize) < memberSize) continue;
+            if (member.Size < 20) continue;
+            byte[]? objBytes = member.ReadBytes(stream);
+            if (objBytes == null) continue;
 
             List<(string, ArraySegment<byte>)> extractedSymbols;
             try
@@ -196,82 +173,35 @@ public static class ArchiveMetadataExtractor
         return aggregator.BuildAll();
     }
 
-    internal static HashSet<long> FindUniffiMemberOffsets(Stream stream)
+    private static HashSet<long> FindUniffiMemberOffsets(ArchiveReader archive, Stream stream)
     {
         var result = new HashSet<long>();
-        long pos = 8; // skip !<arch>\n
-        byte[] headerBuf = new byte[60];
-
-        while (pos + 60 <= stream.Length)
+        foreach (var member in archive.Members())
         {
-            stream.Position = pos;
-            if (ReadFully(stream, headerBuf, 0, 60) < 60) break;
+            bool first = member.HeaderOffset == ArchiveReader.FirstHeader;
+            bool bsd = member.Name.StartsWith("__.SYMDEF", StringComparison.Ordinal) ||
+                       (first && member.Name.StartsWith("#1/", StringComparison.Ordinal));
+            if (!bsd && member.Name != "/") continue;
 
-            string name = Encoding.ASCII.GetString(headerBuf, 0, 16).Trim();
-            string sizeStr = Encoding.ASCII.GetString(headerBuf, 48, 10).Trim();
-            if (!int.TryParse(sizeStr, out int size)) break;
-
-            long bodyPos = pos + 60;
-            if (bodyPos + size > stream.Length) break;
-
-            if (name == "/")
+            byte[]? data = member.ReadBytes(stream);
+            if (data == null) continue;
+            if (bsd)
             {
-                byte[] linkerData = new byte[size];
-                stream.Position = bodyPos;
-                if (ReadFully(stream, linkerData, 0, size) == size)
-                {
-                    if (pos == 8)
-                    {
-                        // 1st Linker member: big-endian
-                        ParseFirstLinkerMember(linkerData, 0, size, result);
-                    }
-                    else
-                    {
-                        // 2nd Linker member: little-endian
-                        ParseSecondLinkerMember(linkerData, 0, size, result);
-                        if (result.Count > 0)
-                        {
-                            return result;
-                        }
-                    }
-                }
+                ParseBsdLinkerMember(data, 0, data.Length, result);
             }
-            else if (name.StartsWith("__.SYMDEF") || (name.StartsWith("#1/") && pos == 8))
+            else if (first)
             {
-                byte[] linkerData = new byte[size];
-                stream.Position = bodyPos;
-                if (ReadFully(stream, linkerData, 0, size) == size)
-                {
-                    int bsdNameLen = 0;
-                    if (name.StartsWith("#1/") && int.TryParse(name.Substring(3).Trim(), out int nLen) && nLen > 0 && nLen < size)
-                    {
-                        bsdNameLen = nLen;
-                    }
-                    ParseBsdLinkerMember(linkerData, bsdNameLen, size - bsdNameLen, result);
-                    if (result.Count > 0)
-                    {
-                        return result;
-                    }
-                }
+                ParseFirstLinkerMember(data, 0, data.Length, result);
+                continue; // The second linker member may name additional objects.
             }
-
-            pos = bodyPos + size;
-            if (pos % 2 != 0) pos++;
+            else
+            {
+                ParseSecondLinkerMember(data, 0, data.Length, result);
+            }
+            if (result.Count > 0) break;
         }
 
         return result;
-    }
-
-    internal static HashSet<uint> FindUniffiMemberOffsets(byte[] archive)
-    {
-        using var ms = new MemoryStream(archive, false);
-        var longOffsets = FindUniffiMemberOffsets(ms);
-        var res = new HashSet<uint>();
-        foreach (var o in longOffsets)
-        {
-            res.Add((uint)o);
-        }
-        return res;
     }
 
     private static void ParseFirstLinkerMember(byte[] archive, int bodyPos, int size, HashSet<long> result)
@@ -449,55 +379,6 @@ public static class ArchiveMetadataExtractor
                 }
             }
         }
-    }
-
-    internal static List<long> GetAllMemberOffsets(Stream stream)
-    {
-        var offsets = new List<long>();
-        long pos = 8;
-        byte[] headerBuf = new byte[60];
-        while (pos + 60 <= stream.Length)
-        {
-            stream.Position = pos;
-            if (ReadFully(stream, headerBuf, 0, 60) < 60) break;
-
-            string name = Encoding.ASCII.GetString(headerBuf, 0, 16).Trim();
-            string sizeStr = Encoding.ASCII.GetString(headerBuf, 48, 10).Trim();
-            if (!int.TryParse(sizeStr, out int size)) break;
-
-            if (name != "/" && name != "//" && !name.StartsWith("__.SYMDEF"))
-            {
-                offsets.Add(pos);
-            }
-
-            pos += 60 + size;
-            if (pos % 2 != 0) pos++;
-        }
-        return offsets;
-    }
-
-    internal static List<uint> GetAllMemberOffsets(byte[] archive)
-    {
-        using var ms = new MemoryStream(archive, false);
-        var longOffsets = GetAllMemberOffsets(ms);
-        var res = new List<uint>();
-        foreach (var o in longOffsets)
-        {
-            res.Add((uint)o);
-        }
-        return res;
-    }
-
-    private static int ReadFully(Stream stream, byte[] buffer, int offset, int count)
-    {
-        int totalRead = 0;
-        while (totalRead < count)
-        {
-            int bytesRead = stream.Read(buffer, offset + totalRead, count - totalRead);
-            if (bytesRead <= 0) break;
-            totalRead += bytesRead;
-        }
-        return totalRead;
     }
 
     internal static List<(string Name, ArraySegment<byte> Data)> ExtractFromObject(byte[] objBytes)

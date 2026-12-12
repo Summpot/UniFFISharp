@@ -393,29 +393,13 @@ public static class BoltFfiMetadataExtractor
     private static List<byte[]> ExtractSectionsFromArchive(Stream stream)
     {
         var list = new List<byte[]>();
-        var memberOffsets = ArchiveMetadataExtractor.GetAllMemberOffsets(stream);
+        var archive = new ArchiveReader(stream);
         byte[] headerBuf = new byte[64];
 
-        foreach (long memberOffset in memberOffsets)
+        foreach (var member in archive.Objects())
         {
-            if (memberOffset + 60 > stream.Length) continue;
-            stream.Position = memberOffset;
-            if (!ReadExactly(stream, headerBuf, 0, 60)) continue;
-
-            string name = Encoding.ASCII.GetString(headerBuf, 0, 16).Trim();
-            string sizeStr = Encoding.ASCII.GetString(headerBuf, 48, 10).Trim();
-            if (!int.TryParse(sizeStr, out int memberSize) || memberSize <= 0) continue;
-
-            long objStart = memberOffset + 60;
-            if (name.StartsWith("#1/") && int.TryParse(name.Substring(3).Trim(), out int nLen) && nLen > 0 && nLen < memberSize)
-            {
-                objStart += nLen;
-                memberSize -= nLen;
-            }
-
-            if (memberSize < 20 || objStart + memberSize > stream.Length) continue;
-
-            byte[]? secData = TryExtractSectionStreaming(stream, objStart, memberSize, headerBuf);
+            if (member.Size < 20) continue;
+            byte[]? secData = TryExtractSectionStreaming(stream, member.Offset, member.Size, headerBuf);
             if (secData != null && secData.Length >= RecordHeaderSize)
             {
                 list.Add(secData);
@@ -429,7 +413,7 @@ public static class BoltFfiMetadataExtractor
     {
         int prefixLen = Math.Min(64, memberSize);
         stream.Position = objStart;
-        if (!ReadExactly(stream, prefix, 0, prefixLen)) return null;
+        if (!ArchiveReader.ReadExactly(stream, prefix, prefixLen)) return null;
 
         // ELF64 little-endian fast path
         if (prefixLen >= 64 && prefix[0] == 0x7F && prefix[1] == (byte)'E' && prefix[2] == (byte)'L' && prefix[3] == (byte)'F')
@@ -470,7 +454,7 @@ public static class BoltFfiMetadataExtractor
     {
         byte[] objBytes = new byte[memberSize];
         stream.Position = objStart;
-        if (!ReadExactly(stream, objBytes, 0, memberSize)) return null;
+        if (!ArchiveReader.ReadExactly(stream, objBytes, memberSize)) return null;
         return ExtractSectionFromAny(objBytes);
     }
 
@@ -487,7 +471,7 @@ public static class BoltFfiMetadataExtractor
 
         byte[] secHeaders = new byte[secHeadersBytesLen];
         stream.Position = objStart + secHeadersStart;
-        if (!ReadExactly(stream, secHeaders, 0, secHeadersBytesLen)) return null;
+        if (!ArchiveReader.ReadExactly(stream, secHeaders, secHeadersBytesLen)) return null;
 
         long strTableOffsetLong = (long)symTableOffset + (long)numSyms * 18L;
         byte[]? longNameBuf = null;
@@ -510,7 +494,7 @@ public static class BoltFfiMetadataExtractor
                     longNameBuf ??= new byte[16];
                     int toRead = (int)Math.Min(16L, memberSize - (strTableOffsetLong + strOffset));
                     stream.Position = objStart + strTableOffsetLong + strOffset;
-                    if (ReadExactly(stream, longNameBuf, 0, toRead))
+                    if (ArchiveReader.ReadExactly(stream, longNameBuf, toRead))
                     {
                         int nullPos = Array.IndexOf(longNameBuf, (byte)0, 0, toRead);
                         int nameLen = nullPos >= 0 ? nullPos : toRead;
@@ -527,7 +511,7 @@ public static class BoltFfiMetadataExtractor
             {
                 byte[] slice = new byte[rawDataSize];
                 stream.Position = objStart + rawDataPtr;
-                if (!ReadExactly(stream, slice, 0, (int)rawDataSize)) return null;
+                if (!ArchiveReader.ReadExactly(stream, slice, (int)rawDataSize)) return null;
                 return slice;
             }
         }
@@ -550,7 +534,7 @@ public static class BoltFfiMetadataExtractor
         int shTableSize = shnum * shentsize;
         byte[] shTable = new byte[shTableSize];
         stream.Position = objStart + (long)shoff;
-        if (!ReadExactly(stream, shTable, 0, shTableSize)) return null;
+        if (!ArchiveReader.ReadExactly(stream, shTable, shTableSize)) return null;
 
         int strSecPos = shstrndx * shentsize;
         ulong strSecOffset = BinaryPrimitives.ReadUInt64LittleEndian(shTable.AsSpan(strSecPos + 24, 8));
@@ -559,7 +543,7 @@ public static class BoltFfiMetadataExtractor
 
         byte[] strTab = new byte[(int)strSecSize];
         stream.Position = objStart + (long)strSecOffset;
-        if (!ReadExactly(stream, strTab, 0, (int)strSecSize)) return null;
+        if (!ArchiveReader.ReadExactly(stream, strTab, (int)strSecSize)) return null;
 
         for (int i = 0; i < shnum; i++)
         {
@@ -575,7 +559,7 @@ public static class BoltFfiMetadataExtractor
             {
                 byte[] slice = new byte[(int)size];
                 stream.Position = objStart + (long)offset;
-                if (!ReadExactly(stream, slice, 0, (int)size)) return null;
+                if (!ArchiveReader.ReadExactly(stream, slice, (int)size)) return null;
                 return slice;
             }
         }
@@ -591,7 +575,7 @@ public static class BoltFfiMetadataExtractor
 
         byte[] cmds = new byte[sizeofcmds];
         stream.Position = objStart + 32;
-        if (!ReadExactly(stream, cmds, 0, (int)sizeofcmds)) return null;
+        if (!ArchiveReader.ReadExactly(stream, cmds, (int)sizeofcmds)) return null;
 
         int cmdOffset = 0;
         for (uint i = 0; i < ncmds && cmdOffset + 8 <= cmds.Length; i++)
@@ -618,7 +602,7 @@ public static class BoltFfiMetadataExtractor
                             {
                                 byte[] slice = new byte[(int)size];
                                 stream.Position = objStart + offset;
-                                if (!ReadExactly(stream, slice, 0, (int)size)) return null;
+                                if (!ArchiveReader.ReadExactly(stream, slice, (int)size)) return null;
                                 return slice;
                             }
                         }
@@ -643,18 +627,6 @@ public static class BoltFfiMetadataExtractor
         (data[offset + 5] | 0x20) == 'f' &&
         (data[offset + 6] | 0x20) == 'f' &&
         (data[offset + 7] | 0x20) == 'i';
-
-    private static bool ReadExactly(Stream stream, byte[] buffer, int offset, int count)
-    {
-        int totalRead = 0;
-        while (totalRead < count)
-        {
-            int n = stream.Read(buffer, offset + totalRead, count - totalRead);
-            if (n == 0) return false;
-            totalRead += n;
-        }
-        return true;
-    }
 
     private static byte[] ExtractFromFatBinary(byte[] data)
     {
