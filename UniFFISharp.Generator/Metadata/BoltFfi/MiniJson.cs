@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace UniFFISharp.Generator.Metadata.BoltFfi;
@@ -32,9 +33,7 @@ public abstract class JsonNode
     public static JsonNode Parse(string json)
     {
         int index = 0;
-        SkipWhitespace(json, ref index);
-        var result = ParseValue(json, ref index);
-        return result;
+        return ParseValue(json, ref index);
     }
 
     private static JsonNode ParseValue(string json, ref int index)
@@ -43,8 +42,13 @@ public abstract class JsonNode
         if (index >= json.Length) return JsonNull.Instance;
 
         char c = json[index];
-        if (c == '{') return ParseObject(json, ref index);
-        if (c == '[') return ParseArray(json, ref index);
+        if (c is '{' or '[')
+        {
+            // The analyzer runs inside the compiler. Let the envelope reader skip a
+            // record before deeply nested JSON can exhaust the host thread's stack.
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            return c == '{' ? ParseObject(json, ref index) : ParseArray(json, ref index);
+        }
         if (c == '"') return new JsonString(ParseString(json, ref index));
         if (c == 't' || c == 'f') return ParseBool(json, ref index);
         if (c == 'n') return ParseNull(json, ref index);

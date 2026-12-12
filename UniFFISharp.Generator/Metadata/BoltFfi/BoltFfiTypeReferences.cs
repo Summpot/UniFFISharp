@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace UniFFISharp.Generator.Metadata.BoltFfi;
 
@@ -103,6 +104,8 @@ internal sealed class BoltFfiTypeReferences
             }
         }
 
+        if (type.InnerType == null && type.KeyType == null && type.ValueType == null) return;
+        RuntimeHelpers.EnsureSufficientExecutionStack();
         ResolveType(type.InnerType);
         ResolveType(type.KeyType);
         ResolveType(type.ValueType);

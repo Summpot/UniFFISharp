@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace UniFFISharp.Generator.Metadata.BoltFfi;
 
 public enum BoltFfiTypeKind
@@ -64,6 +66,7 @@ public sealed class BoltFfiType
         if (node["Enum"] is { } en) return Named(BoltFfiTypeKind.Enum, en);
         if (node["Class"] is { } cls) return Named(BoltFfiTypeKind.Class, cls);
         if (node["Callback"] is { } callback) return Named(BoltFfiTypeKind.Callback, callback);
+        RuntimeHelpers.EnsureSufficientExecutionStack();
         if ((node["Option"] ?? node["Optional"]) is { } option) return Option(FromJson(option));
         if ((node["Vec"] ?? node["Sequence"]) is { } seq) return Sequence(FromJson(seq));
         if (node["Map"] is { } map)

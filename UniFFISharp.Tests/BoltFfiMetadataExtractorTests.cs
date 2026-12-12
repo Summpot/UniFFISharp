@@ -132,6 +132,19 @@ public class BoltFfiMetadataExtractorTests
     }
 
     [Fact]
+    public void NestedExtensionDataDoesNotUseTheUniFfiTypeDepthLimit()
+    {
+        const int depth = 160;
+        var json = """{"magic":"boltffi.bindings","extension":""" +
+            new string('[', depth) + "123" + new string(']', depth) + "}";
+        var result = BoltFfiMetadataEnvelope.Parse(json);
+        Assert.Equal(json, result?.RawJson);
+        var nested = JsonNode.Parse(json)["extension"];
+        for (int i = 0; i < depth; i++) nested = nested?[0];
+        Assert.Equal(123, nested?.AsInt64());
+    }
+
+    [Fact]
     public void BoltFfiMetadataExtractor_DecodesFramedSectionBytes()
     {
         string sampleJson = @"
