@@ -19,27 +19,9 @@ public class BoltFfiCallbackLifetimeTests
         };
         var native = new BoltFfiNativeBindings { Decls = { new() { Kind = BoltFfiDeclKind.Callback, Callback = callback } } };
         var source = BoltFfiCodeGenerator.Generate(new() { Bindings = new() { Native = native } }, "demo.dll", "Demo");
-        var assembly = GeneratedBindings.Compile(source, """
+        var assembly = GeneratedBindings.Compile(source, VTableAllocations.Source, """
             using System;
-            using Interop = System.Runtime.InteropServices.Marshal;
-
             namespace Demo;
-
-            internal static class Marshal
-            {
-                public static int Outstanding;
-                public static nint AllocHGlobal(int size)
-                {
-                    var p = Interop.AllocHGlobal(size);
-                    Outstanding++;
-                    return p;
-                }
-                public static void FreeHGlobal(nint pointer)
-                {
-                    Interop.FreeHGlobal(pointer);
-                    Outstanding--;
-                }
-            }
 
             public sealed class Sink : ISink
             {
@@ -64,8 +46,7 @@ public class BoltFfiCallbackLifetimeTests
         var failure = Assert.Throws<TargetInvocationException>(() => method.Invoke(null, null));
         var init = Assert.IsType<TypeInitializationException>(failure.InnerException);
         Assert.IsType<EntryPointNotFoundException>(init.InnerException);
-        var tracker = assembly.GetType("Demo.Marshal", true)!.GetField("Outstanding")!;
-        Assert.Equal(0, tracker.GetValue(null));
+        Assert.Equal(0, VTableAllocations.Outstanding(assembly));
     }
 
     [Fact]

@@ -34,8 +34,8 @@ public static partial class CodeGenerator
         Import(cb, init, "void", "IntPtr vtable");
         foreach (var slot in slots) slot.EmitResultStruct(cb);
 
-        // VTable pointer storage
-        cb.AppendLine($"private static IntPtr _vtableAlloc_{cbiName} = IntPtr.Zero;");
+        // Both library and converter initialization request registration.
+        cb.AppendLine($"private static int _registrationAttempted_{cbiName};");
         cb.AppendLine();
 
         // Free and Clone callbacks
@@ -63,10 +63,11 @@ public static partial class CodeGenerator
         // Registration method
         using (cb.Block($"public static unsafe void RegisterCallback_{cbiName}()"))
         {
-            using (cb.Block($"if (_vtableAlloc_{cbiName} != IntPtr.Zero)"))
+            using (cb.Block($"if (Interlocked.Exchange(ref _registrationAttempted_{cbiName}, 1) != 0)"))
             {
                 cb.AppendLine("return;");
             }
+            cb.AppendLine("IntPtr unpublished = IntPtr.Zero;");
             using (cb.Block("try"))
             {
                 using (cb.Block($"var vtable = new UniFfiVTable{cbiName}", ";"))
@@ -77,14 +78,17 @@ public static partial class CodeGenerator
                         cb.AppendLine($"{slot.Field} = &{slot.Implementation},");
                 }
 
-                cb.AppendLine($"_vtableAlloc_{cbiName} = Marshal.AllocHGlobal(sizeof(UniFfiVTable{cbiName}));");
-                cb.AppendLine($"*(UniFfiVTable{cbiName}*)_vtableAlloc_{cbiName} = vtable;");
-                cb.AppendLine($"{init}(_vtableAlloc_{cbiName});");
+                cb.AppendLine($"unpublished = Marshal.AllocHGlobal(sizeof(UniFfiVTable{cbiName}));");
+                cb.AppendLine($"*(UniFfiVTable{cbiName}*)unpublished = vtable;");
+                cb.AppendLine($"{init}(unpublished);");
+                cb.AppendLine("unpublished = IntPtr.Zero;");
             }
             using (cb.Block("catch (EntryPointNotFoundException)"))
             {
                 cb.AppendLine($"// Callback interface {cbiName} init symbol omitted; ignored.");
             }
+            using (cb.Block("finally"))
+                cb.AppendLine("if (unpublished != IntPtr.Zero) Marshal.FreeHGlobal(unpublished);");
         }
         cb.AppendLine();
     }
