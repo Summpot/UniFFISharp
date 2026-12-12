@@ -93,6 +93,39 @@ public class ComplexReturnArbitrationTests
     }
 
     [Fact]
+    public void OnlyTheFirstMatchingTopLevelDefinitionCanEstablishDirectLayout()
+    {
+        var (record, _) = RecordShape("record", direct: true);
+        var uni = new FnMetadata { ReturnType = record };
+        var component = new ComponentInterface();
+
+        // No declaration is available, so no evidence of a costly decoder.
+        Assert.Equal(InteropEngine.BoltFFI, Predict());
+        var first = new RecordMetadata { Name = "ENTITY" };
+        component.Records.Add(first);
+        component.Records.Add(new RecordMetadata { Name = "Entity" });
+        Assert.Equal(InteropEngine.UniFFI, Predict());
+        first.Fields.Add(new() { Type = new() { Kind = TypeKind.Boolean } });
+        Assert.Equal(InteropEngine.BoltFFI, Predict());
+
+        // Nested records in UniFFI-only metadata still use the return decoder rule.
+        uni.ReturnType = new()
+        {
+            Kind = TypeKind.Map,
+            KeyType = new() { Kind = TypeKind.Int32 },
+            ValueType = new() { Kind = TypeKind.Option, InnerType = record }
+        };
+        Assert.Equal(InteropEngine.UniFFI, Predict());
+
+        // A paired BoltFFI collection carries an explicit layout for its own records.
+        var (_, direct) = RecordShape("map-value", direct: true);
+        var bolt = new BoltFfiFunctionDecl { ReturnType = direct };
+        Assert.Equal(InteropEngine.BoltFFI, InteropArbitrator.PredictOptimalEngine(uni, bolt, component).Optimal);
+
+        InteropEngine Predict() => InteropArbitrator.PredictOptimalEngine(uni, null, component).Optimal;
+    }
+
+    [Fact]
     public void EncodedRecordRoundtrip_PrefersReturnDecoder()
     {
         var (uniffiType, boltType) = RecordShape("sequence", direct: false);

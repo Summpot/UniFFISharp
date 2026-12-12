@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using UniFFISharp.Generator.Metadata;
 using UniFFISharp.Generator.Metadata.BoltFfi;
 
@@ -192,66 +191,54 @@ public static class InteropArbitrator
         return (InteropEngine.BoltFFI, "direct wire ABI");
     }
 
-    private static bool ContainsEncodedRecordReturn(FnMetadata? uniffiFn, BoltFfiFunctionDecl? boltFn, ComponentInterface? ci = null)
+    private static bool ContainsEncodedRecordReturn(
+        FnMetadata? uniffiFn, BoltFfiFunctionDecl? boltFn, ComponentInterface? ci)
     {
-        if (boltFn != null)
+        // BoltFFI carries an explicit layout even for nested records.
+        if (boltFn != null) return ContainsEncodedRecord(boltFn.ReturnType);
+        if (uniffiFn?.ReturnType is not { } result) return false;
+
+        // For UniFFI alone, a wrapped record always needs the decoder. Only a
+        // top-level record uses the fields of the first matching definition.
+        if (result.Kind != TypeKind.Record) return ContainsRecord(result);
+        if (ci == null) return false;
+        foreach (var record in ci.Records)
         {
-            return ContainsEncodedRecord(boltFn.ReturnType);
-        }
-        if (uniffiFn?.ReturnType != null)
-        {
-            if (uniffiFn.ReturnType.Kind == TypeKind.Record)
-            {
-                if (ci != null)
-                {
-                    var rec = ci.Records.FirstOrDefault(r => string.Equals(r.Name, uniffiFn.ReturnType.Name, StringComparison.OrdinalIgnoreCase));
-                    if (rec != null)
-                    {
-                        bool isDirect = rec.Fields.Count > 0 && rec.Fields.All(f => NumericBinding.IsScalar(f.Type.Kind));
-                        return !isDirect;
-                    }
-                }
-            }
-            return ContainsUniFFICollectionOfRecords(uniffiFn.ReturnType);
+            if (!string.Equals(record.Name, result.Name, StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (var field in record.Fields)
+                if (!NumericBinding.IsScalar(field.Type.Kind)) return true;
+            return record.Fields.Count == 0;
         }
         return false;
     }
 
-    private static bool ContainsUniFFICollectionOfRecords(UniFFIType type)
+    private static bool ContainsRecord(UniFFIType? type) => type?.Kind switch
     {
-        return type.Kind switch
-        {
-            TypeKind.Option or TypeKind.Sequence or TypeKind.Set =>
-                type.InnerType != null && (type.InnerType.Kind == TypeKind.Record || ContainsUniFFICollectionOfRecords(type.InnerType)),
-            TypeKind.Map =>
-                (type.KeyType != null && (type.KeyType.Kind == TypeKind.Record || ContainsUniFFICollectionOfRecords(type.KeyType))) ||
-                (type.ValueType != null && (type.ValueType.Kind == TypeKind.Record || ContainsUniFFICollectionOfRecords(type.ValueType))),
-            _ => false
-        };
-    }
+        TypeKind.Record => true,
+        TypeKind.Option or TypeKind.Sequence or TypeKind.Set => ContainsRecord(type.InnerType),
+        TypeKind.Map => ContainsRecord(type.KeyType) || ContainsRecord(type.ValueType),
+        _ => false
+    };
 
-    private static bool ContainsEncodedRecord(BoltFfiType type)
+    private static bool ContainsEncodedRecord(BoltFfiType type) => type.Kind switch
     {
-        return type.Kind switch
-        {
-            BoltFfiTypeKind.Record => !type.IsDirectRecord,
-            BoltFfiTypeKind.Option or BoltFfiTypeKind.Sequence or BoltFfiTypeKind.Set =>
-                type.InnerType != null && ContainsEncodedRecord(type.InnerType),
-            BoltFfiTypeKind.Map =>
-                (type.KeyType != null && ContainsEncodedRecord(type.KeyType)) ||
-                (type.ValueType != null && ContainsEncodedRecord(type.ValueType)),
-            _ => false
-        };
-    }
+        BoltFfiTypeKind.Record => !type.IsDirectRecord,
+        BoltFfiTypeKind.Option or BoltFfiTypeKind.Sequence or BoltFfiTypeKind.Set =>
+            type.InnerType != null && ContainsEncodedRecord(type.InnerType),
+        BoltFfiTypeKind.Map =>
+            (type.KeyType != null && ContainsEncodedRecord(type.KeyType)) ||
+            (type.ValueType != null && ContainsEncodedRecord(type.ValueType)),
+        _ => false
+    };
 
     /// <summary>
     /// Checks whether a UniFFI function signature can hypothetically be bound by BoltFFI.
     /// </summary>
     public static bool CanHypotheticallyBindBoltFfi(FnMetadata fn)
     {
-        if (fn.Inputs.Any(p => !IsTypeSupportedByBoltFfi(p.Type))) return false;
-        if (!IsTypeSupportedByBoltFfi(fn.ReturnType, allowVoid: true)) return false;
-        return true;
+        foreach (var input in fn.Inputs)
+            if (!IsTypeSupportedByBoltFfi(input.Type)) return false;
+        return IsTypeSupportedByBoltFfi(fn.ReturnType, allowVoid: true);
     }
 
     private static bool IsTypeSupportedByBoltFfi(UniFFIType? type, bool allowVoid = false)
