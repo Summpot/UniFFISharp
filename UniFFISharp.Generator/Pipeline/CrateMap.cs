@@ -77,7 +77,7 @@ internal sealed class CrateMap
     {
         string current = BindingNames.UnqualifyNamespace(target);
         return crateNamespaces.Values.Select(ns => ns.Emitted).Where(ns => !string.IsNullOrWhiteSpace(ns))
-            .Where(ns => !string.Equals(ns, current, StringComparison.OrdinalIgnoreCase)).Distinct();
+            .Where(ns => ns != current).Distinct();
     }
 
     internal IReadOnlyDictionary<string, string> TypeNamespaces(string target, IReadOnlyList<BoltFfiDecl> declarations)

@@ -67,6 +67,18 @@ public static partial class CodeGenerator
         cb.AppendLine($"namespace {ns};");
         cb.AppendLine();
         cb.AppendLine($"using _UniFFILib = _UniFFILib_{crateNorm};");
+        // The configured namespaces can match while the two declarations
+        // differ in spelling. Only records and enums keep local converters
+        // when their declarations are suppressed.
+        if (options.SuppressedTypeNamespace is { Length: > 0 } provider && provider != ns)
+        {
+            foreach (var raw in ci.Records.Select(r => r.Name).Concat(ci.Enums.Where(e => !e.IsError).Select(e => e.Name)))
+            {
+                string name = TypeHelper.ToPascalCase(raw);
+                if (IsTypeSuppressed(options, raw, name))
+                    cb.AppendLine($"using {name} = global::{provider}.{name};");
+            }
+        }
         cb.AppendLine();
 
         // 1. Enums (Native unions first to keep offset minimal for partial union definitions)

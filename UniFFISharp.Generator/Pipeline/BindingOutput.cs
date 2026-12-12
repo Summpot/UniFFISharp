@@ -81,6 +81,7 @@ internal sealed class BindingOutput
                 {
                     var uni = options.Clone();
                     uni.SuppressTypeDefinitions = suppress;
+                    uni.SuppressedTypeNamespace = target;
                     (uni.MethodConfigs, configs) = methods.ForSharedNamespace(crate, ns, component, declarations);
                     paired[crate] = uni;
                 }

@@ -44,6 +44,7 @@ public class CodeGeneratorOptions
     /// (e.g. because they are provided by BoltFFI), while still generating converters.
     /// </summary>
     public System.Collections.Generic.HashSet<string>? SuppressTypeDefinitions { get; set; }
+    internal string? SuppressedTypeNamespace { get; set; }
 
     /// <summary>
     /// Optional resolved namespace override used during emission without mutating cached ComponentInterface metadata.
@@ -64,6 +65,7 @@ public class CodeGeneratorOptions
             UseNativeUnions = this.UseNativeUnions,
             MethodConfigs = this.MethodConfigs != null ? new System.Collections.Generic.Dictionary<string, Arbitration.MethodEmissionConfig>(this.MethodConfigs, System.StringComparer.OrdinalIgnoreCase) : null,
             SuppressTypeDefinitions = this.SuppressTypeDefinitions != null ? new System.Collections.Generic.HashSet<string>(this.SuppressTypeDefinitions, System.StringComparer.OrdinalIgnoreCase) : null,
+            SuppressedTypeNamespace = this.SuppressedTypeNamespace,
             ResolvedNamespace = this.ResolvedNamespace,
             SkipChecksums = this.SkipChecksums
         };

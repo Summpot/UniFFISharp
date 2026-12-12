@@ -122,6 +122,29 @@ public class BindingOutputTests
         GeneratedBindings.Compile(Uni, Bolt);
     }
 
+    [Theory]
+    [InlineData("my_sdk", "MySdk", "Auto")]
+    [InlineData("my_sdk", "MySdk", "PreferUniFFI")]
+    [InlineData("geometry", "Geometry", "PreferBoltFFI")]
+    [InlineData("geometry", "Geometry", "PreferUniFFI")]
+    [InlineData("Geometry", "Geometry", "Auto")]
+    public void PairedNamespacesKeepTheExistingTypeOwnerAndPublicMethodLocations(
+        string configured, string declared, string preference)
+    {
+        var point = new UniFFIType { Kind = TypeKind.Record, Name = "Point" };
+        component.Functions.Add(new FnMetadata { Name = "origin", ReturnType = point });
+        Emit(preference, root: configured);
+        Assert.Contains($"namespace {declared};", Uni);
+        Assert.Contains($"namespace {configured}", Bolt);
+        var assembly = GeneratedBindings.Compile(Uni, Bolt);
+        string owner = preference == "PreferUniFFI" ? declared : configured;
+        var type = assembly.GetType($"{owner}.Point", true);
+        var uniMethods = assembly.GetType($"{declared}.GeometryCoreMethods", true)!;
+        var boltMethods = assembly.GetType($"{configured}.GeometryCoreMethods", true)!;
+        Assert.Equal(type, uniMethods.GetMethod("Origin")!.ReturnType);
+        Assert.Equal(type, boltMethods.GetMethod("CreatePoint")!.ReturnType);
+    }
+
     [Fact]
     public void RedirectedBoltImportsTheNamespaceDeclaredByUniFfi()
     {
@@ -160,8 +183,7 @@ public class BindingOutputTests
         GeneratedBindings.Compile(Uni, Bolt);
     }
 
-    [Fact]
-    public void TaggedEnumKeepsBoltDeclarationAndUniConverter()
+    private void AddTaggedShape()
     {
         AddShape();
         component.Enums[0].Variants[0].Fields.Add(new FieldMetadata
@@ -174,6 +196,25 @@ public class BindingOutputTests
         {
             Name = "radius", Type = BoltFfiType.Primitive(BoltFfiTypeKind.Float64)
         });
+    }
+
+    [Fact]
+    public void OnlySharedDataTypesAreImportedByTheUniFfiConverters()
+    {
+        AddTaggedShape();
+        Emit("PreferBoltFFI", root: "my_sdk");
+        var assembly = GeneratedBindings.Compile(Uni, Bolt, "namespace my_sdk; public sealed class RustBuffer { }");
+        foreach (string name in new[] { "Point", "ShapeKind" })
+        {
+            var converter = assembly.GetType($"MySdk.FfiConverterType{name}", true)!;
+            Assert.Equal(assembly.GetType($"my_sdk.{name}", true), Assert.Single(converter.BaseType!.GenericTypeArguments));
+        }
+    }
+
+    [Fact]
+    public void TaggedEnumKeepsBoltDeclarationAndUniConverter()
+    {
+        AddTaggedShape();
         Emit("PreferBoltFFI");
         Assert.Contains("public abstract partial record ShapeKind", Bolt);
         Assert.DoesNotContain("public abstract partial record ShapeKind", Uni);
