@@ -64,4 +64,24 @@ public class BoltFfiResultTests
                 Assert.Empty(outputs);
         }
     }
+
+    [Theory]
+    [InlineData("Synchronous")]
+    [InlineData("Async")]
+    public void RecordErrorsDecodeAsValuesAndCompileAsManagedExceptions(string execution)
+    {
+        var library = BoltFfiMetadataEnvelope.Parse($$"""
+            {"magic":"boltffi.bindings","bindings":{"Native":{"decls":[
+              {"Record":{"Encoded":{"id":0,"name":"fault","fields":[
+                {"key":"code","ty":"I32"},{"key":"reason","ty":"String"}
+              ]} } },
+              {"Function":{"name":"check","symbol":"check","callable":{"execution":"{{execution}}",
+                "returns":{"plan":{"DirectViaOutPointer":{"ty":"I32"} } },
+                "error":{"EncodedViaReturnSlot":{"ty":{"Record":0} } } } } }
+            ]} } }
+            """);
+        string source = BoltFfiCodeGenerator.Generate(library!, "results.dll", "Demo");
+        Assert.Contains("global::Demo.Fault.Decode(ref", source);
+        GeneratedBindings.Compile(source);
+    }
 }

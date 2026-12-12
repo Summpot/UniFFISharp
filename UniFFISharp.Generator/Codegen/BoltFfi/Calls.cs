@@ -121,6 +121,25 @@ internal sealed partial class BoltFfiEmitter
         sb.AppendLine($"{indent}try {{ {decode} }} finally {{ {guard}NativeMethods.boltffi_free_buf({value}); }}");
     }
 
+    private void EmitManagedError(StringBuilder sb, BoltFfiType? error, string indent, bool isAsync)
+    {
+        if (error == null || string.IsNullOrEmpty(error.CustomTypeName))
+        {
+            if (!isAsync) sb.AppendLine($"{indent}string errMsg = errBuf.ReadString();");
+            string message = isAsync ? "errBuf.ReadString()" : "errMsg";
+            sb.AppendLine($"{indent}throw new UniFFISharp.Exceptions.UniffiException({message});");
+            return;
+        }
+
+        // Error enums derive from Exception. A record is a value type, so test
+        // its boxed value before using the same fallback as a custom payload.
+        string localType = error.Kind == BoltFfiTypeKind.Enum ? "var" : "object?";
+        sb.AppendLine($"{indent}var errReader = new WireReader(errBuf);");
+        sb.AppendLine($"{indent}{localType} errObj = {QualifyType(error)}.Decode(ref errReader);");
+        sb.AppendLine($"{indent}if (errObj is global::System.Exception ex) throw ex;");
+        sb.AppendLine($"{indent}throw new UniFFISharp.Exceptions.UniffiException(errObj?.ToString() ?? \"BoltFFI Error\");");
+    }
+
     private void EmitSyncError(StringBuilder sb, BoltFfiType? error, string indent, string call)
     {
         sb.AppendLine($"{indent}var errBuf = {call};");
@@ -128,18 +147,7 @@ internal sealed partial class BoltFfiEmitter
         sb.AppendLine($"{indent}{{");
         sb.AppendLine($"{indent}    try");
         sb.AppendLine($"{indent}    {{");
-        if (error != null && (error.Kind is BoltFfiTypeKind.Enum or BoltFfiTypeKind.Record || !string.IsNullOrEmpty(error.CustomTypeName)))
-        {
-            sb.AppendLine($"{indent}        var errReader = new WireReader(errBuf);");
-            sb.AppendLine($"{indent}        var errObj = {QualifyType(error)}.Decode(ref errReader);");
-            sb.AppendLine($"{indent}        if (errObj is global::System.Exception ex) throw ex;");
-            sb.AppendLine($"{indent}        throw new UniFFISharp.Exceptions.UniffiException(errObj?.ToString() ?? \"BoltFFI Error\");");
-        }
-        else
-        {
-            sb.AppendLine($"{indent}        string errMsg = errBuf.ReadString();");
-            sb.AppendLine($"{indent}        throw new UniFFISharp.Exceptions.UniffiException(errMsg);");
-        }
+        EmitManagedError(sb, error, indent + "        ", isAsync: false);
         sb.AppendLine($"{indent}    }}");
         sb.AppendLine($"{indent}    finally");
         sb.AppendLine($"{indent}    {{");
@@ -168,12 +176,7 @@ internal sealed partial class BoltFfiEmitter
             sb.AppendLine($"{indent}            BoltFfiAsync.ThrowIfStatus(status, cancellationToken);");
             sb.AppendLine($"{indent}            if (errBuf.ptr != 0 && errBuf.len > 0)");
             sb.AppendLine($"{indent}            {{");
-            if (func.ErrorType != null && !string.IsNullOrEmpty(func.ErrorType.CustomTypeName))
-            {
-                sb.AppendLine($"{indent}                var errorReader = new WireReader(errBuf);");
-                sb.AppendLine($"{indent}                throw {QualifyType(func.ErrorType)}.Decode(ref errorReader);");
-            }
-            else sb.AppendLine($"{indent}                throw new UniFFISharp.Exceptions.UniffiException(errBuf.ReadString());");
+            EmitManagedError(sb, func.ErrorType, indent + "                ", isAsync: true);
             sb.AppendLine($"{indent}            }}");
             sb.AppendLine($"{indent}        }}");
             sb.AppendLine($"{indent}        finally {{ if (errBuf.ptr != 0) NativeMethods.boltffi_free_buf(errBuf); }}");
