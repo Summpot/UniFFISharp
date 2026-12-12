@@ -3,6 +3,8 @@ using System.IO;
 using Microsoft.CodeAnalysis;
 using Xunit;
 using UniFFISharp.Generator;
+using UniFFISharp.Generator.Codegen;
+using UniFFISharp.Generator.Metadata;
 
 namespace UniFFISharp.Tests;
 
@@ -50,6 +52,26 @@ public class NamespaceConfigTests
         Assert.Equal(string.Empty, config.RootNamespace);
         Assert.Equal("MyCrate", config.ResolveNamespace("my_crate", true));
         Assert.Equal("SubCrate", config.ResolveNamespace("sub_crate", false));
+    }
+
+    [Fact]
+    public void GlobalRootAndAbsoluteOverridesKeepOneNamespaceSpelling()
+    {
+        var config = new NamespaceConfig("global::Root.App, child=Ext, alias=GLOBAL::Other, flat=");
+        Assert.Equal("Root.App", config.ResolveNamespace("core", true));
+        Assert.Equal("Root.App.Ext", config.ResolveNamespace("child", false));
+        Assert.Equal("Root.App", config.ResolveNamespace("flat", false));
+        Assert.Equal("Other", config.ResolveNamespace("alias", false));
+        Assert.Equal("Root.App.Unknown", config.ResolveNamespace("unknown", false));
+    }
+
+    [Fact]
+    public void StandaloneUniFfiDeclaresAnUnqualifiedNamespace()
+    {
+        var component = new ComponentInterface { CrateName = "test", Namespace = "global::Root.App" };
+        var source = CodeGenerator.Generate(component, "test.dll");
+        Assert.Contains("namespace Root.App;", source);
+        GeneratedBindings.Compile(source);
     }
 
     [Fact]

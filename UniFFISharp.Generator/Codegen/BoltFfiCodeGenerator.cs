@@ -91,18 +91,13 @@ internal sealed partial class BoltFfiEmitter(
             foreach (var extraNs in additionalUsings)
             {
                 if (!string.IsNullOrWhiteSpace(extraNs))
-                {
-                    string trimmed = extraNs.Trim();
-                    if (trimmed.StartsWith("global::")) trimmed = trimmed.Substring("global::".Length);
-                    sb.AppendLine($"using {trimmed};");
-                }
+                    sb.AppendLine($"using {BindingNames.UnqualifyNamespace(extraNs.Trim())};");
             }
         }
         sb.AppendLine();
 
         // 2. Namespace
-        string ns = string.IsNullOrWhiteSpace(targetNamespace) ? cratePascal : targetNamespace;
-        if (ns.StartsWith("global::")) ns = ns.Substring("global::".Length);
+        string ns = string.IsNullOrWhiteSpace(targetNamespace) ? cratePascal : BindingNames.UnqualifyNamespace(targetNamespace);
         sb.AppendLine($"namespace {ns}");
         sb.AppendLine("{");
 

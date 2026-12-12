@@ -67,9 +67,8 @@ internal sealed class CrateMap
 
     internal IEnumerable<string> Imports(string target)
     {
-        static string Unqualify(string ns) => ns.StartsWith("global::") ? ns.Substring("global::".Length) : ns;
-        string current = Unqualify(target);
-        return crateNamespaces.Values.Where(ns => !string.IsNullOrWhiteSpace(ns)).Select(Unqualify)
+        string current = BindingNames.UnqualifyNamespace(target);
+        return crateNamespaces.Values.Where(ns => !string.IsNullOrWhiteSpace(ns)).Select(BindingNames.UnqualifyNamespace)
             .Where(ns => !string.Equals(ns, current, StringComparison.OrdinalIgnoreCase)).Distinct();
     }
 

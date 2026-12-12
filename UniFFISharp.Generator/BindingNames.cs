@@ -16,6 +16,10 @@ internal static class BindingNames
         return NormalizeCrate(separator < 0 ? path : path.Substring(0, separator));
     }
 
+    // Compare and declare the namespace itself. Qualify references when emitting them.
+    internal static string UnqualifyNamespace(string ns) =>
+        ns.StartsWith("global::", StringComparison.Ordinal) ? ns.Substring("global::".Length) : ns;
+
     internal static string MethodsClass(string pascalCrate) => pascalCrate + "Methods";
 
     internal static string CallbackInterface(string pascalName) => "I" + pascalName.TrimStart('@');

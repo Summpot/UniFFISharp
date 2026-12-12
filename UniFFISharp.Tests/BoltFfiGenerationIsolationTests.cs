@@ -23,6 +23,20 @@ public class BoltFfiGenerationIsolationTests
         return envelope;
     }
 
+    [Theory]
+    [InlineData(null, "Palette")]
+    [InlineData("global::Data", "Data")]
+    public void GlobalQualifierIsEmittedOnceOnlyOnReferences(string? mapped, string expected)
+    {
+        var names = mapped == null ? null : new Dictionary<string, string> { ["Color"] = mapped };
+        string source = BoltFfiCodeGenerator.Generate(ColorLibrary(), "test.dll", "global::Palette",
+            additionalUsings: [" global::Data "], typeToNamespace: names);
+        Assert.Contains("namespace Palette", source);
+        Assert.Contains("using Data;", source);
+        Assert.Contains($"global::{expected}.Color get_color()", source);
+        Assert.DoesNotContain("global::global::", source);
+    }
+
     [Fact]
     public void ReentrantGenerationDuringUsingEnumerationKeepsOuterTypeMappings()
     {

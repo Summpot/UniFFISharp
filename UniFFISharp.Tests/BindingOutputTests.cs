@@ -36,11 +36,11 @@ public class BindingOutputTests
         Variants = { new VariantMetadata { Name = "Circle" }, new VariantMetadata { Name = "Square" } }
     });
 
-    private void Emit(string preference, string redirect = "", bool duplicate = false)
+    private void Emit(string preference, string redirect = "", bool duplicate = false, string root = "Geometry.Core")
     {
         var settings = new GeneratorSettings(new BoltTestLibrary.OptionsProvider(new Dictionary<string, string>
         {
-            ["build_property.UniFFINamespace"] = "Geometry.Core",
+            ["build_property.UniFFINamespace"] = root,
             ["build_property.BoltFFINamespace"] = redirect,
             ["build_property.UniFFIEnginePrefer"] = preference
         }).GlobalOptions);
@@ -104,6 +104,21 @@ public class BindingOutputTests
         Assert.DoesNotContain("second", Bolt);
         Assert.Equal(2, sources.Count);
         Assert.Empty(diagnostics);
+        GeneratedBindings.Compile(Uni, Bolt);
+    }
+
+    [Theory]
+    [InlineData("global::Geometry.Core", "")]
+    [InlineData("Geometry.Core", "global::Geometry.Core")]
+    [InlineData("global::Geometry.Core", "Geometry.Core")]
+    public void GlobalQualifierDoesNotSplitOneManagedNamespace(string root, string redirect)
+    {
+        Emit("PreferBoltFFI", redirect, root: root);
+        Assert.Empty(diagnostics);
+        Assert.Contains("namespace Geometry.Core;", Uni);
+        Assert.Contains("namespace Geometry.Core", Bolt);
+        Assert.DoesNotContain("public partial record struct Point", Uni);
+        Assert.Contains("public partial record struct Point", Bolt);
         GeneratedBindings.Compile(Uni, Bolt);
     }
 

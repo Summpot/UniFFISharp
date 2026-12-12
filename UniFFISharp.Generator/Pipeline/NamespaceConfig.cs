@@ -26,7 +26,7 @@ internal sealed class NamespaceConfig
             {
                 if (string.IsNullOrEmpty(RootNamespace))
                 {
-                    RootNamespace = trimmed;
+                    RootNamespace = BindingNames.UnqualifyNamespace(trimmed).TrimStart();
                 }
             }
             else

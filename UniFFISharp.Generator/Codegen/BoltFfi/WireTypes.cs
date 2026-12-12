@@ -157,21 +157,11 @@ internal sealed partial class BoltFfiEmitter
     private string QualifyType(BoltFfiType ty)
     {
         string typeName = !string.IsNullOrEmpty(ty.CustomTypeName) ? ToPascal(ty.CustomTypeName) : "object";
-        if (typeToNamespace != null)
-        {
-            if (typeToNamespace.TryGetValue(typeName, out var ns) ||
-                (!string.IsNullOrEmpty(ty.CustomTypeName) && typeToNamespace.TryGetValue(ty.CustomTypeName, out ns)))
-            {
-                if (ns.StartsWith("global::")) ns = ns.Substring("global::".Length);
-                return $"global::{ns}.{typeName}";
-            }
-        }
+        if (typeToNamespace != null && (typeToNamespace.TryGetValue(typeName, out var ns) ||
+            (!string.IsNullOrEmpty(ty.CustomTypeName) && typeToNamespace.TryGetValue(ty.CustomTypeName, out ns))))
+            return $"global::{BindingNames.UnqualifyNamespace(ns)}.{typeName}";
         if (!string.IsNullOrWhiteSpace(targetNamespace))
-        {
-            string ns = targetNamespace!;
-            if (ns.StartsWith("global::")) ns = ns.Substring("global::".Length);
-            return $"global::{ns}.{typeName}";
-        }
+            return $"global::{BindingNames.UnqualifyNamespace(targetNamespace!)}.{typeName}";
         return typeName;
     }
 }
