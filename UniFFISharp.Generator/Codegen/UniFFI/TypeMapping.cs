@@ -1,0 +1,150 @@
+using System;
+using UniFFISharp.Generator.Metadata;
+
+namespace UniFFISharp.Generator.Codegen;
+
+public static partial class TypeHelper
+{
+    // Type names, converters and wire sizes must agree on the owning crate.
+    internal static (string Owner, string Current)? ExternalCrate(UniFFIType type, string? currentCrate)
+    {
+        if (string.IsNullOrEmpty(currentCrate) || string.IsNullOrEmpty(type.ModulePath))
+            return null;
+
+        string owner = BindingNames.CrateFromModulePath(type.ModulePath);
+        string current = BindingNames.NormalizeCrate(currentCrate!);
+        return string.Equals(owner, current, StringComparison.OrdinalIgnoreCase) ? null : (owner, current);
+    }
+
+    private static string GetExternalPrefix(UniFFIType type, string? currentCrate, Func<string, string>? namespaceResolver)
+    {
+        if (ExternalCrate(type, currentCrate) is not { } crates) return string.Empty;
+        if (namespaceResolver == null) return ToPascalCase(crates.Owner) + ".";
+
+        string target = namespaceResolver(crates.Owner);
+        string current = namespaceResolver(crates.Current);
+        return string.IsNullOrEmpty(target) || string.Equals(target, current, StringComparison.OrdinalIgnoreCase)
+            ? string.Empty : target + ".";
+    }
+
+    public static string ToCSharpType(UniFFIType type, string? currentCrate = null, Func<string, string>? namespaceResolver = null)
+    {
+        string prefix = GetExternalPrefix(type, currentCrate, namespaceResolver);
+        if (NumericBinding.For(type.Kind) is { } number) return number.Keyword;
+        return type.Kind switch
+        {
+            TypeKind.Boolean => "bool",
+            TypeKind.String => "string",
+            TypeKind.Bytes => "byte[]",
+            TypeKind.Record or TypeKind.Enum or TypeKind.Interface or TypeKind.Custom => prefix + ToPascalCase(type.Name),
+            TypeKind.CallbackInterface => prefix + BindingNames.CallbackInterface(ToPascalCase(type.Name)),
+            TypeKind.Option => ToCSharpType(type.InnerType!, currentCrate, namespaceResolver) + "?",
+            TypeKind.Sequence => $"List<{ToCSharpType(type.InnerType!, currentCrate, namespaceResolver)}>",
+            TypeKind.Map => $"Dictionary<{ToCSharpType(type.KeyType!, currentCrate, namespaceResolver)}, {ToCSharpType(type.ValueType!, currentCrate, namespaceResolver)}>",
+            TypeKind.Set => $"HashSet<{ToCSharpType(type.InnerType!, currentCrate, namespaceResolver)}>",
+            TypeKind.Timestamp => "DateTimeOffset",
+            TypeKind.Duration => "TimeSpan",
+            _ => "object"
+        };
+    }
+
+    public static string ToFfiType(UniFFIType type) => type.Kind switch
+    {
+        TypeKind.Boolean => "sbyte",
+        TypeKind.Interface => "IntPtr",
+        TypeKind.CallbackInterface => "ulong",
+        _ => NumericBinding.For(type.Kind)?.Keyword ?? "RustBuffer"
+    };
+
+    public static bool IsFfiPrimitive(UniFFIType type) => NumericBinding.For(type.Kind).HasValue;
+
+    public static bool IsStreamPrimitive(UniFFIType type) => NumericBinding.IsScalar(type.Kind);
+
+    public static bool TryGetFixedAllocationSize(UniFFIType type, out int size)
+    {
+        size = type.Kind switch
+        {
+            TypeKind.Boolean => 1,
+            TypeKind.Timestamp or TypeKind.Duration => 12,
+            _ => NumericBinding.For(type.Kind)?.Width ?? 0
+        };
+        return size != 0;
+    }
+
+    public static bool IsCSharpValueType(UniFFIType type, ComponentInterface? ci = null, bool useNativeUnions = false) =>
+        NumericBinding.IsScalar(type.Kind) ||
+        type.Kind is TypeKind.Timestamp or TypeKind.Duration or TypeKind.Record ||
+        type.Kind == TypeKind.Enum && ci != null && (ci.IsFlatEnum(type.Name) || useNativeUnions);
+
+    private static string? BuiltinIdentifier(TypeKind kind)
+    {
+        if (kind == TypeKind.Bytes) return "ByteArray";
+        if (NumericBinding.IsScalar(kind) || kind is TypeKind.String or TypeKind.Timestamp or TypeKind.Duration)
+            return kind.ToString();
+        return null;
+    }
+
+    internal static string? ContainerIdentifier(UniFFIType type) => type.Kind switch
+    {
+        TypeKind.Option => $"Optional{ToTypeIdentifier(type.InnerType!)}",
+        TypeKind.Sequence => $"Sequence{ToTypeIdentifier(type.InnerType!)}",
+        TypeKind.Map => $"Map{ToTypeIdentifier(type.KeyType!)}_{ToTypeIdentifier(type.ValueType!)}",
+        TypeKind.Set => $"Set{ToTypeIdentifier(type.InnerType!)}",
+        _ => null
+    };
+
+    public static string ToTypeIdentifier(UniFFIType type) =>
+        BuiltinIdentifier(type.Kind) ?? ContainerIdentifier(type) ?? (type.Kind switch
+        {
+            TypeKind.Record or TypeKind.Enum or TypeKind.Interface or TypeKind.CallbackInterface or TypeKind.Custom =>
+                ToPascalCase(type.Name),
+            _ => "Object"
+        });
+
+    public static string ConverterClassName(UniFFIType type, string? currentCrate = null, Func<string, string>? namespaceResolver = null)
+    {
+        string prefix = GetExternalPrefix(type, currentCrate, namespaceResolver);
+        string? identifier = BuiltinIdentifier(type.Kind) ?? ContainerIdentifier(type);
+        return identifier == null ? $"{prefix}FfiConverterType{ToPascalCase(type.Name)}" : $"FfiConverter{identifier}";
+    }
+
+    public static string ConverterInstance(UniFFIType type, string? currentCrate = null, Func<string, string>? namespaceResolver = null)
+    {
+        return $"{ConverterClassName(type, currentCrate, namespaceResolver)}.INSTANCE";
+    }
+
+    public static string ConverterReadExpr(UniFFIType type, string streamVar, string? currentCrate = null, Func<string, string>? namespaceResolver = null)
+    {
+        return IsStreamPrimitive(type)
+            ? $"{ConverterClassName(type, currentCrate, namespaceResolver)}.ReadStatic(ref {streamVar})"
+            : $"{ConverterInstance(type, currentCrate, namespaceResolver)}.Read(ref {streamVar})";
+    }
+
+    public static string ConverterWriteExpr(UniFFIType type, string valueExpr, string streamVar, string? currentCrate = null, Func<string, string>? namespaceResolver = null)
+    {
+        return IsStreamPrimitive(type)
+            ? $"{ConverterClassName(type, currentCrate, namespaceResolver)}.WriteStatic({valueExpr}, ref {streamVar})"
+            : $"{ConverterInstance(type, currentCrate, namespaceResolver)}.Write({valueExpr}, ref {streamVar})";
+    }
+
+    public static string FutureSuffix(UniFFIType? returnType)
+    {
+        if (returnType == null) return "void";
+        if (returnType.Kind is TypeKind.Interface or TypeKind.CallbackInterface) return "u64";
+        return NumericBinding.For(returnType.Kind)?.FutureSuffix ?? "rust_buffer";
+    }
+
+    public static string FutureCompleteFfiType(UniFFIType? returnType)
+    {
+        if (returnType == null) return "void";
+        // Preserve the existing public helper's buffered boolean future convention.
+        return returnType.Kind == TypeKind.Boolean ? "RustBuffer" : ToFfiType(returnType);
+    }
+
+    public static bool TryGetFixedAllocationSize(UniFFIType type, ComponentInterface? ci, out int size)
+    {
+        int? width = new FixedSizeResolver(ci).GetSize(type);
+        size = width.GetValueOrDefault();
+        return width.HasValue;
+    }
+}
