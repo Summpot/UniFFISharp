@@ -1,15 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.IO;
 using System.Linq;
-using System.Text;
-using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Text;
-using UniFFISharp.Generator;
 using UniFFISharp.Generator.Arbitration;
 using UniFFISharp.Generator.Codegen;
 using UniFFISharp.Generator.Metadata;
@@ -387,214 +380,156 @@ public class SignatureArbitrationAndPartialMethodTests
     [Fact]
     public void IncrementalGenerator_ArbitratesAndSelectsFastestEnginePerSignature()
     {
-        string tempDir = Path.Combine(Path.GetTempPath(), "uniffisharp_arb_test_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDir);
-        string mockLibPath = Path.Combine(tempDir, "mock_native.dll");
-
-        try
+        // Create Bolt envelope with 2 functions: 'add' (infallible scalar) and 'parse_positive' (fallible scalar)
+        string boltJson = @"
         {
-            // Create Bolt envelope with 2 functions: 'add' (infallible scalar) and 'parse_positive' (fallible scalar)
-            string boltJson = @"
-            {
-                ""magic"": ""boltffi.bindings"",
-                ""format"": { ""major"": 0, ""minor"": 1 },
-                ""surface"": ""Native"",
-                ""package"": {
-                    ""name"": { ""parts"": [""sample"", ""crate""] }
-                },
-                ""bindings"": {
-                    ""Native"": {
-                        ""package"": {
-                            ""name"": { ""parts"": [""sample"", ""crate""] }
-                        },
-                        ""decls"": [
-                            {
-                                ""Function"": {
-                                    ""name"": { ""parts"": [""add""] },
-                                    ""symbol"": ""boltffi_sample_crate_add"",
-                                    ""callable"": {
-                                        ""execution"": ""Sync"",
-                                        ""returns"": { ""plan"": { ""DirectViaReturnSlot"": { ""Primitive"": ""I64"" } } },
-                                        ""params"": [
-                                            { ""name"": { ""parts"": [""a""] }, ""plan"": { ""Direct"": { ""Primitive"": ""I64"" } } },
-                                            { ""name"": { ""parts"": [""b""] }, ""plan"": { ""Direct"": { ""Primitive"": ""I64"" } } }
-                                        ]
-                                    }
-                                }
-                            },
-                            {
-                                ""Function"": {
-                                    ""name"": { ""parts"": [""parse"", ""positive""] },
-                                    ""symbol"": ""boltffi_sample_crate_parse_positive"",
-                                    ""callable"": {
-                                        ""execution"": ""Sync"",
-                                        ""returns"": { ""plan"": { ""DirectViaReturnSlot"": { ""Primitive"": ""I64"" } } },
-                                        ""params"": [
-                                            { ""name"": { ""parts"": [""val""] }, ""plan"": { ""Direct"": { ""Primitive"": ""I64"" } } }
-                                        ],
-                                        ""error"": { ""kind"": ""BoltError"" }
-                                    }
+            ""magic"": ""boltffi.bindings"",
+            ""format"": { ""major"": 0, ""minor"": 1 },
+            ""surface"": ""Native"",
+            ""package"": {
+                ""name"": { ""parts"": [""sample"", ""crate""] }
+            },
+            ""bindings"": {
+                ""Native"": {
+                    ""package"": {
+                        ""name"": { ""parts"": [""sample"", ""crate""] }
+                    },
+                    ""decls"": [
+                        {
+                            ""Function"": {
+                                ""name"": { ""parts"": [""add""] },
+                                ""symbol"": ""boltffi_sample_crate_add"",
+                                ""callable"": {
+                                    ""execution"": ""Sync"",
+                                    ""returns"": { ""plan"": { ""DirectViaReturnSlot"": { ""Primitive"": ""I64"" } } },
+                                    ""params"": [
+                                        { ""name"": { ""parts"": [""a""] }, ""plan"": { ""Direct"": { ""Primitive"": ""I64"" } } },
+                                        { ""name"": { ""parts"": [""b""] }, ""plan"": { ""Direct"": { ""Primitive"": ""I64"" } } }
+                                    ]
                                 }
                             }
-                        ]
-                    }
+                        },
+                        {
+                            ""Function"": {
+                                ""name"": { ""parts"": [""parse"", ""positive""] },
+                                ""symbol"": ""boltffi_sample_crate_parse_positive"",
+                                ""callable"": {
+                                    ""execution"": ""Sync"",
+                                    ""returns"": { ""plan"": { ""DirectViaReturnSlot"": { ""Primitive"": ""I64"" } } },
+                                    ""params"": [
+                                        { ""name"": { ""parts"": [""val""] }, ""plan"": { ""Direct"": { ""Primitive"": ""I64"" } } }
+                                    ],
+                                    ""error"": { ""kind"": ""BoltError"" }
+                                }
+                            }
+                        }
+                    ]
                 }
-            }";
-
-            byte[] jsonBytes = Encoding.UTF8.GetBytes(boltJson);
-            byte[] framed = new byte[8 + 8 + jsonBytes.Length];
-            Encoding.ASCII.GetBytes("BFFIMD01").CopyTo(framed, 0);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(framed.AsSpan(8, 8), (ulong)jsonBytes.Length);
-            jsonBytes.CopyTo(framed, 16);
-            File.WriteAllBytes(mockLibPath, framed);
-
-            var generator = new UniFFIGenerator();
-            GeneratorDriver driver = CSharpGeneratorDriver.Create(generator);
-
-            string stampPath = Path.Combine(tempDir, "target.uniffi.stamp");
-            var additionalText = new TestAdditionalText(stampPath, mockLibPath);
-
-            var options = new Dictionary<string, string>
-            {
-                ["build_metadata.AdditionalFiles.UniFFI"] = "true",
-                ["build_property.UniFFIEngine"] = "Dual",
-                ["build_property.UniFFIEnginePrefer"] = "Auto"
-            };
-            var optionsProvider = new TestAnalyzerConfigOptionsProvider(options);
-
-            var compilation = CSharpCompilation.Create("TestAssembly",
-                references: new[]
-                {
-                    MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-                    MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
-                });
-
-            driver = driver.AddAdditionalTexts(ImmutableArray.Create<AdditionalText>(additionalText));
-            driver = driver.WithUpdatedAnalyzerConfigOptions(optionsProvider);
-
-            driver = driver.RunGenerators(compilation);
-            var runResult = driver.GetRunResult();
-
-            Assert.Contains(runResult.GeneratedTrees, t => t.FilePath.Contains("BoltFFIBindings.sample_crate.g.cs"));
-            var boltTree = runResult.GeneratedTrees.First(t => t.FilePath.Contains("BoltFFIBindings.sample_crate.g.cs"));
-            string boltText = boltTree.GetText().ToString();
-
-            // Add is infallible scalar -> BoltFFI emitted it
-            Assert.Contains("public static long Add(long a, long b)", boltText);
-        }
-        finally
-        {
-            if (Directory.Exists(tempDir))
-            {
-                try { Directory.Delete(tempDir, true); } catch { }
             }
-        }
+        }";
+
+        using var library = new BoltTestLibrary(boltJson);
+
+        var options = new Dictionary<string, string>
+        {
+            ["build_metadata.AdditionalFiles.UniFFI"] = "true",
+            ["build_property.UniFFIEngine"] = "Dual",
+            ["build_property.UniFFIEnginePrefer"] = "Auto"
+        };
+
+        var compilation = CSharpCompilation.Create("TestAssembly",
+            references: new[]
+            {
+                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
+            });
+
+        var runResult = library.CreateDriver(options).RunGenerators(compilation).GetRunResult();
+        Assert.Null(Assert.Single(runResult.Results).Exception);
+
+        Assert.Contains(runResult.GeneratedTrees, t => t.FilePath.Contains("BoltFFIBindings.sample_crate.g.cs"));
+        var boltTree = runResult.GeneratedTrees.First(t => t.FilePath.Contains("BoltFFIBindings.sample_crate.g.cs"));
+        string boltText = boltTree.GetText().ToString();
+
+        // Add is infallible scalar -> BoltFFI emitted it
+        Assert.Contains("public static long Add(long a, long b)", boltText);
     }
 
     [Fact]
     public void IncrementalGenerator_UserPartialMethodOverride_EmitsPartialImplementation()
     {
-        string tempDir = Path.Combine(Path.GetTempPath(), "uniffisharp_partial_test_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDir);
-        string mockLibPath = Path.Combine(tempDir, "mock_native.dll");
-
-        try
+        string boltJson = @"
         {
-            string boltJson = @"
-            {
-                ""magic"": ""boltffi.bindings"",
-                ""format"": { ""major"": 0, ""minor"": 1 },
-                ""surface"": ""Native"",
-                ""package"": {
-                    ""name"": { ""parts"": [""sample"", ""math""] }
-                },
-                ""bindings"": {
-                    ""Native"": {
-                        ""package"": {
-                            ""name"": { ""parts"": [""sample"", ""math""] }
-                        },
-                        ""decls"": [
-                            {
-                                ""Function"": {
-                                    ""name"": { ""parts"": [""compute""] },
-                                    ""symbol"": ""boltffi_sample_math_compute"",
-                                    ""callable"": {
-                                        ""execution"": ""Sync"",
-                                        ""returns"": { ""plan"": { ""DirectViaReturnSlot"": { ""Primitive"": ""I32"" } } },
-                                        ""params"": [
-                                            { ""name"": { ""parts"": [""x""] }, ""plan"": { ""Direct"": { ""Primitive"": ""I32"" } } }
-                                        ]
-                                    }
+            ""magic"": ""boltffi.bindings"",
+            ""format"": { ""major"": 0, ""minor"": 1 },
+            ""surface"": ""Native"",
+            ""package"": {
+                ""name"": { ""parts"": [""sample"", ""math""] }
+            },
+            ""bindings"": {
+                ""Native"": {
+                    ""package"": {
+                        ""name"": { ""parts"": [""sample"", ""math""] }
+                    },
+                    ""decls"": [
+                        {
+                            ""Function"": {
+                                ""name"": { ""parts"": [""compute""] },
+                                ""symbol"": ""boltffi_sample_math_compute"",
+                                ""callable"": {
+                                    ""execution"": ""Sync"",
+                                    ""returns"": { ""plan"": { ""DirectViaReturnSlot"": { ""Primitive"": ""I32"" } } },
+                                    ""params"": [
+                                        { ""name"": { ""parts"": [""x""] }, ""plan"": { ""Direct"": { ""Primitive"": ""I32"" } } }
+                                    ]
                                 }
                             }
-                        ]
-                    }
+                        }
+                    ]
                 }
-            }";
-
-            byte[] jsonBytes = Encoding.UTF8.GetBytes(boltJson);
-            byte[] framed = new byte[8 + 8 + jsonBytes.Length];
-            Encoding.ASCII.GetBytes("BFFIMD01").CopyTo(framed, 0);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(framed.AsSpan(8, 8), (ulong)jsonBytes.Length);
-            jsonBytes.CopyTo(framed, 16);
-            File.WriteAllBytes(mockLibPath, framed);
-
-            // User declared partial method with [PreferBoltFFI]
-            string userSource = @"
-            using UniFFISharp;
-
-            namespace SampleMath;
-
-            public static partial class SampleMathMethods
-            {
-                [PreferBoltFFI]
-                public static partial int Compute(int x);
             }
-            ";
-            var userTree = CSharpSyntaxTree.ParseText(userSource);
+        }";
 
-            var compilation = CSharpCompilation.Create("TestAssembly",
-                syntaxTrees: new[] { userTree },
-                references: new[]
-                {
-                    MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-                    MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
-                });
+        using var library = new BoltTestLibrary(boltJson);
 
-            var generator = new UniFFIGenerator();
-            GeneratorDriver driver = CSharpGeneratorDriver.Create(generator);
+        // User declared partial method with [PreferBoltFFI]
+        string userSource = @"
+        using UniFFISharp;
 
-            string stampPath = Path.Combine(tempDir, "target.uniffi.stamp");
-            var additionalText = new TestAdditionalText(stampPath, mockLibPath);
+        namespace SampleMath;
 
-            var options = new Dictionary<string, string>
-            {
-                ["build_metadata.AdditionalFiles.UniFFI"] = "true",
-                ["build_property.UniFFIEngine"] = "Dual",
-                ["build_property.UniFFIEnginePrefer"] = "Auto"
-            };
-            var optionsProvider = new TestAnalyzerConfigOptionsProvider(options);
-
-            driver = driver.AddAdditionalTexts(ImmutableArray.Create<AdditionalText>(additionalText));
-            driver = driver.WithUpdatedAnalyzerConfigOptions(optionsProvider);
-
-            driver = driver.RunGenerators(compilation);
-            var runResult = driver.GetRunResult();
-
-            Assert.Contains(runResult.GeneratedTrees, t => t.FilePath.Contains("BoltFFIBindings.sample_math.g.cs"));
-            var boltTree = runResult.GeneratedTrees.First(t => t.FilePath.Contains("BoltFFIBindings.sample_math.g.cs"));
-            string boltText = boltTree.GetText().ToString();
-
-            // BoltFFI detected the partial method declaration and emitted 'public static partial int Compute(int x)'
-            Assert.Contains("public static partial int Compute(int x)", boltText);
-        }
-        finally
+        public static partial class SampleMathMethods
         {
-            if (Directory.Exists(tempDir))
-            {
-                try { Directory.Delete(tempDir, true); } catch { }
-            }
+            [PreferBoltFFI]
+            public static partial int Compute(int x);
         }
+        ";
+        var userTree = CSharpSyntaxTree.ParseText(userSource);
+
+        var compilation = CSharpCompilation.Create("TestAssembly",
+            syntaxTrees: new[] { userTree },
+            references: new[]
+            {
+                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
+            });
+
+        var options = new Dictionary<string, string>
+        {
+            ["build_metadata.AdditionalFiles.UniFFI"] = "true",
+            ["build_property.UniFFIEngine"] = "Dual",
+            ["build_property.UniFFIEnginePrefer"] = "Auto"
+        };
+
+        var runResult = library.CreateDriver(options).RunGenerators(compilation).GetRunResult();
+        Assert.Null(Assert.Single(runResult.Results).Exception);
+
+        Assert.Contains(runResult.GeneratedTrees, t => t.FilePath.Contains("BoltFFIBindings.sample_math.g.cs"));
+        var boltTree = runResult.GeneratedTrees.First(t => t.FilePath.Contains("BoltFFIBindings.sample_math.g.cs"));
+        string boltText = boltTree.GetText().ToString();
+
+        // BoltFFI detected the partial method declaration and emitted 'public static partial int Compute(int x)'
+        Assert.Contains("public static partial int Compute(int x)", boltText);
     }
 
     [Fact]
@@ -716,330 +651,136 @@ public class SignatureArbitrationAndPartialMethodTests
         Assert.False(decision.IsSuboptimalMissingExport);
     }
 
+    private const string FallibleScalar = """
+        {
+            "magic": "boltffi.bindings",
+            "format": { "major": 0, "minor": 1 },
+            "surface": "Native",
+            "package": {
+                "name": { "parts": ["sample", "warn"] }
+            },
+            "bindings": {
+                "Native": {
+                    "package": {
+                        "name": { "parts": ["sample", "warn"] }
+                    },
+                    "decls": [
+                        {
+                            "Function": {
+                                "name": { "parts": ["parse", "positive"] },
+                                "symbol": "boltffi_sample_warn_parse_positive",
+                                "callable": {
+                                    "execution": "Sync",
+                                    "returns": { "plan": { "DirectViaReturnSlot": { "Primitive": "I64" } } },
+                                    "params": [
+                                        { "name": { "parts": ["val"] }, "plan": { "Direct": { "Primitive": "I64" } } }
+                                    ],
+                                    "error": { "kind": "BoltError" }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+        """;
+
     [Fact]
     public void IncrementalGenerator_SuboptimalMissingExport_EmitsUFFI0021Warning()
     {
-        string tempDir = Path.Combine(Path.GetTempPath(), "uniffisharp_suboptimal_warn_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDir);
-        string mockLibPath = Path.Combine(tempDir, "mock_native.dll");
+        // Crate with a fallible scalar only in BoltFFI (parse_positive)
+        using var library = new BoltTestLibrary(FallibleScalar);
 
-        try
+        var compilation = CSharpCompilation.Create("TestAssembly",
+            references: new[]
+            {
+                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
+            });
+
+        var options = new Dictionary<string, string>
         {
-            // Crate with a fallible scalar only in BoltFFI (parse_positive)
-            string boltJson = @"
-            {
-                ""magic"": ""boltffi.bindings"",
-                ""format"": { ""major"": 0, ""minor"": 1 },
-                ""surface"": ""Native"",
-                ""package"": {
-                    ""name"": { ""parts"": [""sample"", ""warn""] }
-                },
-                ""bindings"": {
-                    ""Native"": {
-                        ""package"": {
-                            ""name"": { ""parts"": [""sample"", ""warn""] }
-                        },
-                        ""decls"": [
-                            {
-                                ""Function"": {
-                                    ""name"": { ""parts"": [""parse"", ""positive""] },
-                                    ""symbol"": ""boltffi_sample_warn_parse_positive"",
-                                    ""callable"": {
-                                        ""execution"": ""Sync"",
-                                        ""returns"": { ""plan"": { ""DirectViaReturnSlot"": { ""Primitive"": ""I64"" } } },
-                                        ""params"": [
-                                            { ""name"": { ""parts"": [""val""] }, ""plan"": { ""Direct"": { ""Primitive"": ""I64"" } } }
-                                        ],
-                                        ""error"": { ""kind"": ""BoltError"" }
-                                    }
-                                }
-                            }
-                        ]
-                    }
-                }
-            }";
+            ["build_metadata.AdditionalFiles.UniFFI"] = "true",
+            ["build_property.UniFFIEngine"] = "Dual",
+            ["build_property.UniFFIEnginePrefer"] = "Auto",
+            ["build_property.UniFFIWarnSuboptimalEngine"] = "true"
+        };
 
-            byte[] jsonBytes = Encoding.UTF8.GetBytes(boltJson);
-            byte[] framed = new byte[8 + 8 + jsonBytes.Length];
-            Encoding.ASCII.GetBytes("BFFIMD01").CopyTo(framed, 0);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(framed.AsSpan(8, 8), (ulong)jsonBytes.Length);
-            jsonBytes.CopyTo(framed, 16);
-            File.WriteAllBytes(mockLibPath, framed);
+        var runResult = library.CreateDriver(options).RunGenerators(compilation).GetRunResult();
+        Assert.Null(Assert.Single(runResult.Results).Exception);
 
-            var compilation = CSharpCompilation.Create("TestAssembly",
-                references: new[]
-                {
-                    MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-                    MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
-                });
-
-            var generator = new UniFFIGenerator();
-            GeneratorDriver driver = CSharpGeneratorDriver.Create(generator);
-
-            string stampPath = Path.Combine(tempDir, "target.uniffi.stamp");
-            var additionalText = new TestAdditionalText(stampPath, mockLibPath);
-
-            var options = new Dictionary<string, string>
-            {
-                ["build_metadata.AdditionalFiles.UniFFI"] = "true",
-                ["build_property.UniFFIEngine"] = "Dual",
-                ["build_property.UniFFIEnginePrefer"] = "Auto",
-                ["build_property.UniFFIWarnSuboptimalEngine"] = "true"
-            };
-            var optionsProvider = new TestAnalyzerConfigOptionsProvider(options);
-
-            driver = driver.AddAdditionalTexts(ImmutableArray.Create<AdditionalText>(additionalText));
-            driver = driver.WithUpdatedAnalyzerConfigOptions(optionsProvider);
-
-            driver = driver.RunGenerators(compilation);
-            var runResult = driver.GetRunResult();
-
-            var diag = Assert.Single(runResult.Diagnostics, d => d.Id == "UFFI0021");
-            Assert.Equal(DiagnosticSeverity.Warning, diag.Severity);
-            string message = diag.GetMessage();
-            Assert.Contains("ParsePositive", message);
-            Assert.Contains("UniFFI", message);
-            Assert.Contains("uniffi", message);
-        }
-        finally
-        {
-            if (Directory.Exists(tempDir))
-            {
-                try { Directory.Delete(tempDir, true); } catch { }
-            }
-        }
+        var diag = Assert.Single(runResult.Diagnostics, d => d.Id == "UFFI0021");
+        Assert.Equal(DiagnosticSeverity.Warning, diag.Severity);
+        string message = diag.GetMessage();
+        Assert.Contains("ParsePositive", message);
+        Assert.Contains("UniFFI", message);
+        Assert.Contains("uniffi", message);
     }
 
     [Fact]
     public void IncrementalGenerator_SuboptimalWarningDisabled_DoesNotEmitUFFI0021()
     {
-        string tempDir = Path.Combine(Path.GetTempPath(), "uniffisharp_suboptimal_disabled_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDir);
-        string mockLibPath = Path.Combine(tempDir, "mock_native.dll");
+        using var library = new BoltTestLibrary(FallibleScalar);
 
-        try
+        var compilation = CSharpCompilation.Create("TestAssembly",
+            references: new[]
+            {
+                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
+            });
+
+        var options = new Dictionary<string, string>
         {
-            string boltJson = @"
-            {
-                ""magic"": ""boltffi.bindings"",
-                ""format"": { ""major"": 0, ""minor"": 1 },
-                ""surface"": ""Native"",
-                ""package"": {
-                    ""name"": { ""parts"": [""sample"", ""warn""] }
-                },
-                ""bindings"": {
-                    ""Native"": {
-                        ""package"": {
-                            ""name"": { ""parts"": [""sample"", ""warn""] }
-                        },
-                        ""decls"": [
-                            {
-                                ""Function"": {
-                                    ""name"": { ""parts"": [""parse"", ""positive""] },
-                                    ""symbol"": ""boltffi_sample_warn_parse_positive"",
-                                    ""callable"": {
-                                        ""execution"": ""Sync"",
-                                        ""returns"": { ""plan"": { ""DirectViaReturnSlot"": { ""Primitive"": ""I64"" } } },
-                                        ""params"": [
-                                            { ""name"": { ""parts"": [""val""] }, ""plan"": { ""Direct"": { ""Primitive"": ""I64"" } } }
-                                        ],
-                                        ""error"": { ""kind"": ""BoltError"" }
-                                    }
-                                }
-                            }
-                        ]
-                    }
-                }
-            }";
+            ["build_metadata.AdditionalFiles.UniFFI"] = "true",
+            ["build_property.UniFFIEngine"] = "Dual",
+            ["build_property.UniFFIEnginePrefer"] = "Auto",
+            ["build_property.UniFFIWarnSuboptimalEngine"] = "false"
+        };
 
-            byte[] jsonBytes = Encoding.UTF8.GetBytes(boltJson);
-            byte[] framed = new byte[8 + 8 + jsonBytes.Length];
-            Encoding.ASCII.GetBytes("BFFIMD01").CopyTo(framed, 0);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(framed.AsSpan(8, 8), (ulong)jsonBytes.Length);
-            jsonBytes.CopyTo(framed, 16);
-            File.WriteAllBytes(mockLibPath, framed);
+        var runResult = library.CreateDriver(options).RunGenerators(compilation).GetRunResult();
+        Assert.Null(Assert.Single(runResult.Results).Exception);
 
-            var compilation = CSharpCompilation.Create("TestAssembly",
-                references: new[]
-                {
-                    MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-                    MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
-                });
-
-            var generator = new UniFFIGenerator();
-            GeneratorDriver driver = CSharpGeneratorDriver.Create(generator);
-
-            string stampPath = Path.Combine(tempDir, "target.uniffi.stamp");
-            var additionalText = new TestAdditionalText(stampPath, mockLibPath);
-
-            var options = new Dictionary<string, string>
-            {
-                ["build_metadata.AdditionalFiles.UniFFI"] = "true",
-                ["build_property.UniFFIEngine"] = "Dual",
-                ["build_property.UniFFIEnginePrefer"] = "Auto",
-                ["build_property.UniFFIWarnSuboptimalEngine"] = "false"
-            };
-            var optionsProvider = new TestAnalyzerConfigOptionsProvider(options);
-
-            driver = driver.AddAdditionalTexts(ImmutableArray.Create<AdditionalText>(additionalText));
-            driver = driver.WithUpdatedAnalyzerConfigOptions(optionsProvider);
-
-            driver = driver.RunGenerators(compilation);
-            var runResult = driver.GetRunResult();
-
-            Assert.DoesNotContain(runResult.Diagnostics, d => d.Id == "UFFI0021");
-        }
-        finally
-        {
-            if (Directory.Exists(tempDir))
-            {
-                try { Directory.Delete(tempDir, true); } catch { }
-            }
-        }
+        Assert.DoesNotContain(runResult.Diagnostics, d => d.Id == "UFFI0021");
     }
 
     [Fact]
     public void IncrementalGenerator_SuboptimalMissingExport_ExplicitOverrideSuppressesWarning()
     {
-        string tempDir = Path.Combine(Path.GetTempPath(), "uniffisharp_suboptimal_override_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDir);
-        string mockLibPath = Path.Combine(tempDir, "mock_native.dll");
+        using var library = new BoltTestLibrary(FallibleScalar);
 
-        try
+        // User declared partial method with explicit [PreferBoltFFI], intentionally choosing BoltFFI
+        string userSource = @"
+        using UniFFISharp;
+
+        namespace SampleWarn;
+
+        public static partial class SampleWarnMethods
         {
-            string boltJson = @"
-            {
-                ""magic"": ""boltffi.bindings"",
-                ""format"": { ""major"": 0, ""minor"": 1 },
-                ""surface"": ""Native"",
-                ""package"": {
-                    ""name"": { ""parts"": [""sample"", ""warn""] }
-                },
-                ""bindings"": {
-                    ""Native"": {
-                        ""package"": {
-                            ""name"": { ""parts"": [""sample"", ""warn""] }
-                        },
-                        ""decls"": [
-                            {
-                                ""Function"": {
-                                    ""name"": { ""parts"": [""parse"", ""positive""] },
-                                    ""symbol"": ""boltffi_sample_warn_parse_positive"",
-                                    ""callable"": {
-                                        ""execution"": ""Sync"",
-                                        ""returns"": { ""plan"": { ""DirectViaReturnSlot"": { ""Primitive"": ""I64"" } } },
-                                        ""params"": [
-                                            { ""name"": { ""parts"": [""val""] }, ""plan"": { ""Direct"": { ""Primitive"": ""I64"" } } }
-                                        ],
-                                        ""error"": { ""kind"": ""BoltError"" }
-                                    }
-                                }
-                            }
-                        ]
-                    }
-                }
-            }";
-
-            byte[] jsonBytes = Encoding.UTF8.GetBytes(boltJson);
-            byte[] framed = new byte[8 + 8 + jsonBytes.Length];
-            Encoding.ASCII.GetBytes("BFFIMD01").CopyTo(framed, 0);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(framed.AsSpan(8, 8), (ulong)jsonBytes.Length);
-            jsonBytes.CopyTo(framed, 16);
-            File.WriteAllBytes(mockLibPath, framed);
-
-            // User declared partial method with explicit [PreferBoltFFI], intentionally choosing BoltFFI
-            string userSource = @"
-            using UniFFISharp;
-
-            namespace SampleWarn;
-
-            public static partial class SampleWarnMethods
-            {
-                [PreferBoltFFI]
-                public static partial long ParsePositive(long val);
-            }
-            ";
-            var userTree = CSharpSyntaxTree.ParseText(userSource);
-
-            var compilation = CSharpCompilation.Create("TestAssembly",
-                syntaxTrees: new[] { userTree },
-                references: new[]
-                {
-                    MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-                    MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
-                });
-
-            var generator = new UniFFIGenerator();
-            GeneratorDriver driver = CSharpGeneratorDriver.Create(generator);
-
-            string stampPath = Path.Combine(tempDir, "target.uniffi.stamp");
-            var additionalText = new TestAdditionalText(stampPath, mockLibPath);
-
-            var options = new Dictionary<string, string>
-            {
-                ["build_metadata.AdditionalFiles.UniFFI"] = "true",
-                ["build_property.UniFFIEngine"] = "Dual",
-                ["build_property.UniFFIEnginePrefer"] = "Auto",
-                ["build_property.UniFFIWarnSuboptimalEngine"] = "true"
-            };
-            var optionsProvider = new TestAnalyzerConfigOptionsProvider(options);
-
-            driver = driver.AddAdditionalTexts(ImmutableArray.Create<AdditionalText>(additionalText));
-            driver = driver.WithUpdatedAnalyzerConfigOptions(optionsProvider);
-
-            driver = driver.RunGenerators(compilation);
-            var runResult = driver.GetRunResult();
-
-            Assert.DoesNotContain(runResult.Diagnostics, d => d.Id == "UFFI0021");
+            [PreferBoltFFI]
+            public static partial long ParsePositive(long val);
         }
-        finally
+        ";
+        var userTree = CSharpSyntaxTree.ParseText(userSource);
+
+        var compilation = CSharpCompilation.Create("TestAssembly",
+            syntaxTrees: new[] { userTree },
+            references: new[]
+            {
+                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
+            });
+
+        var options = new Dictionary<string, string>
         {
-            if (Directory.Exists(tempDir))
-            {
-                try { Directory.Delete(tempDir, true); } catch { }
-            }
-        }
-    }
+            ["build_metadata.AdditionalFiles.UniFFI"] = "true",
+            ["build_property.UniFFIEngine"] = "Dual",
+            ["build_property.UniFFIEnginePrefer"] = "Auto",
+            ["build_property.UniFFIWarnSuboptimalEngine"] = "true"
+        };
 
-    private sealed class TestAdditionalText : AdditionalText
-    {
-        private readonly string path;
-        private readonly SourceText text;
+        var runResult = library.CreateDriver(options).RunGenerators(compilation).GetRunResult();
+        Assert.Null(Assert.Single(runResult.Results).Exception);
 
-        public TestAdditionalText(string path, string content)
-        {
-            this.path = path;
-            text = SourceText.From(content, Encoding.UTF8);
-        }
-
-        public override string Path => path;
-        public override SourceText GetText(CancellationToken cancellationToken = default) => text;
-    }
-
-    private sealed class TestAnalyzerConfigOptionsProvider : AnalyzerConfigOptionsProvider
-    {
-        private readonly AnalyzerConfigOptions globalOptions;
-
-        public TestAnalyzerConfigOptionsProvider(Dictionary<string, string> properties)
-        {
-            globalOptions = new DictionaryAnalyzerConfigOptions(properties);
-        }
-
-        public override AnalyzerConfigOptions GlobalOptions => globalOptions;
-        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => globalOptions;
-        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => globalOptions;
-
-        private sealed class DictionaryAnalyzerConfigOptions : AnalyzerConfigOptions
-        {
-            private readonly Dictionary<string, string> properties;
-            public DictionaryAnalyzerConfigOptions(Dictionary<string, string> properties)
-            {
-                this.properties = properties;
-            }
-            public override bool TryGetValue(string key, out string value)
-            {
-                return properties.TryGetValue(key, out value!);
-            }
-        }
+        Assert.DoesNotContain(runResult.Diagnostics, d => d.Id == "UFFI0021");
     }
 }

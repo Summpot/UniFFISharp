@@ -1,7 +1,6 @@
 using System;
 using System.Buffers.Binary;
-using System.Collections.Generic;
-using System.Text;
+using UniFFISharp.Generator.Codegen;
 using UniFFISharp.Generator.Metadata.BoltFfi;
 using UniFFISharp.Generator.PeParser;
 using Xunit;
@@ -148,16 +147,7 @@ public class BoltFfiMetadataExtractorTests
             }
         }";
 
-        byte[] jsonBytes = Encoding.UTF8.GetBytes(sampleJson);
-        byte[] sectionBytes = new byte[16 + jsonBytes.Length];
-
-        // Magic "BFFIMD01"
-        Encoding.ASCII.GetBytes("BFFIMD01").CopyTo(sectionBytes, 0);
-        // Length
-        BinaryPrimitives.WriteUInt64LittleEndian(sectionBytes.AsSpan(8, 8), (ulong)jsonBytes.Length);
-        // Payload
-        jsonBytes.CopyTo(sectionBytes, 16);
-
+        byte[] sectionBytes = BoltTestLibrary.Frame(sampleJson);
         var envelopes = BoltFfiMetadataExtractor.DecodeSectionBytes(sectionBytes);
         Assert.Single(envelopes);
         Assert.Equal("boltffi.bindings", envelopes[0].Magic);
@@ -165,27 +155,37 @@ public class BoltFfiMetadataExtractorTests
     }
 
     [Fact]
-    public void BoltFfiMetadataExtractor_ExtractsFromRealDll()
+    public void ExtractAll_ReadsCoffSectionAndGeneratesBindings()
     {
-        string dllPath = @"C:\Users\Summp\.gemini\antigravity\brain\9b5fc636-03e2-416c-abef-16eb7bb978cc\scratch\..\UniFFISharp-Diplomat-Benchmark\target\release\uniffi_bench.dll";
-        if (!System.IO.File.Exists(dllPath)) return;
-        var envs = BoltFfiMetadataExtractor.ExtractAll(dllPath);
-        string code = UniFFISharp.Generator.Codegen.BoltFfiCodeGenerator.Generate(envs[0], "test_bolt.dll", "TestBolt");
-        System.IO.File.WriteAllText(@"C:\Users\Summp\.gemini\antigravity\brain\9b5fc636-03e2-416c-abef-16eb7bb978cc\scratch\generated_bolt.cs", code);
+        const string json = """
+            {"magic":"boltffi.bindings","package":{"name":{"parts":["test"]}},
+             "bindings":{"Native":{"decls":[{"Record":{"Direct":{"name":{"parts":["point"]},"fields":[]}}}]}}}
+            """;
+        byte[] frame = BoltTestLibrary.Frame(json);
+        const int dataOffset = 20 + 40; // COFF file header and one section header
+        byte[] coff = new byte[dataOffset + frame.Length];
+        BinaryPrimitives.WriteUInt16LittleEndian(coff.AsSpan(2), 1);
+        ".boltffi"u8.CopyTo(coff.AsSpan(20));
+        BinaryPrimitives.WriteUInt32LittleEndian(coff.AsSpan(36), (uint)frame.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(coff.AsSpan(40), dataOffset);
+        frame.CopyTo(coff, dataOffset);
+
+        using var library = new BoltTestLibrary(coff);
+        var envelope = Assert.Single(BoltFfiMetadataExtractor.ExtractAll(library.LibraryPath));
+        string code = BoltFfiCodeGenerator.Generate(envelope, "test_bolt.dll", "TestBolt");
+        Assert.Contains("namespace TestBolt", code);
+        Assert.Contains("public partial record struct Point", code);
     }
 
     [Fact]
-    public void DumpPixevalEnvelopes()
+    public void ExtractAll_PreservesRawJsonAndPackageOrderAcrossPadding()
     {
-        string dllPath = @"C:\Users\Summp\source\repos\Pixeval\src\Pixeval\bin\Debug\net10.0\pixeval_native.dll";
-        var envs = BoltFfiMetadataExtractor.ExtractAll(dllPath);
-        var sb = new StringBuilder();
-        sb.AppendLine($"File exists: {System.IO.File.Exists(dllPath)}, Count: {envs.Count}");
-        foreach (var env in envs)
-        {
-            sb.AppendLine($"Pkg: '{env.Package.PackageName}'");
-            System.IO.File.WriteAllText($@"C:\Users\Summp\source\repos\UniFFISharp\dump_{env.Package.PackageName}.json", env.RawJson);
-        }
-        System.IO.File.WriteAllText(@"C:\Users\Summp\source\repos\UniFFISharp\dump_info.txt", sb.ToString());
+        const string first = """{"magic":"boltffi.bindings","package":{"name":{"parts":["a"]}},"version":"β"}""";
+        const string last = """{"magic":"boltffi.bindings","package":{"name":{"parts":["b"]}}}""";
+        using var library = new BoltTestLibrary([.. BoltTestLibrary.Frame(first), 0, 0, .. BoltTestLibrary.Frame(last)]);
+        var envelopes = BoltFfiMetadataExtractor.ExtractAll(library.LibraryPath);
+        Assert.Collection(envelopes,
+            a => { Assert.Equal("a", a.Package.PackageName); Assert.Equal(first, a.RawJson); },
+            b => { Assert.Equal("b", b.Package.PackageName); Assert.Equal(last, b.RawJson); });
     }
 }

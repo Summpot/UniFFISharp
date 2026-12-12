@@ -1,15 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.IO;
 using System.Linq;
-using System.Text;
-using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Text;
-using UniFFISharp.Generator;
 using UniFFISharp.Generator.Arbitration;
 using UniFFISharp.Generator.Codegen;
 using UniFFISharp.Generator.Metadata;
@@ -292,204 +285,97 @@ public class BoltFfiCodegenAndArbitrationTests
         Assert.Equal(5, boltEnv.Bindings.Native!.Decls.Count);
     }
 
-    private sealed class TestAdditionalText : AdditionalText
-    {
-        private readonly string path;
-        private readonly SourceText text;
-
-        public TestAdditionalText(string path, string content)
-        {
-            this.path = path;
-            text = SourceText.From(content, Encoding.UTF8);
-        }
-
-        public override string Path => path;
-        public override SourceText GetText(CancellationToken cancellationToken = default) => text;
-    }
-
-    private sealed class TestAnalyzerConfigOptionsProvider : AnalyzerConfigOptionsProvider
-    {
-        private readonly AnalyzerConfigOptions globalOptions;
-
-        public TestAnalyzerConfigOptionsProvider(Dictionary<string, string> properties)
-        {
-            globalOptions = new DictionaryAnalyzerConfigOptions(properties);
-        }
-
-        public override AnalyzerConfigOptions GlobalOptions => globalOptions;
-        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => globalOptions;
-        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => globalOptions;
-
-        private sealed class DictionaryAnalyzerConfigOptions : AnalyzerConfigOptions
-        {
-            private readonly Dictionary<string, string> properties;
-            public DictionaryAnalyzerConfigOptions(Dictionary<string, string> properties)
-            {
-                this.properties = properties;
-            }
-            public override bool TryGetValue(string key, out string value)
-            {
-                return properties.TryGetValue(key, out value!);
-            }
-        }
-    }
-
     [Fact]
     public void IncrementalGenerator_ExecutesAndEmitsBoltFFIBindings()
     {
-        // 1. Create a dummy native binary containing a valid framed .boltffi section
-        string tempDir = Path.Combine(Path.GetTempPath(), "uniffisharp_test_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDir);
-        string mockLibPath = Path.Combine(tempDir, "mock_native.dll");
-
-        try
+        string boltJson = @"
         {
-            string boltJson = @"
-            {
-                ""magic"": ""boltffi.bindings"",
-                ""format"": { ""major"": 0, ""minor"": 1 },
-                ""surface"": ""Native"",
-                ""package"": {
-                    ""name"": { ""parts"": [""mock"", ""pkg""] }
-                },
-                ""bindings"": {
-                    ""Native"": {
-                        ""package"": {
-                            ""name"": { ""parts"": [""mock"", ""pkg""] }
-                        },
-                        ""decls"": [
-                            {
-                                ""Record"": {
-                                    ""Direct"": {
-                                        ""name"": { ""parts"": [""sample"", ""data""] },
-                                        ""fields"": [
-                                            { ""key"": { ""Name"": ""id"" }, ""ty"": { ""Primitive"": ""I32"" } }
-                                        ]
-                                    }
+            ""magic"": ""boltffi.bindings"",
+            ""format"": { ""major"": 0, ""minor"": 1 },
+            ""surface"": ""Native"",
+            ""package"": {
+                ""name"": { ""parts"": [""mock"", ""pkg""] }
+            },
+            ""bindings"": {
+                ""Native"": {
+                    ""package"": {
+                        ""name"": { ""parts"": [""mock"", ""pkg""] }
+                    },
+                    ""decls"": [
+                        {
+                            ""Record"": {
+                                ""Direct"": {
+                                    ""name"": { ""parts"": [""sample"", ""data""] },
+                                    ""fields"": [
+                                        { ""key"": { ""Name"": ""id"" }, ""ty"": { ""Primitive"": ""I32"" } }
+                                    ]
                                 }
                             }
-                        ]
-                    }
+                        }
+                    ]
                 }
-            }";
-
-            // Write raw binary with BFFIMD01 framing
-            byte[] jsonBytes = Encoding.UTF8.GetBytes(boltJson);
-            byte[] framed = new byte[8 + 8 + jsonBytes.Length];
-            Encoding.ASCII.GetBytes("BFFIMD01").CopyTo(framed, 0);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(framed.AsSpan(8, 8), (ulong)jsonBytes.Length);
-            jsonBytes.CopyTo(framed, 16);
-
-            // Write as raw binary file (our fallback extractor scans binary files for BFFIMD01)
-            File.WriteAllBytes(mockLibPath, framed);
-
-            // 2. Setup Roslyn generator driver
-            var generator = new UniFFIGenerator();
-            GeneratorDriver driver = CSharpGeneratorDriver.Create(generator);
-
-            string stampPath = Path.Combine(tempDir, "target.uniffi.stamp");
-            var additionalText = new TestAdditionalText(stampPath, mockLibPath);
-
-            var options = new Dictionary<string, string>
-            {
-                ["build_metadata.AdditionalFiles.UniFFI"] = "true",
-                ["build_property.UniFFIEngine"] = "Dual",
-                ["build_property.UniFFIEnginePrefer"] = "PreferBoltFFI"
-            };
-            var optionsProvider = new TestAnalyzerConfigOptionsProvider(options);
-
-            var compilation = CSharpCompilation.Create("TestAssembly",
-                references: new[] { MetadataReference.CreateFromFile(typeof(object).Assembly.Location) });
-
-            driver = driver.AddAdditionalTexts(ImmutableArray.Create<AdditionalText>(additionalText));
-            driver = driver.WithUpdatedAnalyzerConfigOptions(optionsProvider);
-
-            // 3. Run generator
-            driver = driver.RunGenerators(compilation);
-            var runResult = driver.GetRunResult();
-
-            // 4. Assert that BoltFFIBindings was emitted
-            Assert.Contains(runResult.GeneratedTrees, t => t.FilePath.Contains("BoltFFIBindings.mock_pkg.g.cs"));
-
-            var boltTree = runResult.GeneratedTrees.First(t => t.FilePath.Contains("BoltFFIBindings.mock_pkg.g.cs"));
-            string text = boltTree.GetText().ToString();
-            Assert.Contains("public partial record struct SampleData(int Id)", text);
-        }
-        finally
-        {
-            if (Directory.Exists(tempDir))
-            {
-                try { Directory.Delete(tempDir, true); } catch { }
             }
-        }
+        }";
+
+        using var library = new BoltTestLibrary(boltJson);
+
+        var options = new Dictionary<string, string>
+        {
+            ["build_metadata.AdditionalFiles.UniFFI"] = "true",
+            ["build_property.UniFFIEngine"] = "Dual",
+            ["build_property.UniFFIEnginePrefer"] = "PreferBoltFFI"
+        };
+
+        var compilation = CSharpCompilation.Create("TestAssembly",
+            references: new[] { MetadataReference.CreateFromFile(typeof(object).Assembly.Location) });
+
+        var runResult = library.CreateDriver(options).RunGenerators(compilation).GetRunResult();
+        Assert.Null(Assert.Single(runResult.Results).Exception);
+
+        Assert.Contains(runResult.GeneratedTrees, t => t.FilePath.Contains("BoltFFIBindings.mock_pkg.g.cs"));
+
+        var boltTree = runResult.GeneratedTrees.First(t => t.FilePath.Contains("BoltFFIBindings.mock_pkg.g.cs"));
+        string text = boltTree.GetText().ToString();
+        Assert.Contains("public partial record struct SampleData(int Id)", text);
     }
 
     [Fact]
     public void IncrementalGenerator_EngineUniFFI_IgnoresBoltFFI()
     {
-        string tempDir = Path.Combine(Path.GetTempPath(), "uniffisharp_test_engine_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDir);
-        string mockLibPath = Path.Combine(tempDir, "mock_native.dll");
-
-        try
+        string boltJson = @"
         {
-            string boltJson = @"
-            {
-                ""magic"": ""boltffi.bindings"",
-                ""format"": { ""major"": 0, ""minor"": 1 },
-                ""surface"": ""Native"",
-                ""package"": {
-                    ""name"": { ""parts"": [""mock"", ""pkg""] }
-                },
-                ""bindings"": {
-                    ""Native"": {
-                        ""package"": {
-                            ""name"": { ""parts"": [""mock"", ""pkg""] }
-                        },
-                        ""decls"": []
-                    }
+            ""magic"": ""boltffi.bindings"",
+            ""format"": { ""major"": 0, ""minor"": 1 },
+            ""surface"": ""Native"",
+            ""package"": {
+                ""name"": { ""parts"": [""mock"", ""pkg""] }
+            },
+            ""bindings"": {
+                ""Native"": {
+                    ""package"": {
+                        ""name"": { ""parts"": [""mock"", ""pkg""] }
+                    },
+                    ""decls"": []
                 }
-            }";
-
-            byte[] jsonBytes = Encoding.UTF8.GetBytes(boltJson);
-            byte[] framed = new byte[8 + 8 + jsonBytes.Length];
-            Encoding.ASCII.GetBytes("BFFIMD01").CopyTo(framed, 0);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(framed.AsSpan(8, 8), (ulong)jsonBytes.Length);
-            jsonBytes.CopyTo(framed, 16);
-            File.WriteAllBytes(mockLibPath, framed);
-
-            var generator = new UniFFIGenerator();
-            GeneratorDriver driver = CSharpGeneratorDriver.Create(generator);
-
-            string stampPath = Path.Combine(tempDir, "target.uniffi.stamp");
-            var additionalText = new TestAdditionalText(stampPath, mockLibPath);
-
-            var options = new Dictionary<string, string>
-            {
-                ["build_metadata.AdditionalFiles.UniFFI"] = "true",
-                ["build_property.UniFFIEngine"] = "UniFFI" // Force UniFFI only
-            };
-            var optionsProvider = new TestAnalyzerConfigOptionsProvider(options);
-
-            var compilation = CSharpCompilation.Create("TestAssembly",
-                references: new[] { MetadataReference.CreateFromFile(typeof(object).Assembly.Location) });
-
-            driver = driver.AddAdditionalTexts(ImmutableArray.Create<AdditionalText>(additionalText));
-            driver = driver.WithUpdatedAnalyzerConfigOptions(optionsProvider);
-
-            driver = driver.RunGenerators(compilation);
-            var runResult = driver.GetRunResult();
-
-            // When UniFFIEngine is UniFFI, BoltFFI bindings must NOT be emitted
-            Assert.DoesNotContain(runResult.GeneratedTrees, t => t.FilePath.Contains("BoltFFIBindings"));
-        }
-        finally
-        {
-            if (Directory.Exists(tempDir))
-            {
-                try { Directory.Delete(tempDir, true); } catch { }
             }
-        }
+        }";
+
+        using var library = new BoltTestLibrary(boltJson);
+
+        var options = new Dictionary<string, string>
+        {
+            ["build_metadata.AdditionalFiles.UniFFI"] = "true",
+            ["build_property.UniFFIEngine"] = "UniFFI" // Force UniFFI only
+        };
+
+        var compilation = CSharpCompilation.Create("TestAssembly",
+            references: new[] { MetadataReference.CreateFromFile(typeof(object).Assembly.Location) });
+
+        var runResult = library.CreateDriver(options).RunGenerators(compilation).GetRunResult();
+        Assert.Null(Assert.Single(runResult.Results).Exception);
+
+        // When UniFFIEngine is UniFFI, BoltFFI bindings must NOT be emitted
+        Assert.DoesNotContain(runResult.GeneratedTrees, t => t.FilePath.Contains("BoltFFIBindings"));
     }
 
     [Fact]
