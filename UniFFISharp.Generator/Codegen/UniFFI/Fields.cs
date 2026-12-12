@@ -51,13 +51,8 @@ public static partial class CodeGenerator
         }
     }
 
-    private static void ReadFields(CSharpCodeBuilder cb, IEnumerable<FieldMetadata> fields,
-        string crate, Func<string, string>? resolve)
-    {
-        foreach (var field in fields)
-            cb.AppendLine($"var _{TypeHelper.ToCamelCase(field.Name).TrimStart('@')} = {TypeHelper.ConverterReadExpr(field.Type, "stream", crate, resolve)};");
-    }
-
-    private static string NamedArgument(FieldMetadata field) =>
-        $"{TypeHelper.ToPascalCase(field.Name)}: _{TypeHelper.ToCamelCase(field.Name).TrimStart('@')}";
+    private static string ReadFields(ConstructorFields<FieldMetadata> fields, string crate,
+        Func<string, string>? resolve, bool alwaysNamed) =>
+        fields.ReadArguments(static f => TypeHelper.ToPascalCase(f.Name),
+            f => TypeHelper.ConverterReadExpr(f.Type, "stream", crate, resolve), alwaysNamed);
 }

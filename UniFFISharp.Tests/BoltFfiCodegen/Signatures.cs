@@ -108,7 +108,7 @@ public partial class BoltFfiCodegenAndArbitrationTests
         Assert.Contains("/// <param name=\"Timeout\">", source);
         Assert.Contains("/// Timeout in seconds.", source);
         Assert.Contains("public partial record struct DbConfig(string Host, int Timeout = 30, int Retries = 3)", source);
-        Assert.Contains("return new DbConfig(Host: host, Timeout: timeout, Retries: retries);", source);
+        Assert.Contains("return new DbConfig(Timeout: reader.ReadI32(), Host: reader.ReadString(), Retries: reader.ReadI32());", source);
 
         // 3. Stream doc comments
         Assert.Contains("/// Stream of real-time metrics.", source);

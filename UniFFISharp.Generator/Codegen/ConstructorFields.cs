@@ -25,10 +25,11 @@ internal readonly struct ConstructorFields<T>
         }
     }
 
-    internal string ReadArguments(Func<T, string> parameterName, Func<T, string> read)
+    internal string ReadArguments(Func<T, string> parameterName, Func<T, string> read, bool alwaysNamed = false)
     {
         // C# evaluates named arguments in source order, including reads that advance the cursor.
-        if (ReferenceEquals(Parameters, wire)) return string.Join(", ", wire.Select(read));
+        // A constructor supplied by the other engine can have a different order.
+        if (!alwaysNamed && ReferenceEquals(Parameters, wire)) return string.Join(", ", wire.Select(read));
         return string.Join(", ", wire.Select(field => $"{parameterName(field)}: {read(field)}"));
     }
 }

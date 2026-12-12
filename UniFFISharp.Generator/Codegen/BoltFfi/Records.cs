@@ -1,4 +1,3 @@
-using System.Linq;
 using System.Text;
 using UniFFISharp.Generator.Metadata.BoltFfi;
 
@@ -26,12 +25,9 @@ internal sealed partial class BoltFfiEmitter
             sb.AppendLine($"            return reader.ReadUnmanaged<{recordName}>();");
         else
         {
-            foreach (var f in record.Fields)
-            {
-                sb.AppendLine($"            var {ToCamel(f.Name)} = {WireReadExpr(f.Type)};");
-            }
-            var consArgs = fields.Parameters.Select(f => $"{ToPascal(f.Name)}: {ToCamel(f.Name)}");
-            sb.AppendLine($"            return new {recordName}({string.Join(", ", consArgs)});");
+            string args = fields.ReadArguments(f => FieldParameterName(f, FieldOwner.Record),
+                f => WireReadExpr(f.Type), alwaysNamed: true);
+            sb.AppendLine($"            return new {recordName}({args});");
         }
         sb.AppendLine("        }");
 

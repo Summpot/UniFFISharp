@@ -142,6 +142,75 @@ public class FieldOrderTests
     }
 
     [Fact]
+    public void EncodedRecordCanHaveAFieldNamedReaderWithoutShadowingTheCursor()
+    {
+        var model = BoltModel(false);
+        var integer = BoltFfiType.ParsePrimitive("I32");
+        model.Bindings.Native!.Decls.Add(new()
+        {
+            Kind = BoltFfiDeclKind.Record,
+            Record = new()
+            {
+                Name = new() { Parts = { "row" } },
+                Fields =
+                {
+                    new() { Name = "reader", Type = integer, DefaultValue = "7" },
+                    new() { Name = "class", Type = integer },
+                    new() { Name = "writer", Type = integer }
+                }
+            }
+        });
+        string source = BoltFfiCodeGenerator.Generate(model, "demo.dll", "Demo");
+        int[] values = Run(source, """
+            using Demo;
+            using UniFFISharp.BoltFfi;
+            public static class Probe
+            {
+                public static int[] Read()
+                {
+                    var reader = new WireReader(new byte[] { 11,0,0,0, 22,0,0,0, 33,0,0,0 });
+                    var row = Row.Decode(ref reader);
+                    var writer = new ValueWireWriter(stackalloc byte[12]);
+                    row.Encode(ref writer);
+                    var bytes = writer.WrittenSpan;
+                    return [row.Reader, row.Class, row.Writer, reader.Position, new Row(1,2).Reader, bytes[0], bytes[4], bytes[8]];
+                }
+            }
+            """);
+        Assert.Equal(new[] { 11, 22, 33, 12, 7, 11, 22, 33 }, values);
+    }
+
+    [Fact]
+    public void UniRecordReadsWireOrderWhenAnExternalConstructorUsesAnotherOrder()
+    {
+        var component = new ComponentInterface
+        {
+            CrateName = "demo", Namespace = "Demo",
+            Records = { new() { Name = "Row", Fields = UniModel(EnumShape.Enum).Enums[0].Variants[0].Fields } }
+        };
+        component.Records[0].Fields[0].DefaultValue = null;
+        string source = CodeGenerator.Generate(component, "demo.dll", null,
+            new CodeGeneratorOptions { SuppressTypeDefinitions = ["Row"] });
+        int[] values = Run(source, """
+            using Demo;
+            using UniFFISharp.Streams;
+            namespace Demo { public record struct Row(int Second, int First); }
+
+            public static class Probe
+            {
+                public static unsafe int[] Read()
+                {
+                    byte* data = stackalloc byte[8] { 0,0,0,11, 0,0,0,22 };
+                    var stream = new BigEndianStream(data, 8);
+                    var value = FfiConverterTypeRow.INSTANCE.Read(ref stream);
+                    return [value.First, value.Second, checked((int)stream.Position)];
+                }
+            }
+            """);
+        Assert.Equal(new[] { 11, 22, 8 }, values);
+    }
+
+    [Fact]
     public void NativeUnionDecoderBindsArgumentsByNameWithoutReorderingReads()
     {
         string source = BoltFfiCodeGenerator.Generate(BoltModel(false), "demo.dll", "Demo",

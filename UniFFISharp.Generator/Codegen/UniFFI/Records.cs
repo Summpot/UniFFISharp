@@ -10,18 +10,18 @@ public static partial class CodeGenerator
     {
         string recordName = TypeHelper.ToPascalCase(rec.Name);
         bool suppressDecl = IsTypeSuppressed(options, rec.Name, recordName);
-        var orderedFields = Fields(rec.Fields).Parameters;
+        var fields = Fields(rec.Fields);
 
         if (!suppressDecl)
         {
             // Record Declaration
             AppendDocComment(cb, rec.Docstring);
-            foreach (var field in orderedFields)
+            foreach (var field in fields.Parameters)
             {
                 AppendParamComment(cb, TypeHelper.ToPascalCase(field.Name), field.Docstring);
             }
 
-            string parameters = FieldParameters(orderedFields, crateNorm, namespaceResolver);
+            string parameters = FieldParameters(fields.Parameters, crateNorm, namespaceResolver);
             cb.AppendLine("[StructLayout(LayoutKind.Sequential)]");
             cb.AppendLine($"public partial record struct {recordName}({parameters});");
             cb.AppendLine();
@@ -48,16 +48,8 @@ public static partial class CodeGenerator
             cb.AppendLine("[SkipLocalsInit]");
             using (cb.Block($"public override {recordName} Read(ref BigEndianStream stream)"))
             {
-                ReadFields(cb, rec.Fields, crateNorm, namespaceResolver);
-                cb.AppendLine($"return new {recordName}(");
-                cb.Indent();
-                for (int i = 0; i < orderedFields.Count; i++)
-                {
-                    string comma = (i < orderedFields.Count - 1) ? "," : "";
-                    cb.AppendLine($"{NamedArgument(orderedFields[i])}{comma}");
-                }
-                cb.Unindent();
-                cb.AppendLine(");");
+                string args = ReadFields(fields, crateNorm, namespaceResolver, alwaysNamed: true);
+                cb.AppendLine($"return new {recordName}({args});");
             }
         }
         cb.AppendLine();

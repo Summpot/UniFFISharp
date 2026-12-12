@@ -230,18 +230,7 @@ public static partial class CodeGenerator
                     {
                         using (cb.Block($"case {tag}:"))
                         {
-                            var fields = Fields(variant.Fields);
-                            string args;
-                            if (enm.IsError)
-                            {
-                                args = fields.ReadArguments(f => TypeHelper.ToPascalCase(f.Name),
-                                    f => TypeHelper.ConverterReadExpr(f.Type, "stream", crateNorm, namespaceResolver));
-                            }
-                            else
-                            {
-                                ReadFields(cb, variant.Fields, crateNorm, namespaceResolver);
-                                args = string.Join(", ", fields.Parameters.Select(NamedArgument));
-                            }
+                            string args = ReadFields(Fields(variant.Fields), crateNorm, namespaceResolver, alwaysNamed: !enm.IsError);
                             string value = $"new {enumName}.{name}({args})";
                             if (!enm.IsError && options.EffectiveUseNativeUnions) value = $"new {enumName}({value})";
                             cb.AppendLine($"return {value};");
