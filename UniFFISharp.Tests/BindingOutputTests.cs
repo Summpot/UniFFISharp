@@ -123,6 +123,16 @@ public class BindingOutputTests
     }
 
     [Fact]
+    public void RedirectedBoltImportsTheNamespaceDeclaredByUniFfi()
+    {
+        Emit("Error", "Bindings.Bolt", root: "my_sdk");
+        Assert.Empty(diagnostics);
+        Assert.Contains("namespace MySdk;", Uni);
+        Assert.Contains("namespace Bindings.Bolt", Bolt);
+        GeneratedBindings.Compile(Uni, Bolt);
+    }
+
+    [Fact]
     public void ErrorReportsEachCollidingSymbolIncludingTheMethodsClass()
     {
         component.Records.Add(new RecordMetadata { Name = "GeometryCoreMethods" });

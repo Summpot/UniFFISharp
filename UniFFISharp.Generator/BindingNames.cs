@@ -20,6 +20,14 @@ internal static class BindingNames
     internal static string UnqualifyNamespace(string ns) =>
         ns.StartsWith("global::", StringComparison.Ordinal) ? ns.Substring("global::".Length) : ns;
 
+    // UniFFI has historically normalized the configured namespace when
+    // declaring it. References to that declaration must use the same spelling.
+    internal static string UniFfiNamespace(string? configured, string declared, string crate)
+    {
+        string name = string.IsNullOrEmpty(configured) ? declared : configured!;
+        return ToPascalCase(string.IsNullOrEmpty(name) ? crate : UnqualifyNamespace(name));
+    }
+
     internal static string MethodsClass(string pascalCrate) => pascalCrate + "Methods";
 
     internal static string CallbackInterface(string pascalName) => "I" + pascalName.TrimStart('@');

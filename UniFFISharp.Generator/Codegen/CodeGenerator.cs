@@ -38,8 +38,7 @@ public static partial class CodeGenerator
         options ??= new CodeGeneratorOptions();
         var cb = new CSharpCodeBuilder();
         var sizes = new FixedSizeResolver(ci);
-        string rawNs = !string.IsNullOrEmpty(options.ResolvedNamespace) ? options.ResolvedNamespace! : ci.Namespace;
-        string ns = TypeHelper.ToPascalCase(string.IsNullOrEmpty(rawNs) ? ci.CrateName : BindingNames.UnqualifyNamespace(rawNs));
+        string ns = BindingNames.UniFfiNamespace(options.ResolvedNamespace, ci.Namespace, ci.CrateName);
         string crateNorm = TypeHelper.SanitizeIdentifier(BindingNames.NormalizeCrate(ci.CrateName));
         string dllNameNoExt = TypeHelper.SanitizeIdentifier(Path.GetFileNameWithoutExtension(dllFileName));
 

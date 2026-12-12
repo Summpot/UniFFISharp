@@ -105,8 +105,8 @@ internal sealed class BindingOutput
             string ns = crates.Resolve(crate);
             var uni = paired.TryGetValue(crate, out var shared) ? shared : options.Clone();
             uni.ResolvedNamespace = ns;
-            uni.MethodConfigs ??= methods.ForUniFFI(crate, BindingNames.ToPascalCase(ns), component);
-            string source = CodeGenerator.Generate(component, fileName, crates.Resolve, uni, callbacks);
+            uni.MethodConfigs ??= methods.ForUniFFI(crate, crates.ResolveReference(crate), component);
+            string source = CodeGenerator.Generate(component, fileName, crates.ResolveReference, uni, callbacks);
             addSource($"UniFFIBindings.{crate}.g.cs", source);
         }
     }

@@ -57,6 +57,22 @@ public class CrateMapTests
     }
 
     [Fact]
+    public void ALocalDeclarationOwnsItsSpellingWhileExternalCratesKeepTheConfiguredNamespace()
+    {
+        var component = new ComponentInterface
+        {
+            CrateName = "test-app",
+            Records = { new RecordMetadata { Name = "item" } }
+        };
+        var crates = new CrateMap([component], new NamespaceConfig("my_sdk, other=global::external_types"));
+        Assert.Equal("my_sdk", crates.Resolve("test_app"));
+        Assert.Equal("MySdk", crates.ResolveReference("test_app"));
+        Assert.Equal("external_types", crates.ResolveReference("other"));
+        Assert.Equal("MySdk", crates.TypeNamespaces("Bolt", [])["item"]);
+        Assert.Equal(["MySdk"], crates.Imports("Bolt"));
+    }
+
+    [Fact]
     public void StandaloneBoltLibrariesBypassAggregateFiltering()
     {
         var crates = new CrateMap([], new NamespaceConfig("App"));

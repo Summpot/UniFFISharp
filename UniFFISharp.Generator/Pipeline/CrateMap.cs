@@ -10,7 +10,7 @@ namespace UniFFISharp.Generator;
 internal sealed class CrateMap
 {
     private readonly NamespaceConfig namespaces;
-    private readonly Dictionary<string, string> crateNamespaces = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string Configured, string Emitted)> crateNamespaces = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> symbolOwners = new(StringComparer.OrdinalIgnoreCase);
     internal IReadOnlyList<ComponentInterface> Components { get; }
     internal HashSet<string> ErrorEnums { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -23,7 +23,8 @@ internal sealed class CrateMap
         {
             var component = Components[i];
             string crate = BindingNames.NormalizeCrate(component.CrateName);
-            crateNamespaces[crate] = namespaces.ResolveNamespace(component.CrateName, isRootCrate: i == 0);
+            string ns = namespaces.ResolveNamespace(component.CrateName, isRootCrate: i == 0);
+            crateNamespaces[crate] = (ns, BindingNames.UniFfiNamespace(ns, component.Namespace, component.CrateName));
             foreach (var type in TypeNames(component)) Register(symbolOwners, type, crate);
             foreach (var fn in component.Functions) Register(symbolOwners, fn.Name, crate);
             foreach (var error in component.Enums.Where(e => e.IsError))
@@ -59,16 +60,23 @@ internal sealed class CrateMap
     internal ComponentInterface? Find(string crate) =>
         Components.FirstOrDefault(c => string.Equals(BindingNames.NormalizeCrate(c.CrateName), crate, StringComparison.OrdinalIgnoreCase));
 
-    internal string Resolve(string crate)
+    // Pair engines by configuration. Only local UniFFI components have a
+    // known declaration. Preserve a caller-supplied external namespace verbatim.
+    private (string Configured, string Emitted) Lookup(string crate)
     {
         string key = BindingNames.NormalizeCrate(crate);
-        return crateNamespaces.TryGetValue(key, out var ns) ? ns : namespaces.ResolveNamespace(key, false);
+        if (crateNamespaces.TryGetValue(key, out var ns)) return ns;
+        string external = namespaces.ResolveNamespace(key, false);
+        return (external, external);
     }
+
+    internal string Resolve(string crate) => Lookup(crate).Configured;
+    internal string ResolveReference(string crate) => Lookup(crate).Emitted;
 
     internal IEnumerable<string> Imports(string target)
     {
         string current = BindingNames.UnqualifyNamespace(target);
-        return crateNamespaces.Values.Where(ns => !string.IsNullOrWhiteSpace(ns)).Select(BindingNames.UnqualifyNamespace)
+        return crateNamespaces.Values.Select(ns => ns.Emitted).Where(ns => !string.IsNullOrWhiteSpace(ns))
             .Where(ns => !string.Equals(ns, current, StringComparison.OrdinalIgnoreCase)).Distinct();
     }
 
@@ -76,7 +84,7 @@ internal sealed class CrateMap
     {
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var pair in symbolOwners)
-            if (crateNamespaces.TryGetValue(pair.Value, out var ns)) map[pair.Key] = ns;
+            if (crateNamespaces.TryGetValue(pair.Value, out var ns)) map[pair.Key] = ns.Emitted;
         // A local BoltFFI declaration takes precedence over an imported name.
         foreach (var decl in declarations)
             if (!string.IsNullOrEmpty(decl.DeclName)) Register(map, decl.DeclName, target);
