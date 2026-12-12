@@ -39,11 +39,21 @@ internal static class CallbackLibrary
         using System;
         using System.Collections.Generic;
         using System.Runtime.InteropServices;
+        using System.Threading;
         using UniFFISharp.Types;
         namespace Probe;
+        // Observe the generated async-void continuation's finally block,
+        // including cases that intentionally send no result.
+        internal sealed class Completion : SynchronizationContext
+        {
+            public readonly ManualResetEventSlim Finished = new();
+            public override void OperationCompleted() => Finished.Set();
+        }
+
         internal static partial class _UniFFILib_probe
         {
             private static readonly List<IntPtr> buffers = new();
+            private static Action beforeAllocation = static () => { };
             private static int frees;
             private static IntPtr table;
             private static uint ffi_probe_uniffi_contract_version() => 0;
@@ -51,6 +61,7 @@ internal static class CallbackLibrary
 
             private static RustBuffer ffi_probe_rustbuffer_alloc(ulong size, ref UniffiRustCallStatus status)
             {
+                beforeAllocation();
                 var data = Marshal.AllocHGlobal(checked((int)size));
                 buffers.Add(data);
                 return new RustBuffer { data = data, capacity = size };

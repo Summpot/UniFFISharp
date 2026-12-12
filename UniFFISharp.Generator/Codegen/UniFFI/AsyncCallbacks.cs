@@ -53,7 +53,6 @@ public static partial class CodeGenerator
                 {
                     DropCallback("pSyncDrop");
                     TaskResult(slot, deferred: false);
-                    Reply(slot, "syncRet");
                     cb.AppendLine("return;");
                 }
                 cb.AppendLine();
@@ -72,10 +71,6 @@ public static partial class CodeGenerator
                 using (cb.Block("try"))
                 {
                     TaskResult(slot, deferred: true);
-                    using (cb.Block("if (futureHandle.TryClaimCallback())"))
-                    {
-                        using (cb.Block("unsafe")) Reply(slot, "ret");
-                    }
                 }
                 using (cb.Block("catch")) { }
                 using (cb.Block("finally"))
@@ -102,7 +97,13 @@ public static partial class CodeGenerator
             var method = slot.Method;
             string result = deferred ? "ret" : "syncRet";
             string status = $"{result}.callStatus.";
+            Lowering? output = deferred && method.ReturnType is { } type && !TypeHelper.IsFfiPrimitive(type)
+                ? new Lowering(type, crate, resolve) : null;
+            Lowering? error = deferred && method.Throws != null ? new Lowering(method.Throws, crate, resolve) : null;
+            bool track = output?.TracksHandles == true || error?.TracksHandles == true;
+
             cb.AppendLine($"var {result} = new {slot.ResultStruct}();");
+            if (track) cb.AppendLine("var __pendingHandles = new LoweredHandles();");
             using (cb.Block("try"))
             {
                 string read = deferred ? "await callbackTask.ConfigureAwait(false)" : "callbackTask.GetAwaiter().GetResult()";
@@ -110,29 +111,89 @@ public static partial class CodeGenerator
                 else
                 {
                     cb.AppendLine($"var result = {read};");
-                    cb.AppendLine($"{result}.returnValue = {Lower(method.ReturnType, "result")};");
+                    if (output is { } plan)
+                    {
+                        cb.AppendLine("if (futureHandle.IsDropped) return;");
+                        LowerReply(plan, $"{result}.returnValue", "result");
+                    }
+                    else cb.AppendLine($"{result}.returnValue = {Lower(method.ReturnType, "result")};");
                 }
                 cb.AppendLine($"{status}code = UniffiCallbackResponseStatus.SUCCESS;");
             }
             if (method.Throws != null)
             {
                 using (cb.Block($"catch ({ManagedType(method.Throws)} ex)"))
-                    DeclaredError(status, method.Throws, "ex");
+                {
+                    if (deferred) cb.AppendLine("if (futureHandle.IsDropped) return;");
+                    DeclaredError(status, method.Throws, "ex", error);
+                }
             }
-            if (deferred)
+            using (cb.Block("catch (Exception ex)"))
             {
-                using (cb.Block("catch (OperationCanceledException) when (futureHandle.IsDropped)"))
-                    cb.AppendLine("return;");
+                if (deferred) cb.AppendLine("if (futureHandle.IsDropped) return;");
+                UnexpectedError(status, "ex.Message");
             }
-            using (cb.Block("catch (Exception ex)")) UnexpectedError(status, "ex.Message");
+
+            if (!deferred)
+            {
+                Reply(slot, result);
+                return;
+            }
+
+            // A drop can arrive inside Lower, after the early checks. Rust owns
+            // the buffer and its handles only if this continuation wins the claim.
+            using (cb.Block("if (futureHandle.TryClaimCallback())"))
+            {
+                using (cb.Block("unsafe")) Reply(slot, result);
+            }
+            using (cb.Block("else"))
+            {
+                if (track)
+                {
+                    using (cb.Block("try")) ReleaseReply(output, error);
+                    using (cb.Block("finally")) cb.AppendLine("__pendingHandles.Release();");
+                }
+                else ReleaseReply(output, error);
+            }
         }
 
-        private void DeclaredError(string status, UniFFIType type, string exception)
+        private void LowerReply(Lowering plan, string target, string value)
+        {
+            string assign = $"{target} = {plan.Lower(value)};";
+            if (!plan.TracksHandles)
+            {
+                cb.AppendLine(assign);
+                return;
+            }
+
+            // A failed composite write frees the buffer inside the converter.
+            // Roll back its partial handles before constructing an error reply.
+            using (cb.Block("try")) cb.AppendLine(assign);
+            using (cb.Block("catch"))
+            {
+                cb.AppendLine("__pendingHandles.Release();");
+                cb.AppendLine("throw;");
+            }
+        }
+
+        private void ReleaseReply(Lowering? output, Lowering? error)
+        {
+            if (output?.Release("ret.returnValue") is { } value) cb.AppendLine(value);
+            if (error?.Release("ret.callStatus.error_buf") is { } declared)
+            {
+                using (cb.Block("if (ret.callStatus.IsError())")) cb.AppendLine(declared);
+                cb.AppendLine("else if (ret.callStatus.error_buf.data != 0) _UniFFILib.Free(ret.callStatus.error_buf);");
+            }
+            else cb.AppendLine("if (ret.callStatus.error_buf.data != 0) _UniFFILib.Free(ret.callStatus.error_buf);");
+        }
+
+        private void DeclaredError(string status, UniFFIType type, string exception, Lowering? error = null)
         {
             using (cb.Block("try"))
             {
                 cb.AppendLine($"{status}code = UniffiCallbackResponseStatus.ERROR;");
-                cb.AppendLine($"{status}error_buf = {Converter(type)}.Lower({exception});");
+                if (error is { } plan) LowerReply(plan, status + "error_buf", exception);
+                else cb.AppendLine($"{status}error_buf = {Converter(type)}.Lower({exception});");
             }
             using (cb.Block("catch"))
                 cb.AppendLine($"{status}code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");

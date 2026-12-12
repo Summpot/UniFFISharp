@@ -22,6 +22,19 @@ public class AsyncDispatchTests
         Assert.Equal(new[] { 1, expectedStatus, 1, 1 }, observed);
     }
 
+    [Theory]
+    [InlineData("deferred-drop", 0)]
+    [InlineData("deferred-drop-failure", 0)]
+    [InlineData("deferred-drop-fault", 0)]
+    [InlineData("deferred-drop-cancel", 0)]
+    [InlineData("deferred-drop-during", 1)]
+    [InlineData("deferred-drop-during-failure", 1)]
+    [InlineData("deferred-drop-during-fault", 1)]
+    public void DropSuppressesTheReplyAndReleasesAnyUnsentBuffers(string outcome, int allocations)
+    {
+        Assert.Equal(new[] { 0, 0, allocations, allocations }, Run(outcome));
+    }
+
     private static int[] Run(string outcome)
     {
         var method = new TraitMethodMetadata
@@ -56,14 +69,6 @@ public class AsyncDispatchTests
                 "throw-unexpected" => throw new Exception("unexpected"),
                 _ => Pending.Task
             };
-        }
-
-        // Observe the generated async-void continuation's finally block,
-        // including cases that intentionally send no result.
-        internal sealed class Completion : SynchronizationContext
-        {
-            public readonly ManualResetEventSlim Finished = new();
-            public override void OperationCompleted() => Finished.Set();
         }
 
         internal static partial class _UniFFILib_probe
@@ -102,6 +107,15 @@ public class AsyncDispatchTests
                     {
                         if (replies != 0 || !_UniFFIAsync.ForeignFuturesMap.TryGet(drop.handle, out _))
                             throw new Exception("Missing pending future");
+                        // Deliver the native drop deterministically, either before the
+                        // continuation runs or inside the allocator that builds its reply.
+                        if (outcome.Contains("-during"))
+                        {
+                            var pending = drop;
+                            beforeAllocation = () => Drop(pending);
+                        }
+                        else if (outcome.Contains("-drop")) Drop(drop);
+
                         if (outcome.EndsWith("-failure")) sink.Pending.SetException(new Problem.Failed());
                         else if (outcome.EndsWith("-fault")) sink.Pending.SetException(new Exception("unexpected"));
                         else if (outcome.EndsWith("-cancel")) sink.Pending.SetCanceled();
@@ -114,6 +128,9 @@ public class AsyncDispatchTests
                     if (_UniFFIAsync.ForeignFuturesMap.TryGet(drop.handle, out _))
                         throw new Exception("Leaked pending future");
                     Drop(drop);
+                    if (outcome.Contains("-drop"))
+                        return new[] { replies, reply.callStatus.code, buffers.Count, frees };
+
                     if (received != 1234) throw new Exception("Incorrect callback data");
                     if (reply.callStatus.IsSuccess())
                     {
