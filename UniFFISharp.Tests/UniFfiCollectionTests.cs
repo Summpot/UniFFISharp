@@ -69,4 +69,46 @@ public class UniFfiCollectionTests
         Assert.Equal(3, Read("empty", 3, 0));
         Reject("empty", -1, 0);
     }
+
+    [Theory]
+    [InlineData(false, 5)]
+    [InlineData(true, 13)]
+    public void MixedMapsCountTheActualKeyWidthAndOneOptionalTag(bool wide, int bytes)
+    {
+        var empty = new UniFFIType { Kind = TypeKind.Record, Name = "Empty" };
+        var option = new UniFFIType { Kind = TypeKind.Option, InnerType = UniFFIType.Primitive(TypeKind.Boolean) };
+        UniFFIType Map(UniFFIType key) => new() { Kind = TypeKind.Map, KeyType = key, ValueType = option };
+        var component = new ComponentInterface
+        {
+            CrateName = "demo", Namespace = "Demo", Records = { new() { Name = "Empty" } },
+            Functions =
+            {
+                new() { Name = "empty_keys", ReturnType = Map(empty) },
+                new() { Name = "wide_keys", ReturnType = Map(UniFFIType.Primitive(TypeKind.Int64)) }
+            }
+        };
+        var assembly = GeneratedBindings.Compile(CodeGenerator.Generate(component, "demo.dll"), """
+            using Demo;
+            using UniFFISharp.Streams;
+            public static class Probe
+            {
+                public static unsafe long Run(bool wide, bool truncate)
+                {
+                    byte* bytes = stackalloc byte[13];
+                    var output = new BigEndianStream(bytes, 13);
+                    var large = FfiConverterMapInt64_OptionalBoolean.INSTANCE;
+                    var empty = FfiConverterMapEmpty_OptionalBoolean.INSTANCE;
+                    if (wide) large.Write(new() { [12] = null }, ref output);
+                    else empty.Write(new() { [new Empty()] = null }, ref output);
+                    var input = new BigEndianStream(bytes, output.Position - (truncate ? 1 : 0));
+                    var result = wide ? large.Read(ref input)[12] : empty.Read(ref input)[new Empty()];
+                    return input.HasRemaining() || result != null ? -1 : input.Position;
+                }
+            }
+            """);
+        var run = assembly.GetType("Probe")!.GetMethod("Run")!.CreateDelegate<System.Func<bool, bool, long>>();
+        Assert.Equal(bytes, run(wide, false));
+        var error = Assert.Throws<UniffiException>(() => run(wide, true));
+        Assert.Contains("map count", error.Message);
+    }
 }

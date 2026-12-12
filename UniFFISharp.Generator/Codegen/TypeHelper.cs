@@ -211,5 +211,9 @@ public static class TypeHelper
     }
 
     public static bool TryGetFixedAllocationSize(UniFFIType type, ComponentInterface? ci, out int size)
-        => new FixedSizeResolver(ci).TryGetSize(type, out size);
+    {
+        int? width = new FixedSizeResolver(ci).GetSize(type);
+        size = width.GetValueOrDefault();
+        return width.HasValue;
+    }
 }

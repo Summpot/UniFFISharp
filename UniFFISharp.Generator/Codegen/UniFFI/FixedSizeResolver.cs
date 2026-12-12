@@ -13,12 +13,11 @@ internal sealed class FixedSizeResolver(ComponentInterface? component)
     private Dictionary<string, RecordMetadata>? _records;
     private readonly Dictionary<string, int> _sizes = new(StringComparer.Ordinal);
 
-    internal bool TryGetSize(UniFFIType type, out int size)
+    internal int? GetSize(UniFFIType type)
     {
         int width = Lookup(type, out var record);
         if (record != null) width = Measure(record);
-        size = Math.Max(width, 0);
-        return width >= 0;
+        return width >= 0 ? width : null;
     }
 
     // A cache miss on a local record returns its definition to the traversal.

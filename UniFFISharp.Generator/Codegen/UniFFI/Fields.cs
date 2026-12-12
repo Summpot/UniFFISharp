@@ -28,7 +28,7 @@ public static partial class CodeGenerator
         var dynamicSizes = new List<string>();
         foreach (var field in fields)
         {
-            if (sizes.TryGetSize(field.Type, out int size))
+            if (sizes.GetSize(field.Type) is int size)
                 fixedSize += size;
             else
                 dynamicSizes.Add($"{TypeHelper.ConverterInstance(field.Type, crate, resolve)}.AllocationSize({receiver}.{TypeHelper.ToPascalCase(field.Name)})");

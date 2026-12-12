@@ -106,10 +106,13 @@ public static partial class CodeGenerator
         cb.AppendLine();
     }
 
+    // A variable-sized field needs at least one byte. A known empty record
+    // needs zero. Sum map fields independently even when only one is fixed.
+    private static long MinimumBytes(int? width) => width ?? 1;
+
     private static void ReadCollectionCount(CSharpCodeBuilder cb, string kind, long minimumBytes)
     {
         cb.AppendLine("int count = stream.ReadInt32();");
-        // Empty records consume no bytes. All other counts are bounded before allocation.
         string condition = minimumBytes switch
         {
             > 1 => $"count < 0 || (long)count * {minimumBytes} > stream.Remaining",
@@ -135,7 +138,7 @@ public static partial class CodeGenerator
         string writeExpr = TypeHelper.ConverterWriteExpr(inner, "item", "stream", crateNorm, namespaceResolver);
         string readExpr = TypeHelper.ConverterReadExpr(inner, "stream", crateNorm, namespaceResolver);
         string convName = TypeHelper.ConverterClassName(type);
-        bool isFixed = sizes.TryGetSize(inner, out int innerSize);
+        int? innerSize = sizes.GetSize(inner);
 
         using (cb.Block($"internal sealed partial class {convName} : FfiConverterRustBuffer<{innerCsType}?>"))
         {
@@ -144,7 +147,7 @@ public static partial class CodeGenerator
             cb.AppendLine("[SkipLocalsInit]");
             using (cb.Block($"public override int AllocationSize({innerCsType}? value)"))
             {
-                if (isFixed && innerSize < int.MaxValue)
+                if (innerSize is < int.MaxValue)
                 {
                     cb.AppendLine($"return value == null ? 1 : {1 + innerSize};");
                 }
@@ -191,8 +194,8 @@ public static partial class CodeGenerator
         {
             BufferConverterMembers(cb, convName);
             cb.AppendLine();
-            bool isFixed = sizes.TryGetSize(inner, out int elemSize);
-            CollectionSize(cb, $"List<{innerCsType}>", isFixed ? elemSize : null,
+            int? elemSize = sizes.GetSize(inner);
+            CollectionSize(cb, $"List<{innerCsType}>", elemSize,
                 $"{innerConverter}.AllocationSize(item)", "CollectionsMarshal.AsSpan(value)");
             if (TypeHelper.IsFfiPrimitive(inner))
             {
@@ -232,7 +235,7 @@ public static partial class CodeGenerator
                 cb.AppendLine("[SkipLocalsInit]");
                 using (cb.Block($"public override List<{innerCsType}> Read(ref BigEndianStream stream)"))
                 {
-                    ReadCollectionCount(cb, "sequence", isFixed ? elemSize : 1);
+                    ReadCollectionCount(cb, "sequence", MinimumBytes(elemSize));
                     cb.AppendLine($"if (count == 0) return new List<{innerCsType}>(0);");
                     cb.AppendLine($"var list = new List<{innerCsType}>(count);");
                     cb.AppendLine("CollectionsMarshal.SetCount(list, count);");
@@ -262,18 +265,16 @@ public static partial class CodeGenerator
         string valReadExpr = TypeHelper.ConverterReadExpr(val, "stream", crateNorm, namespaceResolver);
         string convName = TypeHelper.ConverterClassName(type);
 
-        bool keyFixed = sizes.TryGetSize(key, out int keySize);
-        bool valFixed = sizes.TryGetSize(val, out int valSize);
-        bool isFixed = keyFixed && valFixed;
-        long pairSize = isFixed ? (long)keySize + valSize : 2;
-        string keySizeExpr = keyFixed ? keySize.ToString() : $"{keyConverter}.AllocationSize(item.Key)";
-        string valSizeExpr = valFixed ? valSize.ToString() : $"{valConverter}.AllocationSize(item.Value)";
+        int? keySize = sizes.GetSize(key);
+        int? valSize = sizes.GetSize(val);
+        string keySizeExpr = keySize?.ToString() ?? $"{keyConverter}.AllocationSize(item.Key)";
+        string valSizeExpr = valSize?.ToString() ?? $"{valConverter}.AllocationSize(item.Value)";
 
         using (cb.Block($"internal sealed partial class {convName} : FfiConverterRustBuffer<Dictionary<{keyCsType}, {valCsType}>>"))
         {
             BufferConverterMembers(cb, convName);
             cb.AppendLine();
-            CollectionSize(cb, $"Dictionary<{keyCsType}, {valCsType}>", isFixed ? pairSize : null,
+            CollectionSize(cb, $"Dictionary<{keyCsType}, {valCsType}>", (long?)keySize + valSize,
                 $"{keySizeExpr} + {valSizeExpr}");
             cb.AppendLine("[SkipLocalsInit]");
             using (cb.Block($"public override void Write(Dictionary<{keyCsType}, {valCsType}> value, ref BigEndianStream stream)"))
@@ -294,7 +295,7 @@ public static partial class CodeGenerator
             cb.AppendLine("[SkipLocalsInit]");
             using (cb.Block($"public override Dictionary<{keyCsType}, {valCsType}> Read(ref BigEndianStream stream)"))
             {
-                ReadCollectionCount(cb, "map", pairSize);
+                ReadCollectionCount(cb, "map", MinimumBytes(keySize) + MinimumBytes(valSize));
                 cb.AppendLine($"var dict = new Dictionary<{keyCsType}, {valCsType}>(count);");
                 using (cb.Block("for (int i = 0; i < count; i++)"))
                 {
@@ -317,14 +318,13 @@ public static partial class CodeGenerator
         string readItemExpr = TypeHelper.ConverterReadExpr(inner, "stream", crateNorm, namespaceResolver);
         string convName = TypeHelper.ConverterClassName(type);
 
-        bool isFixed = sizes.TryGetSize(inner, out int elemSize);
-        int minBytes = isFixed ? elemSize : 1;
+        int? elemSize = sizes.GetSize(inner);
 
         using (cb.Block($"public sealed partial class {convName} : FfiConverterRustBuffer<HashSet<{innerCsType}>>"))
         {
             BufferConverterMembers(cb, convName);
             cb.AppendLine();
-            CollectionSize(cb, $"HashSet<{innerCsType}>", isFixed ? elemSize : null,
+            CollectionSize(cb, $"HashSet<{innerCsType}>", elemSize,
                 $"{innerConverter}.AllocationSize(item)");
             cb.AppendLine("[SkipLocalsInit]");
             using (cb.Block($"public override void Write(HashSet<{innerCsType}> value, ref BigEndianStream stream)"))
@@ -344,7 +344,7 @@ public static partial class CodeGenerator
             cb.AppendLine("[SkipLocalsInit]");
             using (cb.Block($"public override HashSet<{innerCsType}> Read(ref BigEndianStream stream)"))
             {
-                ReadCollectionCount(cb, "set", minBytes);
+                ReadCollectionCount(cb, "set", MinimumBytes(elemSize));
                 cb.AppendLine($"var set = new HashSet<{innerCsType}>(count);");
                 using (cb.Block("for (int i = 0; i < count; i++)"))
                 {
