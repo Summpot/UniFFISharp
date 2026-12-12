@@ -12,6 +12,18 @@
     <EmbeddedResource Include="..\UniFFISharp\build\UniFFISharp.props" LogicalName="UniFFISharp.props" />
   </ItemGroup>
 
+  <!-- Recompile these sources without the host or either emitter in the boundary tests. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\UniFFISharp.Generator\BindingNames.cs"
+                      LogicalName="Boundary.Shared.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\UniFFISharp.Generator\Metadata\*.cs;..\UniFFISharp.Generator\NumericBinding.cs"
+                      LogicalName="Boundary.UniFFI.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\UniFFISharp.Generator\Metadata\BoltFfi\**\*.cs;..\UniFFISharp.Generator\BoltFfiBuiltin.cs"
+                      LogicalName="Boundary.BoltFFI.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\UniFFISharp.Generator\Arbitration\**\*.cs"
+                      LogicalName="Boundary.Arbitration.%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
