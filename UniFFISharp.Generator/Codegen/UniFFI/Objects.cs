@@ -221,20 +221,9 @@ public static partial class CodeGenerator
                     else
                     {
                         string loweredVar = $"{TypeHelper.SanitizeIdentifier(pEscaped)}_lowered";
-                        string converter = TypeHelper.ConverterClassName(p.Type, crateNorm, namespaceResolver);
-                        string ffiType = TypeHelper.ToFfiType(p.Type);
-                        string? release = p.Type.Kind switch
-                        {
-                            TypeKind.Interface => $"{converter}.ReleasePointer({loweredVar});",
-                            TypeKind.CallbackInterface => $"{converter}.handleMap.Remove({loweredVar});",
-                            TypeKind.String => $"_UniFFILib.Free({loweredVar});",
-                            _ when ffiType == "RustBuffer" => $"{converter}.INSTANCE.Free({loweredVar});",
-                            _ => null
-                        };
-                        bool canContainHandles = p.Type.Kind is TypeKind.Record or TypeKind.Enum or TypeKind.Sequence or TypeKind.Map or TypeKind.Set or TypeKind.Option;
-                        hasEmbeddedHandles |= canContainHandles;
-                        string tracking = canContainHandles ? ", ref __pendingHandles" : "";
-                        lowered.Add((ffiType, loweredVar, $"{converter}.INSTANCE.Lower({pEscaped}{tracking})", release));
+                        var plan = new Lowering(p.Type, crateNorm, namespaceResolver);
+                        hasEmbeddedHandles |= plan.TracksHandles;
+                        lowered.Add((plan.NativeType, loweredVar, plan.Lower(pEscaped), plan.Release(loweredVar)));
                         callArgs.Add(loweredVar);
                     }
                 }
@@ -282,24 +271,11 @@ public static partial class CodeGenerator
                         for (int i = lowered.Count - 1; i >= 0; i--)
                         {
                             var value = lowered[i];
-                            if (value.Release == null) continue;
-                            string resource = value.Type == "RustBuffer" ? value.Name + ".data" : value.Name;
-                            releases.Add($"if ({resource} != 0) {value.Release}");
+                            if (value.Release != null) releases.Add(value.Release);
                         }
                         if (hasEmbeddedHandles) releases.Add("__pendingHandles.Release();");
-                        EmitReleases(0);
+                        EmitReleases(cb, releases);
                         cb.AppendLine("throw;");
-
-                        void EmitReleases(int index)
-                        {
-                            if (index == releases.Count - 1)
-                            {
-                                cb.AppendLine(releases[index]);
-                                return;
-                            }
-                            using (cb.Block("try")) cb.AppendLine(releases[index]);
-                            using (cb.Block("finally")) EmitReleases(index + 1);
-                        }
                     }
                 }
 
