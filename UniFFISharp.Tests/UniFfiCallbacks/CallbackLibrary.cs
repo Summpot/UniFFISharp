@@ -1,8 +1,5 @@
 using System;
 using System.Linq;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using UniFFISharp.Generator.Arbitration;
 using UniFFISharp.Generator.Codegen;
 using UniFFISharp.Generator.Metadata;
@@ -28,11 +25,7 @@ internal static class CallbackLibrary
         string source = CodeGenerator.Generate(ci, "probe.dll", null, null, specialize ? [candidate] : null);
         Assert.Equal(specialize, source.Contains("obj is global::Probe.Sink direct0"));
 
-        var root = CSharpSyntaxTree.ParseText(source).GetRoot();
-        var imports = root.DescendantNodes().OfType<MethodDeclarationSyntax>()
-            .Where(m => m.Modifiers.Any(SyntaxKind.ExternKeyword)).ToArray();
-        Assert.Equal(4, imports.Length);
-        var generated = root.RemoveNodes(imports, SyntaxRemoveOptions.KeepNoTrivia)!.ToFullString();
+        string generated = GeneratedBindings.WithoutImports(source, 4);
         if (managedEntries)
         {
             // Fault injection checks the generated body using a managed table.

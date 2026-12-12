@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using UniFFISharp.BoltFfi;
 using Xunit;
 
@@ -42,6 +43,16 @@ internal static class GeneratedBindings
         Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
         AssertCompiles(output);
         return driver;
+    }
+
+    // Replace the P/Invoke surface with counting or fault-injecting exports.
+    public static string WithoutImports(string source, int expectedCount)
+    {
+        var root = CSharpSyntaxTree.ParseText(source).GetRoot();
+        var imports = root.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Where(m => m.Modifiers.Any(SyntaxKind.ExternKeyword)).ToArray();
+        Assert.Equal(expectedCount, imports.Length);
+        return root.RemoveNodes(imports, SyntaxRemoveOptions.KeepNoTrivia)!.ToFullString();
     }
 
     private static Compilation Parse(string[] sources) =>

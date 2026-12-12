@@ -60,7 +60,8 @@ public static partial class CodeGenerator
             cb.AppendLine("[SkipLocalsInit]");
             using (cb.Block("protected void FreeRustArcPtr()"))
             {
-                cb.AppendLine($"FfiConverterType{objName}.ReleasePointer(_pointer);");
+                // The finalizer also runs when a constructor fails before acquiring its Arc.
+                cb.AppendLine($"if (_pointer != IntPtr.Zero) FfiConverterType{objName}.ReleasePointer(_pointer);");
             }
             cb.AppendLine();
 
