@@ -38,7 +38,7 @@ internal sealed partial class BoltFfiEmitter
             string accessibility = rawHandle ? "private" : "public";
             string staticMod = kind == CallKind.Method ? "" : "static ";
             string partialMod = isPartial ? "partial " : "";
-            string declaration = signature.Declare(methodName, retType, includeDefaults: !rawHandle);
+            string declaration = signature.Declare(methodName, retType, includeDefaults: !rawHandle && !isPartial);
             if (!IsAsync) sb.AppendLine($"{indent}[MethodImpl(MethodImplOptions.AggressiveInlining)]");
             sb.AppendLine($"{indent}[global::System.Runtime.CompilerServices.SkipLocalsInit]");
             sb.AppendLine($"{indent}{accessibility} {staticMod}{partialMod}{declaration}");

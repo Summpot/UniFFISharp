@@ -54,7 +54,7 @@ internal sealed partial class BoltFfiEmitter
             {
                 result = result == "void" ? "Task" : $"Task<{result}>";
                 if (parameters.Length > 0) parameters += ", ";
-                parameters += $"CancellationToken {Names.Cancellation} = default";
+                parameters += Names.CancellationParameter(includeDefaults);
             }
             return $"{result} {name}({parameters})";
         }

@@ -26,14 +26,13 @@ public static partial class CodeGenerator
             {
                 var call = new ManagedCall(crateNorm, namespaceResolver, fn.Inputs, fn.IsAsync);
                 call.AppendDocs(cb, fn.Docstring);
-                var signature = call.Signature(fn.Name, fn.ReturnType);
+                var signature = call.Signature(fn.Name, fn.ReturnType, isPartial: isPartial);
                 string entryPoint = new NativeSymbols(crateNorm).Function(fn.Name);
                 string errorHandler = call.ErrorHandler(fn.Throws);
-                string partialMod = isPartial ? "partial " : "";
 
                 if (!fn.IsAsync) cb.AppendLine("[MethodImpl(MethodImplOptions.AggressiveInlining)]");
                 cb.AppendLine("[SkipLocalsInit]");
-                using (cb.Block($"public static {partialMod}{signature.Declaration}"))
+                using (cb.Block($"public static {signature.Declaration}"))
                 {
                     if (fn.IsAsync) call.EmitFutureCall(cb, entryPoint, fn.ReturnType, errorHandler);
                     else call.EmitSyncCall(cb, entryPoint, fn.ReturnType, errorHandler);

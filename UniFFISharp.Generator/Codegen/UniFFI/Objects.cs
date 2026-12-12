@@ -201,26 +201,20 @@ public static partial class CodeGenerator
             {
                 var call = new ManagedCall(crateNorm, namespaceResolver, m.Inputs, m.IsAsync);
                 call.AppendDocs(cb, m.Docstring);
-                var (methodName, rawRetType, declaration) = call.Signature(m.Name, m.ReturnType);
+                string methodName = ManagedCall.MethodName(m.Name, m.IsAsync);
                 string entryPoint = symbols.Method(obj.Name, m.Name);
-                bool isPartialMethod = false;
-                if (options.MethodConfigs != null)
-                {
-                    if ((options.MethodConfigs.TryGetValue($"{objName}.{methodName}", out var mCfg) ||
-                         options.MethodConfigs.TryGetValue($"{objName}.{TypeHelper.ToPascalCase(m.Name)}", out mCfg) ||
-                         options.MethodConfigs.TryGetValue(methodName, out mCfg) ||
-                         options.MethodConfigs.TryGetValue(m.Name, out mCfg)) && mCfg.IsPartial)
-                    {
-                        isPartialMethod = true;
-                    }
-                }
-                string partialMod = isPartialMethod ? "partial " : "";
+                bool isPartial = options.MethodConfigs is { } configs &&
+                    (configs.TryGetValue($"{objName}.{methodName}", out var config) ||
+                     configs.TryGetValue($"{objName}.{TypeHelper.ToPascalCase(m.Name)}", out config) ||
+                     configs.TryGetValue(methodName, out config) ||
+                     configs.TryGetValue(m.Name, out config)) && config.IsPartial;
+                var (rawRetType, declaration) = call.Signature(m.Name, m.ReturnType, isPartial: isPartial);
                 string errorHandler = call.ErrorHandler(m.Throws);
                 bool isStreamNext = ReferenceEquals(stream?.Method, m);
 
                 if (m.IsAsync)
                 {
-                    string signature = $"public {partialMod}{declaration}";
+                    string signature = $"public {declaration}";
                     cb.AppendLine("[SkipLocalsInit]");
                     using (cb.Block(isStreamNext
                         ? $"private ValueTask<{rawRetType}> {methodName}ValueTask(CancellationToken cancellationToken = default)"
@@ -238,7 +232,7 @@ public static partial class CodeGenerator
                 {
                     cb.AppendLine("[MethodImpl(MethodImplOptions.AggressiveInlining)]");
                     cb.AppendLine("[SkipLocalsInit]");
-                    using (cb.Block($"public {partialMod}{declaration}"))
+                    using (cb.Block($"public {declaration}"))
                     {
                         cb.AppendLine("IncrementCallCounter();");
                         using (cb.Block("try"))

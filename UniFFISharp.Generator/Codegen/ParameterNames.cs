@@ -20,6 +20,8 @@ internal readonly struct ParameterNames
 
     internal string this[int index] => names[index];
     internal string Cancellation => Generated("cancellationToken");
+    internal string CancellationParameter(bool includeDefault) =>
+        $"CancellationToken {Cancellation}" + (includeDefault ? " = default" : "");
 
     internal string Generated(string name)
     {

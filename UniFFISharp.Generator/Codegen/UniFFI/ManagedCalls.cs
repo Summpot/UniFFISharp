@@ -20,29 +20,34 @@ public static partial class CodeGenerator
                 AppendParamComment(cb, names[i], inputs[i].Docstring);
         }
 
-        internal string Parameters(bool callback = false)
+        // Optional arguments belong to a defining declaration. A partial
+        // implementation cannot supply them, even for a cancellation token.
+        internal string Parameters(bool callback = false, bool includeDefaults = true)
         {
             var declarations = new List<string>();
             for (int i = 0; i < inputs.Count; i++)
             {
                 var p = inputs[i];
-                string value = p.DefaultValue == null ? "" : $" = {p.DefaultValue}";
+                string value = !includeDefaults || p.DefaultValue == null ? "" : $" = {p.DefaultValue}";
                 declarations.Add($"{TypeHelper.ToCSharpType(p.Type, crate, resolve)} {names[i]}{value}");
             }
             // Foreign callbacks receive no managed cancellation token.
-            if (isAsync && !callback) declarations.Add($"CancellationToken {names.Cancellation} = default");
+            if (isAsync && !callback)
+                declarations.Add(names.CancellationParameter(includeDefaults));
             return string.Join(", ", declarations);
         }
 
         internal static string MethodName(string name, bool isAsync) =>
             BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(name), isAsync);
 
-        internal (string Name, string RawResult, string Declaration) Signature(string name, UniFFIType? result, bool callback = false)
+        internal (string RawResult, string Declaration) Signature(string name, UniFFIType? result,
+            bool callback = false, bool isPartial = false)
         {
             string managed = MethodName(name, isAsync);
             string raw = result == null ? "void" : TypeHelper.ToCSharpType(result, crate, resolve);
             string type = isAsync ? (result == null ? "Task" : $"Task<{raw}>") : raw;
-            return (managed, raw, $"{type} {managed}({Parameters(callback)})");
+            string modifier = isPartial ? "partial " : "";
+            return (raw, $"{modifier}{type} {managed}({Parameters(callback, includeDefaults: !isPartial)})");
         }
 
         internal string ErrorHandler(UniFFIType? error) => error == null
