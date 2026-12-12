@@ -46,7 +46,10 @@ and CodeGenerator changed 24, 17 and 16 times.
 | Done | BoltFFI type plans, declaration text and per-envelope references (`8e5211e` through `9682d9b`). Before and after results matched on 10,773 local parser cases. 339 tests passed. |
 | Done | UniFFI slice bounds, callable layouts and literal consumption (`9f3cb0a` through `1cb5231`). A three-byte input reproduced two integer overflow failures. Tests truncate four signature fixtures at every byte and check their checksums. |
 | Done | BoltFFI recursive metadata reads (`968dcb2`). A separate process recovered the three valid frames around two 100,000-level frames on 512, 1024 and 4096 KiB stacks. 359 tests passed. |
-| Next | Review BoltFFI wire expressions, generated declarations, callbacks and calls. Compare change paths, review remaining runtime boundaries and repeat the integration checks. |
+| Done | Built-in codecs, optional errors and C# 15 unions (`dcef5fc` through `033b7ba`). A compiled 51-field model and both .NET 11 union formats round-trip. The package also runs a native union against Rust. |
+| Done | Collection loops, field defaults, variant tags and nested codecs (`21b6717` through `9cb3563`). Both writer forms run against nested maps, sets and options. Shared Cdecl parameters are checked through live generated callbacks, with and without direct dispatch. Managed aliases are tested separately from import selection. |
+| Done | Fallible class outputs (`0f0685e`). Two compilation tests and a temporary Rust fixture using BoltFFI 0.31.0 exposed mismatched imports. After the fix the real library passed 25 rounds of constructors, factories, scalar and buffer calls with eight error paths. 377 tests passed. |
+| Next | Review remaining call and cleanup paths, handle lifetime and test ownership. Compare independent changes and repeat the integration checks. |
 
 ### Decisions
 
@@ -86,6 +89,14 @@ Data declarations share field keys, defaults and docs. Callables share the
 protocol symbol reader. Async symbols fall back as a group when the poll
 symbol is missing. Stream entries fall back individually. A type ID is local
 to its declaration kind. The final name determines the wire layout.
+
+BoltFFI managed signatures and method selection live in Signatures. Class
+ownership and instance methods are separate from the free function surface.
+NativeParameter owns the pointer and length expansion for imports and callback
+slots. NativeResult owns the return slot and optional output pointer. The
+fallible class output uses BoltFFI's native u64 carrier. Existing object,
+release and future imports use pointer-sized handles. Any wider change to
+32-bit interop needs a native target and a compatible migration.
 
 ### Verification loop
 
