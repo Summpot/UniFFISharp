@@ -15,9 +15,9 @@ public static partial class CodeGenerator
 
         internal void AppendDocs(CSharpCodeBuilder cb, string? doc)
         {
-            AppendDocComment(cb, doc);
+            cb.AppendDocumentation(doc);
             for (int i = 0; i < inputs.Count; i++)
-                AppendParamComment(cb, names[i], inputs[i].Docstring);
+                cb.AppendDocumentation(inputs[i].Docstring, names[i]);
         }
 
         // Optional arguments belong to a defining declaration. A partial

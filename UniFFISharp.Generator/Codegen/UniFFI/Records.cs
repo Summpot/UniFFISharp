@@ -15,10 +15,10 @@ public static partial class CodeGenerator
         if (!suppressDecl)
         {
             // Record Declaration
-            AppendDocComment(cb, rec.Docstring);
+            cb.AppendDocumentation(rec.Docstring);
             foreach (var field in fields.Parameters)
             {
-                AppendParamComment(cb, TypeHelper.ToPascalCase(field.Name), field.Docstring);
+                cb.AppendDocumentation(field.Docstring, TypeHelper.ToPascalCase(field.Name));
             }
 
             string parameters = FieldParameters(fields.Parameters, crateNorm, namespaceResolver);

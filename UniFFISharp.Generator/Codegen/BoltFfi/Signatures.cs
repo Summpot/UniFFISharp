@@ -75,20 +75,11 @@ internal sealed partial class BoltFfiEmitter
     private static string ToCamel(string name) => TypeHelper.ToCamelCase(name);
 
     private static void AppendDocComment(StringBuilder sb, string? docComment, string indent) =>
-        AppendDocumentation(sb, docComment, indent, null);
+        Documentation.Append(sb, indent, docComment);
 
-    private static void AppendParamComment(StringBuilder sb, string paramName, string? docComment, string indent) =>
-        AppendDocumentation(sb, docComment, indent, paramName);
-
-    private static void AppendDocumentation(StringBuilder sb, string? text, string indent, string? parameter)
+    private static void AppendParamComment(StringBuilder sb, string paramName, string? docComment, string indent)
     {
-        if (string.IsNullOrWhiteSpace(text)) return;
-        string start = parameter == null ? "summary" : $"param name=\"{parameter.TrimStart('@')}\"";
-        string end = parameter == null ? "summary" : "param";
-        sb.AppendLine($"{indent}/// <{start}>");
-        foreach (var line in text!.Trim().Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None))
-            sb.AppendLine($"{indent}/// {line.TrimEnd()}");
-        sb.AppendLine($"{indent}/// </{end}>");
+        if (docComment != null) Documentation.Append(sb, indent, docComment, paramName.TrimStart('@'));
     }
 
     private static bool HasDefault(string? rawDefault) => !string.IsNullOrWhiteSpace(rawDefault);

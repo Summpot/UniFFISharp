@@ -125,28 +125,4 @@ public static partial class CodeGenerator
     private static bool IsTypeSuppressed(CodeGeneratorOptions options, string rawName, string pascalName) =>
         options.SuppressTypeDefinitions != null &&
         (options.SuppressTypeDefinitions.Contains(rawName) || options.SuppressTypeDefinitions.Contains(pascalName));
-
-    private static void AppendDocComment(CSharpCodeBuilder cb, string? docstring)
-    {
-        if (string.IsNullOrWhiteSpace(docstring)) return;
-        cb.AppendLine("/// <summary>");
-        var lines = docstring!.Trim().Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
-        foreach (var line in lines)
-        {
-            cb.AppendLine($"/// {line.TrimEnd()}");
-        }
-        cb.AppendLine("/// </summary>");
-    }
-
-    private static void AppendParamComment(CSharpCodeBuilder cb, string paramName, string? docstring)
-    {
-        if (string.IsNullOrWhiteSpace(docstring)) return;
-        var lines = docstring!.Trim().Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
-        cb.AppendLine($"/// <param name=\"{paramName}\">");
-        foreach (var line in lines)
-        {
-            cb.AppendLine($"/// {line.TrimEnd()}");
-        }
-        cb.AppendLine("/// </param>");
-    }
 }

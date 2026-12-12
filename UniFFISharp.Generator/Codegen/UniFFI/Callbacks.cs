@@ -98,7 +98,7 @@ public static partial class CodeGenerator
         string ifaceName = BindingNames.CallbackInterface(cbiName);
 
         // Interface definition
-        AppendDocComment(cb, cbi.Docstring);
+        cb.AppendDocumentation(cbi.Docstring);
         using (cb.Block($"public partial interface {ifaceName}"))
         {
             foreach (var m in cbi.Methods)

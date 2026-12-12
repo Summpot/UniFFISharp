@@ -16,7 +16,7 @@ public static partial class CodeGenerator
         string? itemType = stream is { } source ? TypeHelper.ToCSharpType(source.Item, crateNorm, namespaceResolver) : null;
 
         // Interface
-        AppendDocComment(cb, obj.Docstring);
+        cb.AppendDocumentation(obj.Docstring);
         string ifaceInheritance = itemType != null ? $": IDisposable, IAsyncEnumerable<{itemType}>" : ": IDisposable";
         using (cb.Block($"public partial interface {ifaceName} {ifaceInheritance}"))
         {
@@ -31,7 +31,7 @@ public static partial class CodeGenerator
         cb.AppendLine();
 
         // Class
-        AppendDocComment(cb, obj.Docstring);
+        cb.AppendDocumentation(obj.Docstring);
         using (cb.Block($"public partial class {objName} : {ifaceName}"))
         {
             // Bit 0: destroyed flag (1), Bit 1: freed flag (2), Bits 2+: active/owner refcount step (4)

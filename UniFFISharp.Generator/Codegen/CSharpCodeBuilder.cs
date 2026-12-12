@@ -23,6 +23,11 @@ public class CSharpCodeBuilder
     public void Indent() => _indent++;
     public void Unindent() { if (_indent > 0) _indent--; }
 
+    private string Indentation => _indent < Indents.Length ? Indents[_indent] : new string(' ', _indent * 4);
+
+    internal void AppendDocumentation(string? text, string? parameter = null) =>
+        Documentation.Append(_sb, Indentation, text, parameter);
+
     public void AppendLine()
     {
         _sb.AppendLine();
@@ -35,14 +40,7 @@ public class CSharpCodeBuilder
             _sb.AppendLine();
             return;
         }
-        if (_indent < Indents.Length)
-        {
-            _sb.Append(Indents[_indent]);
-        }
-        else
-        {
-            _sb.Append(new string(' ', _indent * 4));
-        }
+        _sb.Append(Indentation);
         _sb.AppendLine(line);
     }
 

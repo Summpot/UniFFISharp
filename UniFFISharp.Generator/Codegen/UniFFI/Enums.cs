@@ -19,7 +19,7 @@ public static partial class CodeGenerator
             bool flat = enm.IsFlat;
             if (enm.IsError || !IsTypeSuppressed(options, enm.Name, enumName))
             {
-                AppendDocComment(cb, enm.Docstring);
+                cb.AppendDocumentation(enm.Docstring);
                 if (flat) DeclareFlat();
                 else if (enm.Shape == EnumShape.ErrorFlat) DeclareFlatError();
                 else if (enm.Shape == EnumShape.ErrorComplex) DeclareComplexError();
@@ -47,7 +47,7 @@ public static partial class CodeGenerator
                 {
                     var (v, name, _) = variants[i];
                     string comma = i < variants.Length - 1 ? "," : "";
-                    AppendDocComment(cb, v.Docstring);
+                    cb.AppendDocumentation(v.Docstring);
                     cb.AppendLine($"{name} = {i}{comma}");
                 }
             }
@@ -61,7 +61,7 @@ public static partial class CodeGenerator
                 cb.AppendLine();
                 foreach (var (v, vName, _) in variants)
                 {
-                    AppendDocComment(cb, v.Docstring);
+                    cb.AppendDocumentation(v.Docstring);
                     cb.AppendLine($"public partial class {vName} : {enumName} {{ public {vName}(string message = \"\") : base(message) {{ }} }}");
                 }
             }
@@ -75,7 +75,7 @@ public static partial class CodeGenerator
                 cb.AppendLine();
                 foreach (var (v, vName, _) in variants)
                 {
-                    AppendDocComment(cb, v.Docstring);
+                    cb.AppendDocumentation(v.Docstring);
                     if (v.Fields.Count == 0)
                     {
                         cb.AppendLine($"public sealed partial class {vName} : {enumName} {{ public {vName}() : base(\"{vName}\") {{ }} }}");
@@ -119,7 +119,7 @@ public static partial class CodeGenerator
                 string parent = native ? "" : $" : {enumName}";
                 foreach (var (variant, name, _) in variants)
                 {
-                    AppendDocComment(cb, variant.Docstring);
+                    cb.AppendDocumentation(variant.Docstring);
                     string parameters = FieldParameters(Fields(variant.Fields).Parameters, crateNorm, namespaceResolver);
                     cb.AppendLine($"public sealed partial record {name}({parameters}){parent};");
                 }
