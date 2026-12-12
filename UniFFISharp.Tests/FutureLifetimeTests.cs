@@ -184,4 +184,53 @@ public class FutureLifetimeTests
         Assert.Equal(1, call.Cancellations);
         Assert.Equal(1, call.Frees);
     }
+
+    [Theory]
+    [MemberData(nameof(Calls))]
+    public async Task ConcurrentReadyAndCancellationReleaseEachHandleOnce(bool bolt, bool result)
+    {
+        async Task Race()
+        {
+            using var cts = new CancellationTokenSource();
+            var call = new Call(bolt, result);
+            Task pending = call.Start(cts.Token);
+            var signal = call.Continuation!;
+            await Task.WhenAll(Task.Run(cts.Cancel), Task.Run(() => signal(0)));
+            try
+            {
+                await pending.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(1, call.Completions);
+            }
+            catch (OperationCanceledException canceled)
+            {
+                Assert.Equal(cts.Token, canceled.CancellationToken);
+                Assert.Equal(0, call.Completions);
+                Assert.Equal(1, call.Cancellations);
+            }
+            signal(0);
+            Assert.InRange(call.Cancellations, 0, 1);
+            Assert.Equal(1, call.Polls);
+            Assert.Equal(1, call.Frees);
+        }
+
+        var calls = new Task[128];
+        for (int i = 0; i < calls.Length; i++) calls[i] = Race();
+        await Task.WhenAll(calls);
+    }
+
+    [Fact]
+    public async Task BoltStartOverloadsPassTheOriginalHandleToEveryNativeOperation()
+    {
+        var operations = new List<nint>();
+        void Poll(nint handle, ulong data, nint pointer)
+        {
+            operations.Add(handle);
+            Signal(true, pointer, data, 0);
+        }
+
+        await BoltFfiAsync.CallAsyncVoid(() => 17, Poll, operations.Add, _ => Assert.Fail(), operations.Add);
+        Assert.Equal(23, await BoltFfiAsync.CallAsync(() => 23, Poll,
+            handle => { operations.Add(handle); return (int)handle; }, _ => Assert.Fail(), operations.Add));
+        Assert.Equal(new nint[] { 17, 17, 17, 23, 23, 23 }, operations);
+    }
 }

@@ -3,8 +3,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Threading.Tasks.Sources;
 using UniFFISharp.Collections;
+using FutureState = UniFFISharp.Async.FutureContinuation<nint, sbyte>;
 
 namespace UniFFISharp.BoltFfi;
 
@@ -14,116 +14,14 @@ public static class BoltFfiAsync
     private const int StatusOk = 0;
     private const int StatusCancelled = 4;
 
-    public static unsafe nint ContinuationPointer => (nint)(delegate* unmanaged[Cdecl]<ulong, sbyte, void>)&OnFutureContinuation;
-
-    private sealed class BoltFfiFutureState : IValueTaskSource<sbyte>
-    {
-        private ManualResetValueTaskSourceCore<sbyte> _core = new() { RunContinuationsAsynchronously = true };
-        public nint FutureHandle;
-        public Action<nint>? CancelAction;
-        public CancellationToken CancellationToken;
-        public int PollSignaled;
-        public int Canceled;
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ValueTask<sbyte> AsValueTask() => new(this, _core.Version);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void PrepareForPoll()
-        {
-            Volatile.Write(ref PollSignaled, 0);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void ResetForNextPoll()
-        {
-            _core.Reset();
-            Volatile.Write(ref PollSignaled, 0);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SetResult(sbyte result)
-        {
-            if (Interlocked.Exchange(ref PollSignaled, 1) == 0)
-            {
-                _core.SetResult(result);
-            }
-        }
-
-        public void RequestCancel()
-        {
-            if (Interlocked.Exchange(ref Canceled, 1) == 0 && FutureHandle != 0)
-                CancelAction?.Invoke(FutureHandle);
-        }
-
-        public void SetCanceled()
-        {
-            try { RequestCancel(); } catch { }
-            if (Interlocked.Exchange(ref PollSignaled, 1) == 0)
-            {
-                try { _core.SetException(new OperationCanceledException(CancellationToken)); } catch { }
-            }
-        }
-
-        public void ResetForPool()
-        {
-            FutureHandle = 0;
-            CancelAction = null;
-            CancellationToken = default;
-            PollSignaled = 0;
-            Canceled = 0;
-            _core.Reset();
-        }
-
-        public sbyte GetResult(short token) => _core.GetResult(token);
-        public ValueTaskSourceStatus GetStatus(short token) => _core.GetStatus(token);
-        public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags) =>
-            _core.OnCompleted(continuation, state, token, flags);
-    }
-
     private const int SharedPoolCapacity = 32;
-    private static readonly BoltFfiFutureState?[] s_sharedPool = new BoltFfiFutureState?[SharedPoolCapacity];
-    private static int s_sharedPoolHint;
+    private static readonly ConcurrentHandleMap<FutureState> Continuations = new();
+    private static readonly FutureState.Pool Pool = new(SharedPoolCapacity, Continuations);
 
     [ThreadStatic]
-    private static BoltFfiFutureState? t_cachedState;
+    private static FutureState? t_cachedState;
 
-    private static readonly ConcurrentHandleMap<BoltFfiFutureState> Continuations = new();
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static BoltFfiFutureState RentState(nint futureHandle, Action<nint>? cancelAction, CancellationToken cancellationToken)
-    {
-        var state = t_cachedState;
-        if (state != null)
-        {
-            t_cachedState = null;
-        }
-        else
-        {
-            int idx = (s_sharedPoolHint++ & (SharedPoolCapacity - 1));
-            state = Interlocked.Exchange(ref s_sharedPool[idx], null) ?? new BoltFfiFutureState();
-        }
-
-        state.FutureHandle = futureHandle;
-        state.CancelAction = cancelAction;
-        state.CancellationToken = cancellationToken;
-        state.PollSignaled = 0;
-        state.Canceled = 0;
-        return state;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void ReturnState(BoltFfiFutureState state)
-    {
-        state.ResetForPool();
-        if (t_cachedState == null)
-        {
-            t_cachedState = state;
-            return;
-        }
-        int idx = (s_sharedPoolHint++ & (SharedPoolCapacity - 1));
-        Interlocked.CompareExchange(ref s_sharedPool[idx], state, null);
-    }
+    public static unsafe nint ContinuationPointer => (nint)(delegate* unmanaged[Cdecl]<ulong, sbyte, void>)&OnFutureContinuation;
 
     public static Task<T> CallAsync<T>(
         Func<nint> start,
@@ -167,35 +65,19 @@ public static class BoltFfiAsync
         Action<nint> free,
         CancellationToken cancellationToken)
     {
-        var state = RentState(futureHandle, cancel, cancellationToken);
-        ulong callbackData = Continuations.Insert(state);
-        CancellationTokenRegistration cancellationRegistration = default;
-        if (cancellationToken.CanBeCanceled)
-        {
-            cancellationRegistration = cancellationToken.Register(static s => ((BoltFfiFutureState)s!).SetCanceled(), state);
-        }
-
-        bool pollCompletedNormally = false;
+        var state = Pool.Rent(ref t_cachedState, futureHandle, cancel, cancellationToken);
         try
         {
             sbyte pollResult;
             do
             {
-                state.PrepareForPoll();
-                cancellationToken.ThrowIfCancellationRequested();
-                poll(futureHandle, callbackData, ContinuationPointer);
-                pollResult = await state.AsValueTask().ConfigureAwait(false);
-                if (pollResult != PollReady)
-                {
-                    state.ResetForNextPoll();
-                }
+                var pending = state.BeginPoll();
+                poll(futureHandle, state.CallbackData, ContinuationPointer);
+                pollResult = await pending.ConfigureAwait(false);
             }
             while (pollResult != PollReady);
 
-            pollCompletedNormally = Volatile.Read(ref state.Canceled) == 0;
-            cancellationRegistration.Dispose();
-            cancellationRegistration = default;
-
+            state.FinishPolling(unregisterCancellation: true);
             return invokeComplete(futureHandle, completeState, cancellationToken);
         }
         catch (OperationCanceledException)
@@ -207,13 +89,7 @@ public static class BoltFfiAsync
         }
         finally
         {
-            cancellationRegistration.Dispose();
-            Continuations.Remove(callbackData, out _);
-            free(futureHandle);
-            if (pollCompletedNormally)
-            {
-                ReturnState(state);
-            }
+            Pool.Release(ref t_cachedState, state, free);
         }
     }
 
@@ -276,17 +152,6 @@ public static class BoltFfiAsync
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    private static void OnFutureContinuation(ulong callbackData, sbyte pollResult)
-    {
-        try
-        {
-            if (Continuations.TryGet(callbackData, out var state) && state != null)
-            {
-                state.SetResult(pollResult);
-            }
-        }
-        catch
-        {
-        }
-    }
+    private static void OnFutureContinuation(ulong callbackData, sbyte pollResult) =>
+        FutureState.Signal(Continuations, callbackData, pollResult);
 }
