@@ -1,4 +1,3 @@
-using System;
 using System.Text;
 using UniFFISharp.Generator.Metadata.BoltFfi;
 
@@ -12,40 +11,50 @@ internal sealed partial class BoltFfiEmitter
         CallKind kind,
         string methodName,
         string? factoryType = null,
-        bool isPartial = false)
+        bool isPartial = false) =>
+        new CallBody(this, sb, func, kind, factoryType).Emit(methodName, isPartial);
+
+    // The same return and argument plans drive the start, success, error and
+    // future paths. One body belongs to a single emitted method.
+    private sealed partial class CallBody(BoltFfiEmitter owner, StringBuilder sb,
+        BoltFfiFunctionDecl func, CallKind kind, string? factoryType)
     {
-        const string indent = "        ";
-        bool isAsync = func.IsAsync;
         // The private helper passes ownership to the public constructor.
         // Named factories wrap the same native handle themselves.
-        bool rawHandle = kind == CallKind.Initializer && factoryType == null;
-        var returnType = factoryType == null ? func.ReturnType : BoltFfiType.Class(factoryType);
-        string retType = rawHandle ? "nint" : factoryType ?? MapType(returnType);
-        var result = new NativeResult(this, func, kind);
-        if (!rawHandle) AppendMethodDocumentation(sb, func, isAsync);
-        string accessibility = rawHandle ? "private" : "public";
-        string staticMod = kind == CallKind.Method ? "" : "static ";
-        string partialMod = isPartial ? "partial " : "";
-        string signature = ManagedSignature(func, methodName, retType, includeDefaults: !rawHandle);
-        if (!isAsync) sb.AppendLine($"{indent}[MethodImpl(MethodImplOptions.AggressiveInlining)]");
-        sb.AppendLine($"{indent}[global::System.Runtime.CompilerServices.SkipLocalsInit]");
-        sb.AppendLine($"{indent}{accessibility} {staticMod}{partialMod}{signature}");
-        sb.AppendLine($"{indent}{{");
-        EmitCallWithArguments(sb, func, kind, result, retType, indent + "    ", Invoke);
-        if (isAsync) EmitFuture(sb, func, kind, result, retType, indent + "    ", EmitSuccess);
-        sb.AppendLine($"{indent}}}");
-        sb.AppendLine();
+        private readonly bool rawHandle = kind == CallKind.Initializer && factoryType == null;
+        private readonly BoltFfiType returnType = factoryType == null ? func.ReturnType : BoltFfiType.Class(factoryType);
+        private readonly string retType = factoryType ?? (kind == CallKind.Initializer ? "nint" : MapType(func.ReturnType));
+        private readonly NativeResult result = new(owner, func, kind);
+        private bool IsAsync => func.IsAsync;
 
-        void Invoke(string prefix, string call)
+        internal void Emit(string methodName, bool isPartial)
         {
-            if (isAsync)
+            const string indent = "        ";
+            if (!rawHandle) AppendMethodDocumentation(sb, func, IsAsync);
+            string accessibility = rawHandle ? "private" : "public";
+            string staticMod = kind == CallKind.Method ? "" : "static ";
+            string partialMod = isPartial ? "partial " : "";
+            string signature = ManagedSignature(func, methodName, retType, includeDefaults: !rawHandle);
+            if (!IsAsync) sb.AppendLine($"{indent}[MethodImpl(MethodImplOptions.AggressiveInlining)]");
+            sb.AppendLine($"{indent}[global::System.Runtime.CompilerServices.SkipLocalsInit]");
+            sb.AppendLine($"{indent}{accessibility} {staticMod}{partialMod}{signature}");
+            sb.AppendLine($"{indent}{{");
+            EmitCallWithArguments(indent + "    ");
+            if (IsAsync) EmitFuture(indent + "    ");
+            sb.AppendLine($"{indent}}}");
+            sb.AppendLine();
+        }
+
+        private void Invoke(string prefix, string call)
+        {
+            if (IsAsync)
             {
                 sb.AppendLine($"{prefix}asyncFutureHandle = {call};");
                 return;
             }
             if (result.Fallible)
             {
-                EmitSyncError(sb, func.ErrorType, prefix, call);
+                EmitSyncError(prefix, call);
                 if (!result.HasOutValue) return;
                 call = result.OutputName(retType);
             }
@@ -54,9 +63,9 @@ internal sealed partial class BoltFfiEmitter
 
         // The success value comes from a call expression, an out argument or
         // a completed future. Only direct calls need a temporary for ownership.
-        void EmitSuccess(string prefix, string value)
+        private void EmitSuccess(string prefix, string value)
         {
-            bool direct = !isAsync && !result.Fallible;
+            bool direct = !IsAsync && !result.Fallible;
             if (rawHandle)
                 value = result.Handle(value);
             else if (returnType.Kind == BoltFfiTypeKind.Void)
@@ -75,122 +84,121 @@ internal sealed partial class BoltFfiEmitter
             }
             else if (returnType.Kind == BoltFfiTypeKind.Bool)
                 value += " != 0";
-            else if (NeedsWireBuffer(returnType))
+            else if (owner.NeedsWireBuffer(returnType))
             {
-                EmitReturnedBuffer(sb, returnType, prefix, value, direct, isAsync);
+                EmitReturnedBuffer(prefix, value, direct);
                 return;
             }
             sb.AppendLine($"{prefix}return {value};");
         }
-    }
 
-    private void EmitReturnedBuffer(StringBuilder sb, BoltFfiType type, string indent, string value,
-        bool direct, bool isAsync)
-    {
-        // Preserve FfiBuf's legacy string and byte payload acceptance on synchronous
-        // calls. A future always completes with a wire-encoded value.
-        string? payload = isAsync ? null : type.Kind switch
+        private void EmitReturnedBuffer(string indent, string value, bool direct)
         {
-            BoltFfiTypeKind.String => "ReadString()",
-            BoltFfiTypeKind.Bytes => "ToArray()",
-            _ => null
-        };
-        if (direct)
+            // Preserve FfiBuf's legacy string and byte payload acceptance on synchronous
+            // calls. A future always completes with a wire-encoded value.
+            string? payload = IsAsync ? null : returnType.Kind switch
+            {
+                BoltFfiTypeKind.String => "ReadString()",
+                BoltFfiTypeKind.Bytes => "ToArray()",
+                _ => null
+            };
+            if (direct)
+            {
+                sb.AppendLine($"{indent}var retBuf = {value};");
+                sb.AppendLine($"{indent}try");
+                sb.AppendLine($"{indent}{{");
+                if (payload != null) sb.AppendLine($"{indent}    return retBuf.{payload};");
+                else
+                {
+                    sb.AppendLine($"{indent}    var reader = new WireReader(retBuf);");
+                    sb.AppendLine($"{indent}    return {owner.WireReadExpr(returnType)};");
+                }
+                sb.AppendLine($"{indent}}}");
+                sb.AppendLine($"{indent}finally");
+                sb.AppendLine($"{indent}{{");
+                sb.AppendLine($"{indent}    if (retBuf.ptr != 0) NativeMethods.boltffi_free_buf(retBuf);");
+                sb.AppendLine($"{indent}}}");
+                return;
+            }
+
+            string reader = IsAsync ? "reader" : "outReader";
+            string decode = payload != null ? $"return {value}.{payload};"
+                : $"var {reader} = new WireReader({value}); return {owner.WireReadExpr(returnType, reader)};";
+            string guard = payload == null ? $"if ({value}.ptr != 0) " : "";
+            sb.AppendLine($"{indent}try {{ {decode} }} finally {{ {guard}NativeMethods.boltffi_free_buf({value}); }}");
+        }
+
+        private void EmitManagedError(string indent)
         {
-            sb.AppendLine($"{indent}var retBuf = {value};");
-            sb.AppendLine($"{indent}try");
+            var error = func.ErrorType;
+            if (error == null || string.IsNullOrEmpty(error.CustomTypeName))
+            {
+                if (!IsAsync) sb.AppendLine($"{indent}string errMsg = errBuf.ReadString();");
+                string message = IsAsync ? "errBuf.ReadString()" : "errMsg";
+                sb.AppendLine($"{indent}throw new UniFFISharp.Exceptions.UniffiException({message});");
+                return;
+            }
+
+            // Error enums derive from Exception. A record is a value type, so test
+            // its boxed value before using the same fallback as a custom payload.
+            string localType = error.Kind == BoltFfiTypeKind.Enum ? "var" : "object?";
+            sb.AppendLine($"{indent}var errReader = new WireReader(errBuf);");
+            sb.AppendLine($"{indent}{localType} errObj = {owner.QualifyType(error)}.Decode(ref errReader);");
+            sb.AppendLine($"{indent}if (errObj is global::System.Exception ex) throw ex;");
+            sb.AppendLine($"{indent}throw new UniFFISharp.Exceptions.UniffiException(errObj?.ToString() ?? \"BoltFFI Error\");");
+        }
+
+        private void EmitSyncError(string indent, string call)
+        {
+            sb.AppendLine($"{indent}var errBuf = {call};");
+            sb.AppendLine($"{indent}if (errBuf.ptr != 0 && errBuf.len > 0)");
             sb.AppendLine($"{indent}{{");
-            if (payload != null) sb.AppendLine($"{indent}    return retBuf.{payload};");
+            sb.AppendLine($"{indent}    try");
+            sb.AppendLine($"{indent}    {{");
+            EmitManagedError(indent + "        ");
+            sb.AppendLine($"{indent}    }}");
+            sb.AppendLine($"{indent}    finally");
+            sb.AppendLine($"{indent}    {{");
+            sb.AppendLine($"{indent}        if (errBuf.ptr != 0) NativeMethods.boltffi_free_buf(errBuf);");
+            sb.AppendLine($"{indent}    }}");
+            sb.AppendLine($"{indent}}}");
+        }
+
+        private void EmitFuture(string indent)
+        {
+            var symbols = AsyncSymbols(func, kind);
+            bool isVoid = retType == "void";
+            string callMethod = isVoid ? "CallAsyncVoid" : $"CallAsync<{retType}>";
+            sb.AppendLine($"{indent}return BoltFfiAsync.{callMethod}(");
+            sb.AppendLine($"{indent}    asyncFutureHandle,");
+            sb.AppendLine($"{indent}    static (future, cbData, cb) => NativeMethods.{symbols.Poll}(future, cbData, cb),");
+            sb.AppendLine($"{indent}    static (future, cancellationToken) =>");
+            sb.AppendLine($"{indent}    {{");
+            if (result.Fallible)
+            {
+                string outValue = result.HasOutValue ? $", out {result.ValueType} retVal" : "";
+                sb.AppendLine($"{indent}        var errBuf = NativeMethods.{symbols.Complete}(future, out FfiStatus status{outValue});");
+                sb.AppendLine($"{indent}        try");
+                sb.AppendLine($"{indent}        {{");
+                sb.AppendLine($"{indent}            BoltFfiAsync.ThrowIfStatus(status, cancellationToken);");
+                sb.AppendLine($"{indent}            if (errBuf.ptr != 0 && errBuf.len > 0)");
+                sb.AppendLine($"{indent}            {{");
+                EmitManagedError(indent + "                ");
+                sb.AppendLine($"{indent}            }}");
+                sb.AppendLine($"{indent}        }}");
+                sb.AppendLine($"{indent}        finally {{ if (errBuf.ptr != 0) NativeMethods.boltffi_free_buf(errBuf); }}");
+            }
             else
             {
-                sb.AppendLine($"{indent}    var reader = new WireReader(retBuf);");
-                sb.AppendLine($"{indent}    return {WireReadExpr(type)};");
+                string assign = isVoid ? "" : "var retVal = ";
+                sb.AppendLine($"{indent}        {assign}NativeMethods.{symbols.Complete}(future, out FfiStatus status);");
+                sb.AppendLine($"{indent}        BoltFfiAsync.ThrowIfStatus(status, cancellationToken);");
             }
-            sb.AppendLine($"{indent}}}");
-            sb.AppendLine($"{indent}finally");
-            sb.AppendLine($"{indent}{{");
-            sb.AppendLine($"{indent}    if (retBuf.ptr != 0) NativeMethods.boltffi_free_buf(retBuf);");
-            sb.AppendLine($"{indent}}}");
-            return;
+            if (!isVoid) EmitSuccess(indent + "        ", "retVal");
+            sb.AppendLine($"{indent}    }},");
+            sb.AppendLine($"{indent}    static (future) => NativeMethods.{symbols.Cancel}(future),");
+            sb.AppendLine($"{indent}    static (future) => NativeMethods.{symbols.Free}(future),");
+            sb.AppendLine($"{indent}    cancellationToken);");
         }
-
-        string reader = isAsync ? "reader" : "outReader";
-        string decode = payload != null ? $"return {value}.{payload};"
-            : $"var {reader} = new WireReader({value}); return {WireReadExpr(type, reader)};";
-        string guard = payload == null ? $"if ({value}.ptr != 0) " : "";
-        sb.AppendLine($"{indent}try {{ {decode} }} finally {{ {guard}NativeMethods.boltffi_free_buf({value}); }}");
-    }
-
-    private void EmitManagedError(StringBuilder sb, BoltFfiType? error, string indent, bool isAsync)
-    {
-        if (error == null || string.IsNullOrEmpty(error.CustomTypeName))
-        {
-            if (!isAsync) sb.AppendLine($"{indent}string errMsg = errBuf.ReadString();");
-            string message = isAsync ? "errBuf.ReadString()" : "errMsg";
-            sb.AppendLine($"{indent}throw new UniFFISharp.Exceptions.UniffiException({message});");
-            return;
-        }
-
-        // Error enums derive from Exception. A record is a value type, so test
-        // its boxed value before using the same fallback as a custom payload.
-        string localType = error.Kind == BoltFfiTypeKind.Enum ? "var" : "object?";
-        sb.AppendLine($"{indent}var errReader = new WireReader(errBuf);");
-        sb.AppendLine($"{indent}{localType} errObj = {QualifyType(error)}.Decode(ref errReader);");
-        sb.AppendLine($"{indent}if (errObj is global::System.Exception ex) throw ex;");
-        sb.AppendLine($"{indent}throw new UniFFISharp.Exceptions.UniffiException(errObj?.ToString() ?? \"BoltFFI Error\");");
-    }
-
-    private void EmitSyncError(StringBuilder sb, BoltFfiType? error, string indent, string call)
-    {
-        sb.AppendLine($"{indent}var errBuf = {call};");
-        sb.AppendLine($"{indent}if (errBuf.ptr != 0 && errBuf.len > 0)");
-        sb.AppendLine($"{indent}{{");
-        sb.AppendLine($"{indent}    try");
-        sb.AppendLine($"{indent}    {{");
-        EmitManagedError(sb, error, indent + "        ", isAsync: false);
-        sb.AppendLine($"{indent}    }}");
-        sb.AppendLine($"{indent}    finally");
-        sb.AppendLine($"{indent}    {{");
-        sb.AppendLine($"{indent}        if (errBuf.ptr != 0) NativeMethods.boltffi_free_buf(errBuf);");
-        sb.AppendLine($"{indent}    }}");
-        sb.AppendLine($"{indent}}}");
-    }
-
-    private void EmitFuture(StringBuilder sb, BoltFfiFunctionDecl func, CallKind kind,
-        NativeResult result, string retType, string indent, Action<string, string> emitSuccess)
-    {
-        var symbols = AsyncSymbols(func, kind);
-        bool isVoid = retType == "void";
-        string callMethod = isVoid ? "CallAsyncVoid" : $"CallAsync<{retType}>";
-        sb.AppendLine($"{indent}return BoltFfiAsync.{callMethod}(");
-        sb.AppendLine($"{indent}    asyncFutureHandle,");
-        sb.AppendLine($"{indent}    static (future, cbData, cb) => NativeMethods.{symbols.Poll}(future, cbData, cb),");
-        sb.AppendLine($"{indent}    static (future, cancellationToken) =>");
-        sb.AppendLine($"{indent}    {{");
-        if (result.Fallible)
-        {
-            string outValue = result.HasOutValue ? $", out {result.ValueType} retVal" : "";
-            sb.AppendLine($"{indent}        var errBuf = NativeMethods.{symbols.Complete}(future, out FfiStatus status{outValue});");
-            sb.AppendLine($"{indent}        try");
-            sb.AppendLine($"{indent}        {{");
-            sb.AppendLine($"{indent}            BoltFfiAsync.ThrowIfStatus(status, cancellationToken);");
-            sb.AppendLine($"{indent}            if (errBuf.ptr != 0 && errBuf.len > 0)");
-            sb.AppendLine($"{indent}            {{");
-            EmitManagedError(sb, func.ErrorType, indent + "                ", isAsync: true);
-            sb.AppendLine($"{indent}            }}");
-            sb.AppendLine($"{indent}        }}");
-            sb.AppendLine($"{indent}        finally {{ if (errBuf.ptr != 0) NativeMethods.boltffi_free_buf(errBuf); }}");
-        }
-        else
-        {
-            string assign = isVoid ? "" : "var retVal = ";
-            sb.AppendLine($"{indent}        {assign}NativeMethods.{symbols.Complete}(future, out FfiStatus status);");
-            sb.AppendLine($"{indent}        BoltFfiAsync.ThrowIfStatus(status, cancellationToken);");
-        }
-        if (!isVoid) emitSuccess(indent + "        ", "retVal");
-        sb.AppendLine($"{indent}    }},");
-        sb.AppendLine($"{indent}    static (future) => NativeMethods.{symbols.Cancel}(future),");
-        sb.AppendLine($"{indent}    static (future) => NativeMethods.{symbols.Free}(future),");
-        sb.AppendLine($"{indent}    cancellationToken);");
     }
 }
