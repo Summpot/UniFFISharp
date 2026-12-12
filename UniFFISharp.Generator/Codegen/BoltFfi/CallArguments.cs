@@ -76,7 +76,12 @@ internal sealed partial class BoltFfiEmitter
                     arguments.Add($"{handle} = {bridge}.Create({value})");
                     (callbacks ??= new()).Add((bridge, handle));
                 }
-                else arguments.Add(p.Argument);
+                else
+                {
+                    if (p.ClassInput != null)
+                        setup.Add($"using var __call_{local} = new {p.ClassInput}.__Call({value});");
+                    arguments.Add(p.Argument);
+                }
             }
 
             if (!IsAsync && result.HasOutValue)

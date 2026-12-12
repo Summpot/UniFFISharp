@@ -11,6 +11,7 @@ internal sealed partial class BoltFfiEmitter
         internal readonly BoltFfiType Type;
         internal readonly string Name;
         internal readonly string Local;
+        internal readonly string? ClassInput;
         private readonly string? directType;
         private readonly string? vectorElement;
 
@@ -19,6 +20,8 @@ internal sealed partial class BoltFfiEmitter
             Type = type;
             Name = name;
             Local = Name.TrimStart('@');
+            string? className = type.Kind == BoltFfiTypeKind.Class ? MapType(type) : null;
+            ClassInput = className != null && emitter.classInputs.Contains(className) ? className : null;
             directType = emitter.NeedsWireBuffer(Type) ? null : emitter.MapNativeType(Type);
             vectorElement = type.IsDirectVec ? emitter.DirectElement(type) : null;
         }
@@ -26,7 +29,7 @@ internal sealed partial class BoltFfiEmitter
         internal bool IsSlice => directType == null;
         internal string? CallbackBridge => Type.Kind == BoltFfiTypeKind.Callback && !string.IsNullOrEmpty(Type.CustomTypeName)
             ? $"{ToPascal(Type.CustomTypeName)}Bridge" : null;
-        internal bool RequiresScope => IsSlice || CallbackBridge != null;
+        internal bool RequiresScope => IsSlice || CallbackBridge != null || ClassInput != null;
 
         internal string Argument => Type.Kind switch
         {

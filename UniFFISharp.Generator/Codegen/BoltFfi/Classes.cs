@@ -102,7 +102,7 @@ internal sealed partial class BoltFfiEmitter
         string release = string.IsNullOrEmpty(classDecl.ReleaseSymbol)
             ? "handle = 0;"
             : $"NativeMethods.{classDecl.ReleaseSymbol}(global::System.Threading.Interlocked.Exchange(ref handle, 0));";
-        EmitHandleLifetime(sb, className, "handle == 0", release);
+        EmitHandleLifetime(sb, className, "handle == 0", release, classInputs.Contains(className));
         sb.AppendLine("    }");
         sb.AppendLine();
     }

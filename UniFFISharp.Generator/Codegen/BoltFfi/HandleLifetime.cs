@@ -1,4 +1,8 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text;
+using UniFFISharp.Generator.Metadata.BoltFfi;
 
 namespace UniFFISharp.Generator.Codegen;
 
@@ -6,15 +10,30 @@ internal sealed partial class BoltFfiEmitter
 {
     private const string EnterHandleCall = "using var __call = new __Call(this);";
 
+    // Only wrappers emitted together can share private implementation details.
+    // Custom and imported types keep the existing GetHandle contract.
+    private static HashSet<string> FindClassInputs(IReadOnlyList<BoltFfiDecl> declarations,
+        IReadOnlyList<BoltFfiDecl> definitions)
+    {
+        var classes = new HashSet<string>(definitions.Where(d => d.Kind == BoltFfiDeclKind.Class && d.Class != null)
+            .Select(d => d.DeclName), StringComparer.Ordinal);
+        if (classes.Count != 0)
+            classes.IntersectWith(NativeCalls(declarations).SelectMany(f => f.Parameters)
+                .Where(p => p.Type.Kind == BoltFfiTypeKind.Class).Select(p => MapType(p.Type)));
+        return classes;
+    }
+
     // Both a native class receiver and a callback proxy must outlive a
     // reentrant Dispose. Each owner supplies its own handle ABI and release.
-    private static void EmitHandleLifetime(StringBuilder sb, string typeName, string emptyHandle, string release)
+    private static void EmitHandleLifetime(StringBuilder sb, string typeName, string emptyHandle, string release,
+        bool classInput = false)
     {
         sb.AppendLine("        private int __active;");
         sb.AppendLine();
         sb.AppendLine("        // The sign bit closes the handle to new calls. The low bits count");
         sb.AppendLine("        // active calls. The final borrower releases a closed handle.");
-        sb.AppendLine("        private readonly struct __Call : IDisposable");
+        string access = classInput ? "internal" : "private";
+        sb.AppendLine($"        {access} readonly struct __Call : IDisposable");
         sb.AppendLine("        {");
         sb.AppendLine($"            private readonly {typeName} owner;");
         sb.AppendLine();

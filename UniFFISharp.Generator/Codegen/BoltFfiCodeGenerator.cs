@@ -32,10 +32,15 @@ public static class BoltFfiCodeGenerator
 
         var decls = declsOverride == null ? native.Decls
             : declsOverride as List<BoltFfiDecl> ?? new List<BoltFfiDecl>(declsOverride);
+        // Suppression affects managed type definitions only. Native imports
+        // and free methods continue to see the full declaration list.
+        var definitions = suppressTypeDefinitions == null ? decls : decls.Where(d =>
+            string.IsNullOrEmpty(d.DeclName) || !suppressTypeDefinitions.Contains(d.DeclName) ||
+            (d.Kind == BoltFfiDeclKind.Enum && uniffiDefinedErrorEnums?.Contains(d.DeclName) == true)).ToList();
         var emitter = new BoltFfiEmitter(
             targetNamespace, typeToNamespace, options?.EffectiveUseNativeUnions == true,
-            callbackImplementations, uniffiDefinedErrorEnums, decls);
-        return emitter.Generate(envelope.Package, libraryFileName, methodConfigs, suppressTypeDefinitions, additionalUsings);
+            callbackImplementations, uniffiDefinedErrorEnums, decls, definitions);
+        return emitter.Generate(envelope.Package, libraryFileName, methodConfigs, additionalUsings);
     }
 }
 
@@ -47,8 +52,10 @@ internal sealed partial class BoltFfiEmitter(
     bool useNativeUnions,
     IReadOnlyList<Arbitration.CallbackImplementationInfo>? callbackImplementations,
     HashSet<string>? uniffiDefinedErrorEnums,
-    IReadOnlyList<BoltFfiDecl> decls)
+    IReadOnlyList<BoltFfiDecl> decls,
+    IReadOnlyList<BoltFfiDecl> definitions)
 {
+    private readonly HashSet<string> classInputs = FindClassInputs(decls, definitions);
     private readonly HashSet<string> returnedErrors = FindReturnedErrors(decls);
     private readonly HashSet<string> declaredErrors = new(
         decls.Where(d => d.Kind == BoltFfiDeclKind.Enum && d.Enum is { } en &&
@@ -59,7 +66,6 @@ internal sealed partial class BoltFfiEmitter(
         BoltFfiPackageInfo package,
         string libraryFileName,
         Dictionary<string, Arbitration.MethodEmissionConfig>? methodConfigs,
-        HashSet<string>? suppressTypeDefinitions,
         IEnumerable<string>? additionalUsings)
     {
         var sb = new StringBuilder();
@@ -116,17 +122,8 @@ internal sealed partial class BoltFfiEmitter(
             return 5;
         }
 
-        foreach (var decl in decls.OrderBy(GetDeclPriority))
+        foreach (var decl in definitions.OrderBy(GetDeclPriority))
         {
-            if (suppressTypeDefinitions != null && !string.IsNullOrEmpty(decl.DeclName) &&
-                suppressTypeDefinitions.Contains(decl.DeclName))
-            {
-                if (decl.Kind != BoltFfiDeclKind.Enum || uniffiDefinedErrorEnums?.Contains(decl.DeclName) != true)
-                {
-                    continue;
-                }
-            }
-
             if (decl.Kind == BoltFfiDeclKind.Record && decl.Record != null)
             {
                 EmitRecord(sb, decl.Record);
@@ -162,23 +159,24 @@ internal sealed partial class BoltFfiEmitter(
 
     private bool IsException(string name) => returnedErrors.Contains(name) || declaredErrors.Contains(name);
 
+    private static IEnumerable<BoltFfiFunctionDecl> NativeCalls(IReadOnlyList<BoltFfiDecl> declarations)
+    {
+        foreach (var decl in declarations)
+        {
+            if (decl.Kind == BoltFfiDeclKind.Function && decl.Function != null) yield return decl.Function;
+            if (decl.Kind != BoltFfiDeclKind.Class || decl.Class == null) continue;
+            foreach (var method in decl.Class.Methods) yield return method;
+            foreach (var initializer in decl.Class.Initializers) yield return initializer;
+        }
+    }
+
     private static HashSet<string> FindReturnedErrors(IReadOnlyList<BoltFfiDecl> declarations)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        void Add(BoltFfiFunctionDecl function)
+        foreach (var function in NativeCalls(declarations))
         {
             string? type = function.ErrorType?.CustomTypeName;
             if (function.HasError && !string.IsNullOrEmpty(type)) names.Add(ToPascal(type!));
-        }
-
-        foreach (var decl in declarations)
-        {
-            if (decl.Kind == BoltFfiDeclKind.Function && decl.Function != null) Add(decl.Function);
-            if (decl.Kind == BoltFfiDeclKind.Class && decl.Class != null)
-            {
-                foreach (var method in decl.Class.Methods) Add(method);
-                foreach (var initializer in decl.Class.Initializers) Add(initializer);
-            }
         }
         return names;
     }
