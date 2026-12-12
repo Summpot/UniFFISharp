@@ -97,12 +97,13 @@ public static partial class CodeGenerator
             bool isAsync, string? owner = null, bool constructor = false)
         {
             var parameters = new List<string>();
-            if (owner != null && !constructor) parameters.Add("IntPtr ptr");
-            foreach (var input in inputs)
-                parameters.Add($"{TypeHelper.ToFfiType(input.Type)} {TypeHelper.ToCamelCase(input.Name)}");
+            var names = ParameterNames.For(inputs, static p => p.Name);
+            if (owner != null && !constructor) parameters.Add($"IntPtr {names.Generated("ptr")}");
+            for (int i = 0; i < inputs.Count; i++)
+                parameters.Add($"{TypeHelper.ToFfiType(inputs[i].Type)} {names[i]}");
 
             // A future is started without a call status. Its completion supplies the status.
-            if (!isAsync) parameters.Add(status);
+            if (!isAsync) parameters.Add($"ref UniffiRustCallStatus {names.Generated("status")}");
             string ffi = isAsync ? "ulong" : constructor ? "IntPtr" : result == null ? "void" : TypeHelper.ToFfiType(result);
             string managed = constructor && name == "new" ? owner! : TypeHelper.ToPascalCase(name);
             bool suppress = Arbitration.MethodEmissionConfig.ShouldSuppressGCTransition(

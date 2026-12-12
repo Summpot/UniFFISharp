@@ -10,7 +10,6 @@ public static partial class CodeGenerator
     {
         string className = BindingNames.MethodsClass(TypeHelper.ToPascalCase(crateNorm));
 
-        var calls = new ManagedCalls(crateNorm, namespaceResolver);
         var fnsToEmit = new List<(FnMetadata fn, bool isPartial)>();
         foreach (var fn in ci.Functions)
         {
@@ -38,26 +37,19 @@ public static partial class CodeGenerator
         {
             foreach (var (fn, isPartial) in fnsToEmit)
             {
-                AppendCallDocs(cb, fn.Docstring, fn.Inputs);
-                var signature = calls.Signature(fn.Name, fn.Inputs, fn.ReturnType, fn.IsAsync);
+                var call = new ManagedCall(crateNorm, namespaceResolver, fn.Inputs, fn.IsAsync);
+                call.AppendDocs(cb, fn.Docstring);
+                var signature = call.Signature(fn.Name, fn.ReturnType);
                 string entryPoint = new NativeSymbols(crateNorm).Function(fn.Name);
-                string errorHandler = calls.ErrorHandler(fn.Throws);
+                string errorHandler = call.ErrorHandler(fn.Throws);
                 string partialMod = isPartial ? "partial " : "";
 
                 if (!fn.IsAsync) cb.AppendLine("[MethodImpl(MethodImplOptions.AggressiveInlining)]");
                 cb.AppendLine("[SkipLocalsInit]");
                 using (cb.Block($"public static {partialMod}{signature.Declaration}"))
                 {
-                    if (fn.IsAsync)
-                    {
-                        cb.AppendLine("ulong futureHandle;");
-                        calls.Invoke(cb, entryPoint, fn.Inputs, "futureHandle", isAsync: true);
-                        EmitFutureCall(cb, fn.ReturnType, crateNorm, namespaceResolver, errorHandler);
-                    }
-                    else
-                    {
-                        calls.EmitSyncCall(cb, entryPoint, fn.Inputs, fn.ReturnType, errorHandler);
-                    }
+                    if (fn.IsAsync) call.EmitFutureCall(cb, entryPoint, fn.ReturnType, errorHandler);
+                    else call.EmitSyncCall(cb, entryPoint, fn.ReturnType, errorHandler);
                 }
                 cb.AppendLine();
             }

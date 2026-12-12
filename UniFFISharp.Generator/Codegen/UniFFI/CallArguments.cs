@@ -5,29 +5,42 @@ namespace UniFFISharp.Generator.Codegen;
 
 public static partial class CodeGenerator
 {
-    private readonly partial struct ManagedCalls
+    private readonly partial struct ManagedCall
     {
-        // All synchronous function and method results are lifted only after the
-        // native call accepts its arguments, including when it returns a failure.
-        internal void EmitSyncCall(CSharpCodeBuilder cb, string entryPoint,
-            IReadOnlyList<FnParamMetadata> inputs, UniFFIType? result, string errorHandler, string? receiver = null)
+        // Ownership passes to Rust when the call returns. Check its status
+        // before lifting the result, outside the argument rollback scope.
+        internal void EmitSyncCall(CSharpCodeBuilder cb, string entryPoint, UniFFIType? result,
+            string errorHandler, string? receiver = null)
         {
-            cb.AppendLine("var status = new UniffiRustCallStatus();");
-            if (result != null) cb.AppendLine($"{TypeHelper.ToFfiType(result)} res;");
-            Invoke(cb, entryPoint, inputs, result == null ? null : "res", isAsync: false, receiver: receiver);
-            EmitResult(cb, result, errorHandler);
+            string value = names.Generated("res");
+            cb.AppendLine($"var {Status} = new UniffiRustCallStatus();");
+            if (result != null) cb.AppendLine($"{TypeHelper.ToFfiType(result)} {value};");
+            Invoke(cb, entryPoint, result == null ? null : value, receiver);
+            CheckStatus(cb, errorHandler);
+            if (result != null) cb.AppendLine($"return {LiftResult(result, value)};");
         }
 
-        internal void Invoke(CSharpCodeBuilder cb, string entryPoint, IReadOnlyList<FnParamMetadata> inputs,
-            string? target, bool isAsync, string? receiver = null)
+        internal void EmitConstructor(CSharpCodeBuilder cb, string entryPoint, string errorHandler, bool primary)
+        {
+            string ptr = primary ? "_pointer" : names.Generated("ptr");
+            cb.AppendLine($"var {Status} = new UniffiRustCallStatus();");
+            if (!primary) cb.AppendLine($"IntPtr {ptr};");
+            Invoke(cb, entryPoint, ptr);
+            CheckStatus(cb, errorHandler);
+            if (!primary) cb.AppendLine($"return CreateInternal({ptr});");
+        }
+
+        private void Invoke(CSharpCodeBuilder cb, string entryPoint, string? target, string? receiver = null)
         {
             bool hasEmbeddedHandles = false;
             var lowered = new List<(string Type, string Name, string Lower, string Release)>();
             var callArgs = new List<string>();
-            if (receiver != null) callArgs.Add("selfPtr");
-            foreach (var input in inputs)
+            string? self = receiver == null ? null : names.Generated("selfPtr");
+            if (self != null) callArgs.Add(self);
+            for (int i = 0; i < inputs.Count; i++)
             {
-                string name = TypeHelper.ToCamelCase(input.Name);
+                var input = inputs[i];
+                string name = names[i];
                 if (TypeHelper.IsFfiPrimitive(input.Type))
                 {
                     callArgs.Add(name);
@@ -46,7 +59,7 @@ public static partial class CodeGenerator
                 lowered.Add((plan.NativeType, local, plan.Lower(name), release));
                 callArgs.Add(local);
             }
-            if (!isAsync) callArgs.Add("ref status");
+            if (!isAsync) callArgs.Add($"ref {Status}");
 
             string assignment = target == null ? "" : $"{target} = ";
             string call = $"{assignment}_UniFFILib.{entryPoint}({string.Join(", ", callArgs)});";
@@ -58,11 +71,11 @@ public static partial class CodeGenerator
 
             if (hasEmbeddedHandles) cb.AppendLine("var __pendingHandles = new LoweredHandles();");
             foreach (var value in lowered) cb.AppendLine($"{value.Type} {value.Name} = default;");
-            if (receiver != null) cb.AppendLine("IntPtr selfPtr = default;");
+            if (self != null) cb.AppendLine($"IntPtr {self} = default;");
             using (cb.Block("try"))
             {
                 foreach (var value in lowered) cb.AppendLine($"{value.Name} = {value.Lower};");
-                if (receiver != null) cb.AppendLine("selfPtr = CloneRustArcPtr();");
+                if (self != null) cb.AppendLine($"{self} = CloneRustArcPtr();");
                 cb.AppendLine(call);
             }
             // A normal return (including an FFI error status) transfers ownership to Rust.
@@ -70,7 +83,7 @@ public static partial class CodeGenerator
             {
                 var releases = new List<string>();
                 if (receiver != null)
-                    releases.Add($"if (selfPtr != IntPtr.Zero) FfiConverterType{receiver}.ReleasePointer(selfPtr);");
+                    releases.Add($"if ({self} != IntPtr.Zero) FfiConverterType{receiver}.ReleasePointer({self});");
                 for (int i = lowered.Count - 1; i >= 0; i--) releases.Add(lowered[i].Release);
                 if (hasEmbeddedHandles) releases.Add("__pendingHandles.Release();");
                 EmitReleases(cb, releases);

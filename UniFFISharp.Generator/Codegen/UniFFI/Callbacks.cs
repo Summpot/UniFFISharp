@@ -98,14 +98,14 @@ public static partial class CodeGenerator
         string ifaceName = BindingNames.CallbackInterface(cbiName);
 
         // Interface definition
-        var calls = new ManagedCalls(crateNorm, namespaceResolver);
         AppendDocComment(cb, cbi.Docstring);
         using (cb.Block($"public partial interface {ifaceName}"))
         {
             foreach (var m in cbi.Methods)
             {
-                AppendCallDocs(cb, m.Docstring, m.Inputs);
-                var signature = calls.Signature(m.Name, m.Inputs, m.ReturnType, m.IsAsync, callback: true);
+                var call = new ManagedCall(crateNorm, namespaceResolver, m.Inputs, m.IsAsync);
+                call.AppendDocs(cb, m.Docstring);
+                var signature = call.Signature(m.Name, m.ReturnType, callback: true);
                 cb.AppendLine($"{signature.Declaration};");
             }
         }

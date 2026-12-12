@@ -11,7 +11,6 @@ public static partial class CodeGenerator
         string objName = TypeHelper.ToPascalCase(obj.Name);
         string ifaceName = "I" + objName;
         var symbols = new NativeSymbols(crateNorm);
-        var calls = new ManagedCalls(crateNorm, namespaceResolver);
 
         var stream = AsyncStreamHeuristic.FindNext(obj);
         string? itemType = stream is { } source ? TypeHelper.ToCSharpType(source.Item, crateNorm, namespaceResolver) : null;
@@ -23,8 +22,9 @@ public static partial class CodeGenerator
         {
             foreach (var m in obj.Methods)
             {
-                AppendCallDocs(cb, m.Docstring, m.Inputs);
-                var signature = calls.Signature(m.Name, m.Inputs, m.ReturnType, m.IsAsync);
+                var call = new ManagedCall(crateNorm, namespaceResolver, m.Inputs, m.IsAsync);
+                call.AppendDocs(cb, m.Docstring);
+                var signature = call.Signature(m.Name, m.ReturnType);
                 cb.AppendLine($"{signature.Declaration};");
             }
         }
@@ -167,22 +167,20 @@ public static partial class CodeGenerator
             // Constructors
             foreach (var ctor in obj.Constructors)
             {
-                AppendCallDocs(cb, ctor.Docstring, ctor.Inputs);
-                string parameters = calls.Parameters(ctor.Inputs, cancellation: ctor.IsAsync);
+                var call = new ManagedCall(crateNorm, namespaceResolver, ctor.Inputs, ctor.IsAsync);
+                call.AppendDocs(cb, ctor.Docstring);
+                string parameters = call.Parameters();
                 string constructor = symbols.Constructor(obj.Name, ctor.Name);
                 bool primary = ctor.Name == "new";
                 string ctorName = primary ? objName : TypeHelper.ToPascalCase(ctor.Name);
-                string errorHandler = calls.ErrorHandler(ctor.Throws);
+                string errorHandler = call.ErrorHandler(ctor.Throws);
                 if (ctor.IsAsync)
                 {
                     string asyncCtorName = primary ? $"{objName}Async" : BindingNames.WithAsyncSuffix(ctorName);
                     cb.AppendLine("[SkipLocalsInit]");
                     using (cb.Block($"public static Task<{objName}> {asyncCtorName}({parameters})"))
                     {
-                        cb.AppendLine("ulong futureHandle;");
-                        calls.Invoke(cb, constructor, ctor.Inputs, "futureHandle", isAsync: true);
-                        EmitFutureCall(cb, UniFFIType.Primitive(TypeKind.Interface), crateNorm, namespaceResolver,
-                            errorHandler, constructor: true);
+                        call.EmitFutureCall(cb, constructor, UniFFIType.Primitive(TypeKind.Interface), errorHandler, constructor: true);
                     }
                 }
                 else
@@ -192,11 +190,7 @@ public static partial class CodeGenerator
                     string declaration = primary ? objName : $"static {objName} {ctorName}";
                     using (cb.Block($"public {declaration}({parameters})"))
                     {
-                        cb.AppendLine("var status = new UniffiRustCallStatus();");
-                        if (!primary) cb.AppendLine("IntPtr ptr;");
-                        calls.Invoke(cb, constructor, ctor.Inputs, primary ? "_pointer" : "ptr", isAsync: false);
-                        calls.EmitResult(cb, null, errorHandler);
-                        if (!primary) cb.AppendLine("return CreateInternal(ptr);");
+                        call.EmitConstructor(cb, constructor, errorHandler, primary);
                     }
                 }
                 cb.AppendLine();
@@ -205,8 +199,9 @@ public static partial class CodeGenerator
             // Methods
             foreach (var m in obj.Methods)
             {
-                AppendCallDocs(cb, m.Docstring, m.Inputs);
-                var (methodName, rawRetType, declaration) = calls.Signature(m.Name, m.Inputs, m.ReturnType, m.IsAsync);
+                var call = new ManagedCall(crateNorm, namespaceResolver, m.Inputs, m.IsAsync);
+                call.AppendDocs(cb, m.Docstring);
+                var (methodName, rawRetType, declaration) = call.Signature(m.Name, m.ReturnType);
                 string entryPoint = symbols.Method(obj.Name, m.Name);
                 bool isPartialMethod = false;
                 if (options.MethodConfigs != null)
@@ -220,7 +215,7 @@ public static partial class CodeGenerator
                     }
                 }
                 string partialMod = isPartialMethod ? "partial " : "";
-                string errorHandler = calls.ErrorHandler(m.Throws);
+                string errorHandler = call.ErrorHandler(m.Throws);
                 bool isStreamNext = ReferenceEquals(stream?.Method, m);
 
                 if (m.IsAsync)
@@ -231,17 +226,7 @@ public static partial class CodeGenerator
                         ? $"private ValueTask<{rawRetType}> {methodName}ValueTask(CancellationToken cancellationToken = default)"
                         : signature))
                     {
-                        cb.AppendLine("IncrementCallCounter();");
-                        cb.AppendLine("ulong futureHandle;");
-                        using (cb.Block("try"))
-                        {
-                            calls.Invoke(cb, entryPoint, m.Inputs, "futureHandle", isAsync: true, receiver: objName);
-                        }
-                        using (cb.Block("finally"))
-                        {
-                            cb.AppendLine("DecrementCallCounter();");
-                        }
-                        EmitFutureCall(cb, m.ReturnType, crateNorm, namespaceResolver, errorHandler, valueTask: isStreamNext);
+                        call.EmitFutureCall(cb, entryPoint, m.ReturnType, errorHandler, objName, valueTask: isStreamNext);
                     }
                     if (isStreamNext)
                     {
@@ -258,7 +243,7 @@ public static partial class CodeGenerator
                         cb.AppendLine("IncrementCallCounter();");
                         using (cb.Block("try"))
                         {
-                            calls.EmitSyncCall(cb, entryPoint, m.Inputs, m.ReturnType, errorHandler, objName);
+                            call.EmitSyncCall(cb, entryPoint, m.ReturnType, errorHandler, objName);
                         }
                         using (cb.Block("finally"))
                         {
@@ -270,7 +255,7 @@ public static partial class CodeGenerator
             }
 
             if (stream is { } descriptor)
-                EmitAsyncEnumerator(cb, itemType!, ManagedCalls.MethodName(descriptor.Method.Name, isAsync: true));
+                EmitAsyncEnumerator(cb, itemType!, ManagedCall.MethodName(descriptor.Method.Name, isAsync: true));
 
             // Finalizer & IDisposable
             cb.AppendLine($"~{objName}() => Destroy();");
