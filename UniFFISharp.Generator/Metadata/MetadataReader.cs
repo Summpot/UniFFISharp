@@ -87,133 +87,67 @@ public class MetadataReader
         return string.IsNullOrEmpty(str) ? null : str;
     }
 
-    public string? ReadLiteral(UniFFIType? type)
+    public string? ReadLiteral(UniFFIType? type) => ReadLiteralCore(type, skip: false);
+
+    public void SkipLiteral() => ReadLiteralCore(null, skip: true);
+
+    private string? ReadLiteralCore(UniFFIType? type, bool skip)
     {
-        while (true)
+        byte kind;
+        while ((kind = ReadUInt8()) == 5) // LIT_SOME
+            type = type?.InnerType;
+
+        switch (kind)
         {
-            byte kind = ReadUInt8();
-            switch (kind)
+            case 0: // LIT_STR
             {
-                case 0: // LIT_STR
-                {
-                    string s = ReadString();
-                    return "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r") + "\"";
-                }
-                case 1: // LIT_INT
-                {
-                    string s = ReadString();
-                    if (type != null)
-                    {
-                        if (type.Kind == TypeKind.UInt64) return s + "UL";
-                        if (type.Kind == TypeKind.Int64) return s + "L";
-                        if (type.Kind == TypeKind.UInt32) return s + "U";
-                    }
-                    return s;
-                }
-                case 2: // LIT_FLOAT
-                {
-                    string s = ReadString();
-                    if (type != null && type.Kind == TypeKind.Float32)
-                    {
-                        return s + "f";
-                    }
-                    return s;
-                }
-                case 3: // LIT_BOOL
-                {
-                    return ReadBool() ? "true" : "false";
-                }
-                case 4: // LIT_NONE
-                {
-                    return "null";
-                }
-                case 5: // LIT_SOME
-                {
-                    type = type?.InnerType;
-                    continue;
-                }
-                case 6: // LIT_EMPTY_SEQ
-                case 7: // LIT_EMPTY_MAP
-                {
-                    return "null";
-                }
-                default:
-                    return null;
+                string s = ReadString(); // Skipped values still undergo UTF-8 validation.
+                if (skip) return null;
+                return "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r") + "\"";
             }
+            case 1: // LIT_INT
+            {
+                string s = ReadString();
+                return type?.Kind switch
+                {
+                    TypeKind.UInt64 => s + "UL",
+                    TypeKind.Int64 => s + "L",
+                    TypeKind.UInt32 => s + "U",
+                    _ => s
+                };
+            }
+            case 2: // LIT_FLOAT
+            {
+                string s = ReadString();
+                return type?.Kind == TypeKind.Float32 ? s + "f" : s;
+            }
+            case 3: // LIT_BOOL
+                return ReadBool() ? "true" : "false";
+            case 4: // LIT_NONE
+            case 6: // LIT_EMPTY_SEQ
+            case 7: // LIT_EMPTY_MAP
+                return "null";
+            default:
+                return null;
         }
     }
+
+    private bool HasLiteralDefault() => ReadBool() && ReadUInt8() == 1;
 
     public string? ReadOptionalDefault(string name, UniFFIType? type)
-    {
-        if (ReadBool())
-        {
-            byte defaultKind = ReadUInt8();
-            if (defaultKind == 1) // DEFVALUE_LITERAL
-            {
-                return ReadLiteral(type);
-            }
-            return null; // DEFVALUE_DEFAULT
-        }
-        return null;
-    }
+        => HasLiteralDefault() ? ReadLiteral(type) : null;
 
     public string? ReadOptionalLiteral(UniFFIType? type)
-    {
-        if (ReadBool())
-        {
-            return ReadLiteral(type);
-        }
-        return null;
-    }
-
-    public void SkipLiteral()
-    {
-        while (true)
-        {
-            byte kind = ReadUInt8();
-            if (kind == 5) // LIT_SOME
-            {
-                continue;
-            }
-            switch (kind)
-            {
-                case 0: // LIT_STR
-                case 1: // LIT_INT
-                case 2: // LIT_FLOAT
-                    ReadString();
-                    return;
-                case 3: // LIT_BOOL
-                    ReadBool();
-                    return;
-                case 4: // LIT_NONE
-                case 6: // LIT_EMPTY_SEQ
-                case 7: // LIT_EMPTY_MAP
-                case 8: // LIT_EMPTY_SET
-                    return;
-                default:
-                    return;
-            }
-        }
-    }
+        => ReadBool() ? ReadLiteral(type) : null;
 
     public void SkipOptionalLiteral()
     {
-        if (ReadBool())
-        {
-            SkipLiteral();
-        }
+        if (ReadBool()) SkipLiteral();
     }
 
     public void SkipOptionalDefault()
     {
-        if (ReadBool())
-        {
-            byte defaultKind = ReadUInt8();
-            if (defaultKind == 1)
-            {
-                SkipLiteral();
-            }
-        }
+        if (HasLiteralDefault()) SkipLiteral();
     }
 
     private enum FrameKind
@@ -408,14 +342,20 @@ public class MetadataReader
         return inputs;
     }
 
+    private string ReadDeclarationName()
+    {
+        string name = ReadString();
+        _ = ReadOptionalString(); // Consume the original spelling while keeping the exported name.
+        return name;
+    }
+
     public List<FieldMetadata> ReadFields()
     {
         int count = ReadUInt8();
         var fields = new List<FieldMetadata>(count);
         for (int i = 0; i < count; i++)
         {
-            string name = ReadString();
-            string? origName = ReadOptionalString();
+            string name = ReadDeclarationName();
             var ty = ReadType();
             string? defVal = ReadOptionalDefault(name, ty);
             string? doc = ReadOptionalLongString();
@@ -424,32 +364,21 @@ public class MetadataReader
         return fields;
     }
 
-    public List<VariantMetadata> ReadVariants()
+    public List<VariantMetadata> ReadVariants() => ReadVariantList(flat: false);
+
+    public List<VariantMetadata> ReadFlatVariants() => ReadVariantList(flat: true);
+
+    private List<VariantMetadata> ReadVariantList(bool flat)
     {
         int count = ReadUInt8();
         var variants = new List<VariantMetadata>(count);
         for (int i = 0; i < count; i++)
         {
-            string name = ReadString();
-            string? origName = ReadOptionalString();
-            SkipOptionalLiteral(); // discr
-            var fields = ReadFields();
+            string name = ReadDeclarationName();
+            if (!flat) SkipOptionalLiteral(); // Discriminant
+            var fields = flat ? new List<FieldMetadata>() : ReadFields();
             string? doc = ReadOptionalLongString();
             variants.Add(new VariantMetadata { Name = name, Fields = fields, Docstring = doc });
-        }
-        return variants;
-    }
-
-    public List<VariantMetadata> ReadFlatVariants()
-    {
-        int count = ReadUInt8();
-        var variants = new List<VariantMetadata>(count);
-        for (int i = 0; i < count; i++)
-        {
-            string name = ReadString();
-            string? origName = ReadOptionalString();
-            string? doc = ReadOptionalLongString();
-            variants.Add(new VariantMetadata { Name = name, Fields = new List<FieldMetadata>(), Docstring = doc });
         }
         return variants;
     }
@@ -459,8 +388,7 @@ public class MetadataReader
     private (string Name, bool IsAsync, List<FnParamMetadata> Inputs, UniFFIType? Result,
         UniFFIType? Throws, string? Doc, ushort Checksum) ReadCallableSignature()
     {
-        string name = ReadString();
-        _ = ReadOptionalString(); // Original spelling
+        string name = ReadDeclarationName();
         bool isAsync = ReadBool();
         var inputs = ReadInputs();
         var (result, throws) = ReadReturnType();
@@ -537,8 +465,7 @@ public class MetadataReader
             case 2: // RECORD
             {
                 string modulePath = ReadString();
-                string name = ReadString();
-                string? origName = ReadOptionalString();
+                string name = ReadDeclarationName();
                 var fields = ReadFields();
                 string? doc = ReadOptionalLongString();
                 return new RecordMetadata
@@ -552,8 +479,7 @@ public class MetadataReader
             case 3: // ENUM
             {
                 string modulePath = ReadString();
-                string name = ReadString();
-                string? origName = ReadOptionalString();
+                string name = ReadDeclarationName();
                 byte shapeVal = ReadUInt8();
                 var shape = (EnumShape)shapeVal;
                 UniFFIType? discrType = ReadBool() ? ReadType() : null;
@@ -574,8 +500,7 @@ public class MetadataReader
             case 4: // INTERFACE
             {
                 string modulePath = ReadString();
-                string name = ReadString();
-                string? origName = ReadOptionalString();
+                string name = ReadDeclarationName();
                 string? doc = ReadOptionalLongString();
                 return new ObjectMetadata
                 {
@@ -588,8 +513,7 @@ public class MetadataReader
             case 12: // TRAIT_INTERFACE
             {
                 string modulePath = ReadString();
-                string name = ReadString();
-                string? origName = ReadOptionalString();
+                string name = ReadDeclarationName();
                 string? doc = ReadOptionalLongString();
                 _ = ReadUInt8(); // skip TraitKind byte
                 return new ObjectMetadata
