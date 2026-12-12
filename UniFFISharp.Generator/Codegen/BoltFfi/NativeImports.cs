@@ -28,12 +28,13 @@ internal sealed partial class BoltFfiEmitter
         }
 
         internal bool IsSlice => directType == null;
+        internal string? CallbackBridge => Type.Kind == BoltFfiTypeKind.Callback && !string.IsNullOrEmpty(Type.CustomTypeName)
+            ? $"{ToPascal(Type.CustomTypeName)}Bridge" : null;
+        internal bool RequiresScope => IsSlice || CallbackBridge != null;
 
         internal string Argument => Type.Kind switch
         {
             BoltFfiTypeKind.Class => $"{Name}.GetHandle()",
-            BoltFfiTypeKind.Callback when !string.IsNullOrEmpty(Type.CustomTypeName) =>
-                $"{ToPascal(Type.CustomTypeName)}Bridge.Create({Name})",
             BoltFfiTypeKind.Bool => $"({Name} ? (byte)1 : (byte)0)",
             _ => Name
         };
@@ -53,6 +54,7 @@ internal sealed partial class BoltFfiEmitter
         internal readonly bool Fallible;
         internal bool HasOutValue => Fallible && ValueType != "void";
         internal string ReturnType => Fallible ? "FfiBuf" : ValueType;
+        internal string InitialReturnType { get; }
 
         internal NativeResult(BoltFfiEmitter emitter, BoltFfiFunctionDecl call, CallKind kind)
         {
@@ -60,6 +62,7 @@ internal sealed partial class BoltFfiEmitter
             ValueType = kind == CallKind.Initializer || call.ReturnType.Kind == BoltFfiTypeKind.Class
                 ? Fallible ? "ulong" : "nint"
                 : emitter.MapNativeType(call.ReturnType);
+            InitialReturnType = call.IsAsync ? "nint" : ReturnType;
         }
 
         internal string OutputName(string managedType) => managedType == ValueType ? "outVal" : "outNativeVal";
@@ -116,13 +119,13 @@ internal sealed partial class BoltFfiEmitter
                 if (result.HasOutValue) parameters.Add($"out {result.ValueType} out_val");
                 bool suppress = Arbitration.MethodEmissionConfig.ShouldSuppressGCTransition(
                     methodConfigs, owner, call.Name.ToPascalCase(), call.Name.ToSnakeCase(), call.IsAsync);
-                Import(call.Symbol, result.ReturnType, string.Join(", ", parameters), suppress);
+                Import(call.Symbol, result.InitialReturnType, string.Join(", ", parameters), suppress);
                 return;
             }
 
             // Only completion carries the result. The start call returns a future.
             var symbols = AsyncSymbols(call, kind);
-            Import(call.Symbol, "nint", string.Join(", ", parameters));
+            Import(call.Symbol, result.InitialReturnType, string.Join(", ", parameters));
             Import(symbols.Poll, "sbyte", "nint future, ulong callbackData, nint callback");
             string output = result.HasOutValue ? $", out {result.ValueType} outValue" : "";
             Import(symbols.Complete, result.ReturnType, $"nint future, out FfiStatus status{output}");

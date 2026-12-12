@@ -18,10 +18,11 @@ internal sealed partial class BoltFfiEmitter
         var declarations = new List<string>();
         var setup = new List<string>();
         var cleanup = new List<string>();
+        List<(string Bridge, string Handle)>? callbacks = null;
         var pins = new List<(string ptrType, string ptrName, string targetExpr)>();
         var arguments = new List<string>();
         if (kind == CallKind.Method) arguments.Add("GetHandle()");
-        if (isAsync) declarations.Add("nint asyncFutureHandle = 0;");
+        if (isAsync) declarations.Add($"{result.InitialReturnType} asyncFutureHandle = 0;");
 
         void Pin(string type, string local, string span, string length)
         {
@@ -78,13 +79,21 @@ internal sealed partial class BoltFfiEmitter
                 cleanup.Add($"{local}_writer.Dispose();");
                 Pin("byte", local, $"{local}_writer.RawBufferSpan", $"(nuint){local}_writer.Length");
             }
+            else if (p.CallbackBridge is { } bridge)
+            {
+                // Keep C# argument evaluation order, including disposed class handles.
+                string handle = $"__callback_{local}";
+                declarations.Add($"BoltFFICallbackHandle {handle} = default;");
+                arguments.Add($"{handle} = {bridge}.Create({value})");
+                (callbacks ??= new()).Add((bridge, handle));
+            }
             else arguments.Add(p.Argument);
         }
 
         if (!isAsync && result.HasOutValue)
         {
             string variable = result.OutputName(managedType);
-            if (result.ValueType != managedType)
+            if (result.ValueType != managedType || callbacks != null)
             {
                 setup.Add($"{result.ValueType} {variable} = default;");
                 arguments.Add($"out {variable}");
@@ -115,7 +124,31 @@ internal sealed partial class BoltFfiEmitter
             sb.AppendLine($"{indent}nint {name}_nint = (nint){name};");
         }
 
-        emitCall(indent, $"NativeMethods.{func.Symbol}({string.Join(", ", arguments)})");
+        string call = $"NativeMethods.{func.Symbol}({string.Join(", ", arguments)})";
+        if (callbacks == null) emitCall(indent, call);
+        else
+        {
+            // A successful start transfers callbacks, even when lifting its return
+            // value or reporting a Rust error will throw. Guard just the invocation.
+            bool returns = result.InitialReturnType != "void";
+            if (returns) sb.AppendLine($"{indent}{result.InitialReturnType} __nativeResult;");
+            Open("try");
+            string assignment = returns ? "__nativeResult = " : "";
+            sb.AppendLine($"{indent}{assignment}{call};");
+            Close();
+            Open("catch");
+            Open("unsafe");
+            for (int i = callbacks.Count - 1; i >= 0; i--)
+            {
+                // Proxies can wrap a foreign vtable. Its free slot owns the clone.
+                var (bridge, handle) = callbacks[i];
+                sb.AppendLine($"{indent}if (!{handle}.IsNull) (({bridge}.VTable*){handle}.vtable)->free({handle}.handle);");
+            }
+            Close();
+            sb.AppendLine($"{indent}throw;");
+            Close();
+            if (returns) emitCall(indent, "__nativeResult");
+        }
 
         if (pins.Count != 0)
         {
