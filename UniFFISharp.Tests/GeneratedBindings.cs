@@ -11,12 +11,12 @@ namespace UniFFISharp.Tests;
 
 internal static class GeneratedBindings
 {
-    public static Assembly Compile(string source)
+    public static Assembly Compile(params string[] sources)
     {
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(FfiBuf).Assembly.Location).Distinct().Select(path => MetadataReference.CreateFromFile(path));
         var compilation = CSharpCompilation.Create("BindingTests_" + Guid.NewGuid().ToString("N"),
-            [CSharpSyntaxTree.ParseText(source)], references,
+            sources.Select(source => CSharpSyntaxTree.ParseText(source)), references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
         using var stream = new MemoryStream();
         var result = compilation.Emit(stream);

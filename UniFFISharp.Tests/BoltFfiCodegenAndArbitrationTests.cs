@@ -14,114 +14,10 @@ namespace UniFFISharp.Tests;
 
 public class BoltFfiCodegenAndArbitrationTests
 {
-    private static BoltFfiMetadataEnvelope CreateSampleBoltEnvelope()
-    {
-        string json = @"
-        {
-            ""magic"": ""boltffi.bindings"",
-            ""format"": { ""major"": 0, ""minor"": 1 },
-            ""surface"": ""Native"",
-            ""package"": {
-                ""name"": { ""parts"": [""geometry"", ""core""] }
-            },
-            ""bindings"": {
-                ""Native"": {
-                    ""package"": {
-                        ""name"": { ""parts"": [""geometry"", ""core""] }
-                    },
-                    ""decls"": [
-                        {
-                            ""Record"": {
-                                ""Direct"": {
-                                    ""name"": { ""parts"": [""point""] },
-                                    ""fields"": [
-                                        { ""key"": { ""Name"": ""x"" }, ""ty"": { ""Primitive"": ""F64"" } },
-                                        { ""key"": { ""Name"": ""y"" }, ""ty"": { ""Primitive"": ""F64"" } }
-                                    ]
-                                }
-                            }
-                        },
-                        {
-                            ""Enum"": {
-                                ""name"": { ""parts"": [""shape"", ""kind""] },
-                                ""variants"": [
-                                    { ""name"": ""Circle"", ""discriminant"": 0 },
-                                    { ""name"": ""Square"", ""discriminant"": 1 }
-                                ]
-                            }
-                        },
-                        {
-                            ""Class"": {
-                                ""name"": { ""parts"": [""canvas"", ""renderer""] },
-                                ""release_symbol"": ""boltffi_class_release_canvas_renderer""
-                            }
-                        },
-                        {
-                            ""Function"": {
-                                ""name"": { ""parts"": [""create"", ""point""] },
-                                ""symbol"": ""boltffi_function_create_point"",
-                                ""callable"": {
-                                    ""execution"": ""Sync"",
-                                    ""returns"": {
-                                        ""plan"": {
-                                            ""DirectViaReturnSlot"": {
-                                                ""Record"": ""Point""
-                                            }
-                                        }
-                                    },
-                                    ""params"": [
-                                        {
-                                            ""name"": { ""parts"": [""x""] },
-                                            ""plan"": { ""Direct"": { ""Primitive"": ""F64"" } }
-                                        },
-                                        {
-                                            ""name"": { ""parts"": [""y""] },
-                                            ""plan"": { ""Direct"": { ""Primitive"": ""F64"" } }
-                                        }
-                                    ]
-                                }
-                            }
-                        },
-                        {
-                            ""Function"": {
-                                ""name"": { ""parts"": [""render"", ""async""] },
-                                ""symbol"": ""boltffi_function_render_async"",
-                                ""callable"": {
-                                    ""execution"": ""Async"",
-                                    ""returns"": {
-                                        ""plan"": {
-                                            ""DirectViaReturnSlot"": {
-                                                ""Primitive"": ""String""
-                                            }
-                                        }
-                                    },
-                                    ""params"": [
-                                        {
-                                            ""name"": { ""parts"": [""renderer""] },
-                                            ""plan"": { ""Direct"": { ""Class"": ""CanvasRenderer"" } }
-                                        },
-                                        {
-                                            ""name"": { ""parts"": [""title""] },
-                                            ""plan"": { ""Direct"": { ""Primitive"": ""String"" } }
-                                        }
-                                    ]
-                                }
-                            }
-                        }
-                    ]
-                }
-            }
-        }";
-
-        var env = BoltFfiMetadataEnvelope.Parse(json);
-        Assert.NotNull(env);
-        return env!;
-    }
-
     [Fact]
     public void BoltFfiCodeGenerator_GeneratesExpectedStructures()
     {
-        var env = CreateSampleBoltEnvelope();
+        var env = GeometryFixture.Bolt();
         string source = BoltFfiCodeGenerator.Generate(env, "geometry_core.dll", "Geometry.Core");
 
         // 1. Namespace
@@ -167,7 +63,7 @@ public class BoltFfiCodegenAndArbitrationTests
     [Fact]
     public void BoltFfiCodeGenerator_GeneratesSyntaxWithZeroErrors()
     {
-        var env = CreateSampleBoltEnvelope();
+        var env = GeometryFixture.Bolt();
         string source = BoltFfiCodeGenerator.Generate(env, "geometry_core.dll", "Geometry.Core");
 
         var syntaxTree = CSharpSyntaxTree.ParseText(source);
@@ -176,113 +72,6 @@ public class BoltFfiCodegenAndArbitrationTests
             .ToList();
 
         Assert.Empty(errors);
-    }
-
-    [Fact]
-    public void Arbitration_PreferBoltFFI_RemovesCollidingSymbolsFromUniFFI()
-    {
-        var boltEnv = CreateSampleBoltEnvelope();
-        string preferMode = "PreferBoltFFI"; // Default
-
-        // Construct a colliding UniFFI component interface
-        var ci = new ComponentInterface
-        {
-            CrateName = "geometry_core",
-            Namespace = "Geometry.Core"
-        };
-        ci.Records.Add(new RecordMetadata { Name = "Point" });
-        ci.Records.Add(new RecordMetadata { Name = "NonCollidingUniFFIRecord" });
-        ci.Enums.Add(new EnumMetadata { Name = "ShapeKind" });
-        ci.Objects.Add(new ObjectMetadata { Name = "CanvasRenderer" });
-        ci.Objects.Add(new ObjectMetadata { Name = "OtherObject" });
-        ci.Functions.Add(new FnMetadata { Name = "CreatePoint" });
-
-        // Simulate Arbitration Logic
-        var boltSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var decl in boltEnv.Bindings.Native!.Decls)
-        {
-            if (!string.IsNullOrEmpty(decl.DeclName))
-                boltSymbols.Add(decl.DeclName);
-        }
-        boltSymbols.Add("GeometryCoreMethods");
-
-        Assert.Contains("Point", boltSymbols);
-        Assert.Contains("ShapeKind", boltSymbols);
-        Assert.Contains("CanvasRenderer", boltSymbols);
-
-        // PreferBoltFFI: drop colliding symbols from UniFFI
-        if (string.Equals(preferMode, "PreferBoltFFI", StringComparison.OrdinalIgnoreCase))
-        {
-            ci.Records.RemoveAll(r => boltSymbols.Contains(r.Name));
-            ci.Enums.RemoveAll(e => boltSymbols.Contains(e.Name));
-            ci.Objects.RemoveAll(o => boltSymbols.Contains(o.Name));
-            ci.CallbackInterfaces.RemoveAll(ci_cb => boltSymbols.Contains(ci_cb.Name));
-            if (boltSymbols.Contains("GeometryCoreMethods"))
-            {
-                ci.Functions.Clear();
-            }
-        }
-
-        // Point, ShapeKind, CanvasRenderer, and Functions should be cleared from UniFFI
-        Assert.DoesNotContain(ci.Records, r => r.Name == "Point");
-        Assert.Contains(ci.Records, r => r.Name == "NonCollidingUniFFIRecord");
-        Assert.Empty(ci.Enums);
-        Assert.DoesNotContain(ci.Objects, o => o.Name == "CanvasRenderer");
-        Assert.Contains(ci.Objects, o => o.Name == "OtherObject");
-        Assert.Empty(ci.Functions);
-
-        // BoltFFI retained all its declarations
-        Assert.Equal(5, boltEnv.Bindings.Native.Decls.Count);
-    }
-
-    [Fact]
-    public void Arbitration_PreferUniFFI_RemovesCollidingSymbolsFromBoltFFI()
-    {
-        var boltEnv = CreateSampleBoltEnvelope();
-        var ci = new ComponentInterface
-        {
-            CrateName = "geometry_core",
-            Namespace = "Geometry.Core"
-        };
-        ci.Records.Add(new RecordMetadata { Name = "Point" });
-        ci.Enums.Add(new EnumMetadata { Name = "ShapeKind" });
-
-        // PreferUniFFI: drop colliding symbols from BoltFFI
-        boltEnv.Bindings.Native!.Decls.RemoveAll(d =>
-            ci.Records.Any(r => string.Equals(r.Name, d.DeclName, StringComparison.OrdinalIgnoreCase)) ||
-            ci.Enums.Any(e => string.Equals(e.Name, d.DeclName, StringComparison.OrdinalIgnoreCase)) ||
-            ci.Objects.Any(o => string.Equals(o.Name, d.DeclName, StringComparison.OrdinalIgnoreCase)) ||
-            ci.CallbackInterfaces.Any(cb => string.Equals(cb.Name, d.DeclName, StringComparison.OrdinalIgnoreCase)));
-
-        // BoltFFI dropped Point and ShapeKind, but kept CanvasRenderer and functions
-        Assert.DoesNotContain(boltEnv.Bindings.Native.Decls, d => d.DeclName == "Point");
-        Assert.DoesNotContain(boltEnv.Bindings.Native.Decls, d => d.DeclName == "ShapeKind");
-        Assert.Contains(boltEnv.Bindings.Native.Decls, d => d.DeclName == "CanvasRenderer");
-
-        // UniFFI kept Point and ShapeKind
-        Assert.Contains(ci.Records, r => r.Name == "Point");
-        Assert.Contains(ci.Enums, e => e.Name == "ShapeKind");
-    }
-
-    [Fact]
-    public void Arbitration_NamespaceRedirection_RetainsSymbolsInBoth()
-    {
-        var boltEnv = CreateSampleBoltEnvelope();
-        var ci = new ComponentInterface
-        {
-            CrateName = "geometry_core",
-            Namespace = "Geometry.Core"
-        };
-        ci.Records.Add(new RecordMetadata { Name = "Point" });
-
-        string boltTargetNs = "Geometry.Core.Bolt"; // Redirected via <BoltFFINamespace>
-
-        bool sameNamespace = string.Equals(ci.Namespace, boltTargetNs, StringComparison.OrdinalIgnoreCase);
-        Assert.False(sameNamespace);
-
-        // Since namespaces differ, no collision occurs and both retain all symbols
-        Assert.Single(ci.Records);
-        Assert.Equal(5, boltEnv.Bindings.Native!.Decls.Count);
     }
 
     [Fact]
@@ -376,39 +165,6 @@ public class BoltFfiCodegenAndArbitrationTests
 
         // When UniFFIEngine is UniFFI, BoltFFI bindings must NOT be emitted
         Assert.DoesNotContain(runResult.GeneratedTrees, t => t.FilePath.Contains("BoltFFIBindings"));
-    }
-
-    [Fact]
-    public void Arbitration_ErrorMode_TriggersDiagnosticOnCollision()
-    {
-        var boltEnv = CreateSampleBoltEnvelope();
-        var ci = new ComponentInterface
-        {
-            CrateName = "geometry_core",
-            Namespace = "Geometry.Core"
-        };
-        ci.Records.Add(new RecordMetadata { Name = "Point" });
-
-        var boltSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var decl in boltEnv.Bindings.Native!.Decls)
-        {
-            if (!string.IsNullOrEmpty(decl.DeclName))
-                boltSymbols.Add(decl.DeclName);
-        }
-
-        var collisions = new List<string>();
-        foreach (var sym in boltSymbols)
-        {
-            if (ci.Records.Any(r => string.Equals(r.Name, sym, StringComparison.OrdinalIgnoreCase)) ||
-                ci.Enums.Any(e => string.Equals(e.Name, sym, StringComparison.OrdinalIgnoreCase)) ||
-                ci.Objects.Any(o => string.Equals(o.Name, sym, StringComparison.OrdinalIgnoreCase)) ||
-                ci.CallbackInterfaces.Any(c => string.Equals(c.Name, sym, StringComparison.OrdinalIgnoreCase)))
-            {
-                collisions.Add(sym);
-            }
-        }
-
-        Assert.Contains("Point", collisions);
     }
 
     [Fact]

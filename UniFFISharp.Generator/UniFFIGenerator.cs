@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -8,10 +7,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
-using UniFFISharp.Generator.Arbitration;
-using UniFFISharp.Generator.Codegen;
-using UniFFISharp.Generator.Metadata;
-using UniFFISharp.Generator.Metadata.BoltFfi;
 
 [assembly: InternalsVisibleTo("UniFFISharp.Tests")]
 
@@ -20,22 +15,6 @@ namespace UniFFISharp.Generator;
 [Generator]
 public class UniFFIGenerator : IIncrementalGenerator
 {
-    private static readonly DiagnosticDescriptor SymbolCollisionDescriptor = new(
-        "UFFI0020",
-        "Symbol collision between UniFFI and BoltFFI",
-        "Symbol '{0}' is exported by both UniFFI and BoltFFI in namespace '{1}'. Configure <UniFFIEnginePrefer> to choose one or <BoltFFINamespace> to redirect.",
-        "UniFFISharp",
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
-
-    private static readonly DiagnosticDescriptor SuboptimalEngineDescriptor = new(
-        "UFFI0021",
-        "Suboptimal FFI engine binding in Auto mode",
-        "Method '{0}' is using {1}, but would achieve significantly better performance with {2} ({3}). Export it via #[{4}::export] in Rust to enable the faster path.",
-        "UniFFISharp",
-        DiagnosticSeverity.Warning,
-        isEnabledByDefault: true);
-
     static UniFFIGenerator()
     {
         try
@@ -125,171 +104,15 @@ namespace UniFFISharp
         context.RegisterSourceOutput(inputs, static (productionContext, pair) =>
         {
             var (((libraryMetadatas, settings), langVersion), userSyntaxSnapshot) = pair;
-            var methods = new MethodBindings(settings, userSyntaxSnapshot, (name, decision) =>
-                productionContext.ReportDiagnostic(Diagnostic.Create(
-                    SuboptimalEngineDescriptor, Location.None, name, decision.SelectedEngine,
-                    decision.OptimalEngine, decision.PerformanceReason, decision.MissingMacro)));
-            var generatedUniFFICrates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var generatedBoltFFICrates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            var callbackImplementations = userSyntaxSnapshot.CallbackImplementations;
-
-            var nsConfig = new NamespaceConfig(settings.Namespace);
-            var boltNsConfig = settings.BoltNamespace.Length == 0 ? nsConfig : new NamespaceConfig(settings.BoltNamespace);
-            var codeGenOptions = settings.CreateOptions(langVersion);
+            var output = new BindingOutput(settings, langVersion, userSyntaxSnapshot,
+                (hint, source) => productionContext.AddSource(hint, SourceText.From(source, Encoding.UTF8, SourceHashAlgorithm.Sha256)),
+                productionContext.ReportDiagnostic);
 
             foreach (var metadata in libraryMetadatas)
             {
-                var libPath = metadata.LibraryPath;
-                if (string.IsNullOrEmpty(libPath) || !File.Exists(libPath))
-                    continue;
-
-                var crates = new CrateMap(metadata.ComponentInterfaces, nsConfig);
-                var crateCiOptions = new Dictionary<string, CodeGeneratorOptions>(StringComparer.OrdinalIgnoreCase);
-                var boltEnvelopes = crates.Route(metadata.BoltEnvelopes);
-                if (boltEnvelopes.Count > 0)
-                {
-                    foreach (var env in boltEnvelopes)
-                    {
-                        if (env.Bindings.Native == null) continue;
-                        string crateNorm = BindingNames.NormalizeCrate(env.Package.PackageName);
-                        string boltTargetNs = boltNsConfig.ResolveNamespace(crateNorm, crates.IsRoot(crateNorm));
-
-                        var boltSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        foreach (var decl in env.Bindings.Native.Decls)
-                        {
-                            if (!string.IsNullOrEmpty(decl.DeclName))
-                            {
-                                boltSymbols.Add(decl.DeclName);
-                            }
-                        }
-                        boltSymbols.Add(BindingNames.MethodsClass(BindingNames.ToPascalCase(crateNorm)));
-
-                        Dictionary<string, MethodEmissionConfig>? boltMethodConfigs = null;
-                        Dictionary<string, MethodEmissionConfig>? uniffiMethodConfigs = null;
-                        HashSet<string>? suppressTypeDefinitions = null;
-
-                        // Work on a local copy of decls so cached metadata is never mutated across incremental runs
-                        var boltDecls = new List<BoltFfiDecl>(env.Bindings.Native.Decls);
-
-                        // Check collision against UniFFI CI
-                        var matchedCi = crates.Find(crateNorm);
-                        string matchedCiNs = matchedCi != null ? crates.Resolve(crateNorm) : string.Empty;
-                        if (matchedCi != null)
-                        {
-                            bool sameNamespace = string.Equals(matchedCiNs, boltTargetNs, StringComparison.OrdinalIgnoreCase);
-                            if (sameNamespace)
-                            {
-                                if (settings.ReportCollisions)
-                                {
-                                    var uniffiSymbols = new HashSet<string>(CrateMap.TypeNames(matchedCi), StringComparer.OrdinalIgnoreCase);
-                                    foreach (var sym in boltSymbols)
-                                    {
-                                        if (uniffiSymbols.Contains(sym))
-                                        {
-                                            productionContext.ReportDiagnostic(Diagnostic.Create(
-                                                SymbolCollisionDescriptor,
-                                                Location.None,
-                                                sym,
-                                                matchedCiNs));
-                                        }
-                                    }
-                                }
-                                else if (settings.PreferredEngine == InteropEngine.UniFFI)
-                                {
-                                    var uniffiSymbols = new HashSet<string>(CrateMap.TypeNames(matchedCi, includeErrors: false), StringComparer.OrdinalIgnoreCase);
-                                    // Drop colliding symbols from BoltFFI copy (keeping error enums for decoder generation)
-                                    boltDecls.RemoveAll(d => uniffiSymbols.Contains(d.DeclName));
-                                }
-                                else
-                                {
-                                    // Drop colliding C-style enums from BoltFFI copy so UniFFI's canonical representations
-                                    // (1-indexed flat enums) are preserved.
-                                    // Error enums are kept in BoltFFI to emit partial class Decode extensions,
-                                    // integrating with UniFFI's UniffiException error hierarchies.
-                                    // Tagged unions / data enums are preserved in BoltFFI so they can emit C# 15 native unions with Decode/Encode.
-                                    var uniffiCStyleEnums = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                                    foreach (var e in matchedCi.Enums)
-                                    {
-                                        if (e.Shape == EnumShape.Enum && e.Variants.All(v => v.Fields.Count == 0))
-                                        {
-                                            uniffiCStyleEnums.Add(e.Name);
-                                        }
-                                    }
-
-                                    boltDecls.RemoveAll(d =>
-                                        d.Kind == BoltFfiDeclKind.Enum &&
-                                        uniffiCStyleEnums.Contains(d.DeclName));
-
-                                    (uniffiMethodConfigs, boltMethodConfigs) = methods.ForSharedNamespace(
-                                        crateNorm, matchedCiNs, matchedCi, boltDecls);
-
-                                    suppressTypeDefinitions = new HashSet<string>(
-                                        boltDecls.Where(d => !string.IsNullOrEmpty(d.DeclName)).Select(d => d.DeclName),
-                                        StringComparer.OrdinalIgnoreCase);
-                                    suppressTypeDefinitions.ExceptWith(crates.ErrorEnums);
-
-                                    var ciOptions = codeGenOptions.Clone();
-                                    ciOptions.ResolvedNamespace = matchedCiNs;
-                                    ciOptions.MethodConfigs = uniffiMethodConfigs;
-                                    ciOptions.SuppressTypeDefinitions = suppressTypeDefinitions;
-                                    crateCiOptions[crateNorm] = ciOptions;
-                                }
-                            }
-                        }
-
-                        boltMethodConfigs ??= methods.ForBoltFFI(crateNorm, boltTargetNs, boltDecls, matchedCi != null);
-
-                        // Emit BoltFFI bindings
-                        if (generatedBoltFFICrates.Add(crateNorm))
-                        {
-                            string boltSource = BoltFfiCodeGenerator.Generate(
-                                env,
-                                Path.GetFileName(libPath),
-                                boltTargetNs,
-                                boltMethodConfigs,
-                                additionalUsings: crates.Imports(boltTargetNs),
-                                typeToNamespace: crates.TypeNamespaces(boltTargetNs, boltDecls),
-                                options: codeGenOptions,
-                                callbackImplementations: callbackImplementations,
-                                uniffiDefinedErrorEnums: crates.ErrorEnums,
-                                declsOverride: boltDecls);
-                            if (!string.IsNullOrEmpty(boltSource))
-                            {
-                                productionContext.AddSource(
-                                    $"BoltFFIBindings.{crateNorm}.g.cs",
-                                    SourceText.From(boltSource, Encoding.UTF8, SourceHashAlgorithm.Sha256));
-                            }
-                        }
-                    }
-                }
-
-                // Emit remaining UniFFI bindings
-                foreach (var ci in crates.Components)
-                {
-                    string crateNorm = BindingNames.NormalizeCrate(ci.CrateName);
-                    if (!generatedUniFFICrates.Add(crateNorm))
-                        continue;
-
-                    string ciNsResolved = crates.Resolve(crateNorm);
-                    CodeGeneratorOptions optionsToUse;
-                    if (crateCiOptions.TryGetValue(crateNorm, out var opt))
-                    {
-                        optionsToUse = opt;
-                    }
-                    else
-                    {
-                        optionsToUse = codeGenOptions.Clone();
-                        optionsToUse.ResolvedNamespace = ciNsResolved;
-                    }
-
-                    optionsToUse.MethodConfigs ??= methods.ForUniFFI(crateNorm, BindingNames.ToPascalCase(ciNsResolved), ci);
-
-                    string source = CodeGenerator.Generate(ci, Path.GetFileName(libPath), crates.Resolve, optionsToUse, callbackImplementations);
-                    productionContext.AddSource(
-                        $"UniFFIBindings.{crateNorm}.g.cs",
-                        SourceText.From(source, Encoding.UTF8, SourceHashAlgorithm.Sha256));
-                }
+                var path = metadata.LibraryPath;
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                    output.EmitLibrary(Path.GetFileName(path), metadata.ComponentInterfaces, metadata.BoltEnvelopes);
             }
         });
     }
