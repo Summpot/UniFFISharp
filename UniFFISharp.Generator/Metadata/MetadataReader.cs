@@ -454,6 +454,20 @@ public class MetadataReader
         return variants;
     }
 
+    // Functions, constructors, methods and trait methods have distinct headers
+    // followed by the same signature. The checksum includes both parts and the docs.
+    private (string Name, bool IsAsync, List<FnParamMetadata> Inputs, UniFFIType? Result,
+        UniFFIType? Throws, string? Doc, ushort Checksum) ReadCallableSignature()
+    {
+        string name = ReadString();
+        _ = ReadOptionalString(); // Original spelling
+        bool isAsync = ReadBool();
+        var inputs = ReadInputs();
+        var (result, throws) = ReadReturnType();
+        string? doc = ReadOptionalLongString();
+        return (name, isAsync, inputs, result, throws, doc, Checksum.Calculate(_data, _start, Position));
+    }
+
     public object? ReadItem()
     {
         if (_pos >= _end) return null;
@@ -472,70 +486,52 @@ public class MetadataReader
             case 0: // FUNC
             {
                 string modulePath = ReadString();
-                string name = ReadString();
-                string? origName = ReadOptionalString();
-                bool isAsync = ReadBool();
-                var inputs = ReadInputs();
-                var (ret, throws) = ReadReturnType();
-                string? doc = ReadOptionalLongString();
-                ushort checksum = Checksum.Calculate(_data, _start, _pos - _start);
+                var signature = ReadCallableSignature();
                 return new FnMetadata
                 {
                     ModulePath = modulePath,
-                    Name = name,
-                    IsAsync = isAsync,
-                    Inputs = inputs,
-                    ReturnType = ret,
-                    Throws = throws,
-                    Docstring = doc,
-                    Checksum = checksum
+                    Name = signature.Name,
+                    IsAsync = signature.IsAsync,
+                    Inputs = signature.Inputs,
+                    ReturnType = signature.Result,
+                    Throws = signature.Throws,
+                    Docstring = signature.Doc,
+                    Checksum = signature.Checksum
                 };
             }
             case 7: // CONSTRUCTOR
             {
                 string modulePath = ReadString();
                 string selfName = ReadString();
-                string name = ReadString();
-                string? origName = ReadOptionalString();
-                bool isAsync = ReadBool();
-                var inputs = ReadInputs();
-                var (_, throws) = ReadReturnType();
-                string? doc = ReadOptionalLongString();
-                ushort checksum = Checksum.Calculate(_data, _start, _pos - _start);
+                var signature = ReadCallableSignature();
                 return new ConstructorMetadata
                 {
                     ModulePath = modulePath,
                     SelfName = selfName,
-                    Name = name,
-                    IsAsync = isAsync,
-                    Inputs = inputs,
-                    Throws = throws,
-                    Docstring = doc,
-                    Checksum = checksum
+                    Name = signature.Name,
+                    IsAsync = signature.IsAsync,
+                    Inputs = signature.Inputs,
+                    Throws = signature.Throws,
+                    Docstring = signature.Doc,
+                    Checksum = signature.Checksum
                 };
             }
             case 1: // METHOD
             {
                 string modulePath = ReadString();
                 string selfName = ReadString();
-                string name = ReadString();
-                string? origName = ReadOptionalString();
-                bool isAsync = ReadBool();
-                var inputs = ReadInputs();
-                var (ret, throws) = ReadReturnType();
-                string? doc = ReadOptionalLongString();
-                ushort checksum = Checksum.Calculate(_data, _start, _pos - _start);
+                var signature = ReadCallableSignature();
                 return new MethodMetadata
                 {
                     ModulePath = modulePath,
                     SelfName = selfName,
-                    Name = name,
-                    IsAsync = isAsync,
-                    Inputs = inputs,
-                    ReturnType = ret,
-                    Throws = throws,
-                    Docstring = doc,
-                    Checksum = checksum
+                    Name = signature.Name,
+                    IsAsync = signature.IsAsync,
+                    Inputs = signature.Inputs,
+                    ReturnType = signature.Result,
+                    Throws = signature.Throws,
+                    Docstring = signature.Doc,
+                    Checksum = signature.Checksum
                 };
             }
             case 2: // RECORD
@@ -617,25 +613,19 @@ public class MetadataReader
                 string modulePath = ReadString();
                 string traitName = ReadString();
                 uint index = ReadUInt32();
-                string name = ReadString();
-                string? origName = ReadOptionalString();
-                bool isAsync = ReadBool();
-                var inputs = ReadInputs();
-                var (ret, throws) = ReadReturnType();
-                string? doc = ReadOptionalLongString();
-                ushort checksum = Checksum.Calculate(_data, _start, _pos - _start);
+                var signature = ReadCallableSignature();
                 return new TraitMethodMetadata
                 {
                     ModulePath = modulePath,
                     TraitName = traitName,
                     Index = index,
-                    Name = name,
-                    IsAsync = isAsync,
-                    Inputs = inputs,
-                    ReturnType = ret,
-                    Throws = throws,
-                    Docstring = doc,
-                    Checksum = checksum
+                    Name = signature.Name,
+                    IsAsync = signature.IsAsync,
+                    Inputs = signature.Inputs,
+                    ReturnType = signature.Result,
+                    Throws = signature.Throws,
+                    Docstring = signature.Doc,
+                    Checksum = signature.Checksum
                 };
             }
             default:
