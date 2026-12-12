@@ -45,6 +45,8 @@ public class BoltFfiReaderBoundaryTests
         var buffer = new FfiBuf { ptr = (nint)bytes, len = 3, cap = 3, align = 1 };
         Assert.Equal("ABC", buffer.ReadString());
         Assert.Equal(new byte[] { 65, 66, 67 }, buffer.ToArray());
+        Assert.Throws<EndOfStreamException>(() => new WireReader(buffer).ReadBytes());
+        Assert.Throws<EndOfStreamException>(() => new WireReader(buffer).ReadString());
     }
 
     [Fact]
@@ -100,6 +102,27 @@ public class BoltFfiReaderBoundaryTests
         Assert.Throws<EndOfStreamException>(() => new WireReader(truncated).ReadString());
         Assert.Throws<EndOfStreamException>(() => new WireReader(truncated).ReadBytes());
         Assert.Throws<OverflowException>(() => new WireReader(new byte[] { 255, 255, 255, 255 }).ReadBytes());
+    }
+
+    [Fact]
+    public void BulkReadsConsumeOnlyTheElementsSpecifiedByTheirFormat()
+    {
+        byte[] data = [
+            0, 0, 0, 0,
+            2, 0, 0, 0, 1, 0, 2, 0,
+            1, 0, 0, 0, 3, 0,
+            4, 0, 5, 0, 6
+        ];
+        var reader = new WireReader(data);
+        Assert.Empty(reader.ReadUnmanagedList<ushort>());
+        Assert.Equal(new ushort[] { 1, 2 }, reader.ReadUnmanagedArray<ushort>());
+        Assert.Equal(new ushort[] { 3 }, reader.ReadUnmanagedList<ushort>());
+        Assert.Equal(new ushort[] { 4, 5 }, reader.ReadDirectList<ushort>());
+        Assert.Equal(data.Length - 1, reader.Position);
+        Assert.Empty(reader.ReadDirectList<ushort>());
+        Assert.Equal(6, reader.ReadU8());
+        Assert.Empty(reader.ReadDirectList<ushort>());
+        Assert.Equal(data.Length, reader.Position);
     }
 
     [Fact]

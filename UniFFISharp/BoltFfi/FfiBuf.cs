@@ -41,8 +41,8 @@ public struct FfiBuf
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public byte[] ToArray() => new WireReader(this).ReadBufferPayload("bytes payload").ToArray();
+    public byte[] ToArray() => new WireReader(this).ReadPayload("bytes payload", allowUnframed: true).ToArray();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public string ReadString() => Encoding.UTF8.GetString(new WireReader(this).ReadBufferPayload("string payload"));
+    public string ReadString() => Encoding.UTF8.GetString(new WireReader(this).ReadPayload("string payload", allowUnframed: true));
 }

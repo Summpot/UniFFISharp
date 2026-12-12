@@ -17,17 +17,14 @@ public unsafe ref struct WireReader
     private int position;
 
     public WireReader(FfiBuf buf)
-        : this(BufferSpan(buf)) { }
-
-    private static ReadOnlySpan<byte> BufferSpan(FfiBuf buf)
     {
-        if (buf.ptr == 0) return default;
+        if (buf.ptr == 0) return;
         int length = checked((int)buf.len);
         // Callers can also supply a borrowed pointer and length with no
         // capacity. Never read past a capacity that was supplied.
         if (buf.cap != 0 && buf.len > buf.cap)
             ThrowCorruptWireBuffer($"Corrupt wire buffer: length {buf.len} exceeds capacity {buf.cap}");
-        return new ReadOnlySpan<byte>((void*)buf.ptr, length);
+        span = new ReadOnlySpan<byte>((void*)buf.ptr, length);
     }
 
     public WireReader(ReadOnlySpan<byte> span)
@@ -155,13 +152,11 @@ public unsafe ref struct WireReader
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public byte[] ReadBytes() => ReadPayload("bytes payload").ToArray();
 
-    // FfiBuf historically accepts short, unframed returns. Nested values always require a prefix.
-    internal ReadOnlySpan<byte> ReadBufferPayload(string name) =>
-        span.Length < sizeof(uint) ? span : ReadPayload(name);
-
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private ReadOnlySpan<byte> ReadPayload(string name)
+    internal ReadOnlySpan<byte> ReadPayload(string name, bool allowUnframed = false)
     {
+        // Only top-level FfiBuf values accept a short, unframed payload.
+        if (allowUnframed && span.Length < sizeof(uint)) return span;
         int count = checked((int)ReadU32());
         Require(count, name);
         var payload = span.Slice(position, count);
@@ -266,10 +261,8 @@ public unsafe ref struct WireReader
     {
         int count = ReadCount("array", Unsafe.SizeOf<T>());
         if (count == 0) return Array.Empty<T>();
-        int bytesNeeded = count * Unsafe.SizeOf<T>();
         var items = new T[count];
-        span.Slice(position, bytesNeeded).CopyTo(MemoryMarshal.AsBytes(items.AsSpan()));
-        position += bytesNeeded;
+        CopyItems(items.AsSpan());
         return items;
     }
 
@@ -282,32 +275,30 @@ public unsafe ref struct WireReader
         return value;
     }
 
+    // A direct vector has no count prefix. Leave any partial element unread.
     public List<T> ReadDirectList<T>() where T : unmanaged
     {
-        int remainingBytes = span.Length - position;
-        int elemSize = Unsafe.SizeOf<T>();
-        if (remainingBytes == 0 || elemSize == 0) return new List<T>(0);
-        int count = remainingBytes / elemSize;
+        int width = Unsafe.SizeOf<T>();
+        return ReadItems<T>(width == 0 ? 0 : (span.Length - position) / width);
+    }
+
+    public List<T> ReadUnmanagedList<T>() where T : unmanaged =>
+        ReadItems<T>(ReadCount("list", Unsafe.SizeOf<T>()));
+
+    private List<T> ReadItems<T>(int count) where T : unmanaged
+    {
         var list = new List<T>(count);
+        if (count == 0) return list;
         CollectionsMarshal.SetCount(list, count);
-        var dest = MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(list));
-        int totalBytes = count * elemSize;
-        span.Slice(position, totalBytes).CopyTo(dest);
-        position += totalBytes;
+        CopyItems(CollectionsMarshal.AsSpan(list));
         return list;
     }
 
-    public List<T> ReadUnmanagedList<T>() where T : unmanaged
+    private void CopyItems<T>(Span<T> items) where T : unmanaged
     {
-        int count = ReadCount("list", Unsafe.SizeOf<T>());
-        if (count == 0) return new List<T>(0);
-        int bytesNeeded = count * Unsafe.SizeOf<T>();
-        var list = new List<T>(count);
-        CollectionsMarshal.SetCount(list, count);
-        var dest = MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(list));
-        span.Slice(position, bytesNeeded).CopyTo(dest);
-        position += bytesNeeded;
-        return list;
+        Span<byte> bytes = MemoryMarshal.AsBytes(items);
+        span.Slice(position, bytes.Length).CopyTo(bytes);
+        position += bytes.Length;
     }
 
     public Dictionary<TKey, TValue> ReadMap<TKey, TValue>(WireReaderFunc<TKey> keyReader, WireReaderFunc<TValue> valueReader)
