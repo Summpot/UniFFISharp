@@ -27,41 +27,7 @@ internal sealed partial class BoltFfiEmitter
         sb.AppendLine("    }");
         sb.AppendLine();
 
-        // Proxy class wrapping BoltFFICallbackHandle
-        sb.AppendLine($"    public sealed unsafe class {proxyName} : {ifaceName}, IDisposable");
-        sb.AppendLine("    {");
-        sb.AppendLine("        private BoltFFICallbackHandle handle;");
-        sb.AppendLine($"        private readonly {bridgeName}.VTable vtable;");
-        sb.AppendLine();
-        sb.AppendLine($"        internal {proxyName}(BoltFFICallbackHandle handle)");
-        sb.AppendLine("        {");
-        sb.AppendLine("            this.handle = handle;");
-        sb.AppendLine($"            this.vtable = *(({bridgeName}.VTable*)handle.vtable);");
-        sb.AppendLine("        }");
-        sb.AppendLine();
-        sb.AppendLine("        internal BoltFFICallbackHandle CloneHandle()");
-        sb.AppendLine("        {");
-        sb.AppendLine($"            if (handle.IsNull) throw new global::System.ObjectDisposedException(nameof({proxyName}));");
-        sb.AppendLine("            return new BoltFFICallbackHandle { handle = vtable.clone(handle.handle), vtable = handle.vtable };");
-        sb.AppendLine("        }");
-        sb.AppendLine();
-        sb.AppendLine("        public void Dispose()");
-        sb.AppendLine("        {");
-        sb.AppendLine("            if (!handle.IsNull)");
-        sb.AppendLine("            {");
-        sb.AppendLine("                ulong h = handle.handle;");
-        sb.AppendLine("                handle = BoltFFICallbackHandle.Null;");
-        sb.AppendLine("                vtable.free(h);");
-        sb.AppendLine("            }");
-        sb.AppendLine("            GC.SuppressFinalize(this);");
-        sb.AppendLine("        }");
-        sb.AppendLine();
-        sb.AppendLine($"        ~{proxyName}() => Dispose();");
-        sb.AppendLine();
-
-        foreach (var method in methods) method.EmitProxy(sb, proxyName);
-        sb.AppendLine("    }");
-        sb.AppendLine();
+        EmitCallbackProxy(sb, ifaceName, proxyName, bridgeName, methods);
 
         // Bridge class with VTable and thread-safe handle map
         sb.AppendLine($"    internal static unsafe partial class {bridgeName}");
@@ -153,13 +119,12 @@ internal sealed partial class BoltFfiEmitter
 
     // One method describes both directions of the same Cdecl slot. Defaults are
     // exposed on the interface only. The proxy and hook use the concrete signature.
-    private sealed class CallbackMethod
+    private sealed partial class CallbackMethod
     {
         private readonly BoltFfiEmitter owner;
         private readonly BoltFfiFunctionDecl method;
         private readonly MethodSignature signature;
         private readonly NativeParameter[] parameters;
-        private readonly NativeParameter[] slices;
         private readonly string name;
         private readonly string managedType;
         private readonly string nativeType;
@@ -174,7 +139,6 @@ internal sealed partial class BoltFfiEmitter
             this.method = method;
             signature = new MethodSignature(method);
             parameters = signature.NativeParameters(owner).ToArray();
-            slices = parameters.Where(p => p.IsSlice).ToArray();
             name = ToPascal(method.Name);
             managedType = MapType(method.ReturnType);
             nativeType = owner.MapNativeType(method.ReturnType);
@@ -196,65 +160,6 @@ internal sealed partial class BoltFfiEmitter
             foreach (var p in parameters) types.Add(p.Types);
             types.Add(nativeType);
             sb.AppendLine($"            internal delegate* unmanaged[Cdecl]<{string.Join(", ", types)}> {Slot};");
-        }
-
-        internal void EmitProxy(StringBuilder sb, string proxyName)
-        {
-            var args = new List<string> { "this.handle.handle" };
-            foreach (var p in parameters)
-            {
-                if (p.IsSlice) args.Add($"(nint){p.Local}_ptr, {p.NativeLength}");
-                else if (p.Type.Kind == BoltFfiTypeKind.Bool) args.Add($"({p.Name} ? (byte)1 : (byte)0)");
-                else args.Add(p.Name);
-            }
-
-            sb.AppendLine("        [global::System.Runtime.CompilerServices.SkipLocalsInit]");
-            sb.AppendLine($"        public {managedType} {name}({managedParameters})");
-            sb.AppendLine("        {");
-            sb.AppendLine($"            if (this.handle.IsNull) throw new global::System.ObjectDisposedException(nameof({proxyName}));");
-            var encoded = slices.Where(p => !p.IsVector).ToArray();
-            foreach (var p in encoded)
-            {
-                string writer = p.Local + "_writer";
-                sb.AppendLine($"            Span<byte> {writer}_stack = stackalloc byte[256];");
-                sb.AppendLine($"            var {writer} = new ValueWireWriter({writer}_stack);");
-            }
-            string indent = "            ";
-            if (encoded.Length > 0)
-            {
-                sb.AppendLine("            try");
-                sb.AppendLine("            {");
-                indent += "    ";
-            }
-            foreach (var p in slices)
-            {
-                string prepare = p.IsVector ? p.VectorDeclaration
-                    : owner.WireWriteStatement(p.Type, p.Name, p.Local + "_writer", isValueWriter: true) + ";";
-                sb.AppendLine($"{indent}{prepare}");
-            }
-            foreach (var p in slices)
-                sb.AppendLine($"{indent}fixed ({p.PinnedType}* {p.Local}_ptr = {p.PinnedSpan})");
-
-            string prefix = managedType == "void" ? "" : "return ";
-            string suffix = method.ReturnType.Kind == BoltFfiTypeKind.Bool ? " != 0" : "";
-            string statement = $"{prefix}this.vtable.{Slot}({string.Join(", ", args)}){suffix};";
-            if (slices.Length > 0)
-            {
-                sb.AppendLine($"{indent}{{");
-                sb.AppendLine($"{indent}    {statement}");
-                sb.AppendLine($"{indent}}}");
-            }
-            else sb.AppendLine($"{indent}{statement}");
-            if (encoded.Length > 0)
-            {
-                sb.AppendLine("            }");
-                sb.AppendLine("            finally");
-                sb.AppendLine("            {");
-                foreach (var p in encoded) sb.AppendLine($"                {p.Local}_writer.Dispose();");
-                sb.AppendLine("            }");
-            }
-            sb.AppendLine("        }");
-            sb.AppendLine();
         }
 
         internal void EmitBridge(StringBuilder sb, string ifaceName, CallbackDispatch.Target[] implementations)
