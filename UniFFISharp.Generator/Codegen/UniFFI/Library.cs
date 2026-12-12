@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using UniFFISharp.Generator.Metadata;
 
 namespace UniFFISharp.Generator.Codegen;
@@ -11,11 +10,10 @@ public static partial class CodeGenerator
         ComponentInterface ci,
         string crateNorm,
         string dllName,
-        Func<string, string>? namespaceResolver = null,
-        CodeGeneratorOptions? options = null,
-        IReadOnlyList<Arbitration.CallbackImplementationInfo>? callbackImplementations = null)
+        Func<string, string>? namespaceResolver,
+        CodeGeneratorOptions options,
+        CallbackDispatch callbacks)
     {
-        options ??= new CodeGeneratorOptions();
         var symbols = new NativeSymbols(crateNorm);
         using (cb.Block($"internal static partial class _UniFFILib_{crateNorm}"))
         {
@@ -123,7 +121,7 @@ public static partial class CodeGenerator
             foreach (var cbi in ci.CallbackInterfaces)
             {
                 if (IsTypeSuppressed(options, cbi.Name, TypeHelper.ToPascalCase(cbi.Name))) continue;
-                GenerateCallbackLibrarySupport(cb, cbi, crateNorm, namespaceResolver, callbackImplementations);
+                GenerateCallbackLibrarySupport(cb, cbi, crateNorm, namespaceResolver, callbacks);
             }
         }
         cb.AppendLine();

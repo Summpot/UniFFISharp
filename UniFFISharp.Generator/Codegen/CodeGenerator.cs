@@ -106,7 +106,7 @@ public static partial class CodeGenerator
         GenerateCompositeConverters(cb, sizes, ci, crateNorm, namespaceResolver, options);
 
         // 8. _UniFFILib P/Invoke class
-        GenerateLibraryClass(cb, ci, crateNorm, dllNameNoExt, namespaceResolver, options, callbackImplementations);
+        GenerateLibraryClass(cb, ci, crateNorm, dllNameNoExt, namespaceResolver, options, new CallbackDispatch(callbackImplementations, ns));
 
         return cb.ToString();
     }

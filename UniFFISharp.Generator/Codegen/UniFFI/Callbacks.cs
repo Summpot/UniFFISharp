@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using UniFFISharp.Generator.Metadata;
 
 namespace UniFFISharp.Generator.Codegen;
@@ -10,13 +9,13 @@ public static partial class CodeGenerator
         CSharpCodeBuilder cb,
         CallbackInterfaceMetadata cbi,
         string crateNorm,
-        Func<string, string>? namespaceResolver = null,
-        IReadOnlyList<Arbitration.CallbackImplementationInfo>? callbackImplementations = null)
+        Func<string, string>? namespaceResolver,
+        CallbackDispatch callbacks)
     {
         string cbiName = TypeHelper.ToPascalCase(cbi.Name);
         string init = new NativeSymbols(crateNorm).InitCallback(cbi.Name);
         string ifaceName = $"I{cbiName}";
-        var matchedImplementations = CallbackDispatch.Implementations(callbackImplementations, ifaceName);
+        var matchedImplementations = callbacks.Implementations(ifaceName);
 
         var slots = new CallbackSlot[cbi.Methods.Count];
         for (int i = 0; i < slots.Length; i++) slots[i] = new CallbackSlot(cbiName, i, cbi.Methods[i]);

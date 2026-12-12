@@ -168,49 +168,54 @@ internal static class UserDeclarations
                 }
             }
 
-            bool isAccessible = true;
-            for (INamedTypeSymbol? cur = symbol; cur != null; cur = cur.ContainingType)
-            {
-                if (cur.DeclaredAccessibility != Accessibility.Public &&
-                    cur.DeclaredAccessibility != Accessibility.Internal)
-                {
-                    isAccessible = false;
-                    break;
-                }
-            }
-
-            if (!symbol.IsAbstract && !symbol.IsGenericType && isAccessible)
-            {
-                var ifaces = new List<string>();
-                if (classDecl.BaseList != null)
-                {
-                    foreach (var baseType in classDecl.BaseList.Types)
-                    {
-                        string name = baseType.Type.ToString();
-                        ifaces.Add(name);
-                        int lastDot = name.LastIndexOf('.');
-                        if (lastDot >= 0) ifaces.Add(name.Substring(lastDot + 1));
-                    }
-                }
-                foreach (var iface in symbol.AllInterfaces)
-                {
-                    ifaces.Add(iface.Name);
-                    ifaces.Add(iface.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
-                }
-
-                if (ifaces.Count > 0)
-                {
-                    return new CallbackImplementationInfo(
-                        fullyQualifiedTypeName: symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                        typeName: symbol.Name,
-                        isSealed: symbol.IsSealed,
-                        implementedInterfaces: ifaces
-                    );
-                }
-            }
+            return CallbackCandidate(ctx.SemanticModel, classDecl, symbol, ct);
         }
 
         return null;
+    }
+
+    private static CallbackImplementationInfo? CallbackCandidate(SemanticModel model, ClassDeclarationSyntax declaration,
+        INamedTypeSymbol symbol, CancellationToken ct)
+    {
+        if (symbol.IsAbstract || declaration.BaseList == null) return null;
+        for (var type = symbol; type != null; type = type.ContainingType)
+        {
+            if (type.IsFileLocal || type.IsGenericType ||
+                type.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal))
+                return null;
+        }
+
+        var interfaces = new List<string>();
+        foreach (var baseType in declaration.BaseList.Types)
+        {
+            // Generated interfaces are often unresolved at this stage. Retain
+            // their spelling, but never reduce a bound or qualified type to a suffix.
+            string? name = model.GetTypeInfo(baseType.Type, ct).Type switch
+            {
+                null or { TypeKind: TypeKind.Error } => baseType.Type.ToString(),
+                INamedTypeSymbol { TypeKind: TypeKind.Interface, IsGenericType: false } iface =>
+                    iface.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                _ => null
+            };
+            if (name != null) interfaces.Add(name);
+        }
+        if (interfaces.Count == 0) return null;
+
+        // An explicit implementation can coexist with a different public method
+        // of the same name. Only interface dispatch selects the intended member.
+        foreach (var member in symbol.GetMembers())
+        {
+            if (member is not IMethodSymbol { MethodKind: MethodKind.ExplicitInterfaceImplementation }) continue;
+            foreach (var syntax in member.DeclaringSyntaxReferences)
+            {
+                if (syntax.GetSyntax(ct) is MethodDeclarationSyntax { ExplicitInterfaceSpecifier: { } specifier } &&
+                    GetSimpleNameText(specifier.Name) is { } contract)
+                    interfaces.RemoveAll(i => i == contract || i.EndsWith("." + contract, StringComparison.Ordinal));
+            }
+        }
+
+        return interfaces.Count == 0 ? null : new CallbackImplementationInfo(
+            symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), symbol.Name, symbol.IsSealed, interfaces);
     }
 
     private static bool TryResolveEngine(AttributeData attr, out InteropEngine engine)

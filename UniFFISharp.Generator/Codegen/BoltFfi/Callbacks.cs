@@ -8,7 +8,7 @@ namespace UniFFISharp.Generator.Codegen;
 
 internal sealed partial class BoltFfiEmitter
 {
-    private void EmitCallback(StringBuilder sb, BoltFfiCallbackDecl callback)
+    private void EmitCallback(StringBuilder sb, BoltFfiCallbackDecl callback, CallbackDispatch callbacks)
     {
         string cbName = callback.Name.ToPascalCase();
         if (string.IsNullOrEmpty(cbName)) return;
@@ -144,7 +144,7 @@ internal sealed partial class BoltFfiEmitter
         sb.AppendLine("        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]");
         sb.AppendLine("        private static ulong Clone(ulong handle) => Handles.TryGet(handle, out var callback) ? Handles.Insert(callback) : 0;");
         sb.AppendLine();
-        var matchedImplementations = CallbackDispatch.Implementations(callbackImplementations, ifaceName);
+        var matchedImplementations = callbacks.Implementations(ifaceName);
 
         foreach (var method in methods) method.EmitBridge(sb, ifaceName, matchedImplementations);
         sb.AppendLine("    }");

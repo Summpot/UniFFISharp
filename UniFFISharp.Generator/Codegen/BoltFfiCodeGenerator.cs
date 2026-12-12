@@ -146,7 +146,7 @@ internal sealed partial class BoltFfiEmitter(
             }
             else if (decl.Kind == BoltFfiDeclKind.Callback && decl.Callback != null)
             {
-                EmitCallback(sb, decl.Callback);
+                EmitCallback(sb, decl.Callback, new CallbackDispatch(callbackImplementations, ns));
             }
         }
 
