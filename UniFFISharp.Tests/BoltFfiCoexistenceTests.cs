@@ -40,6 +40,35 @@ public class BoltFfiCoexistenceTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void RouteInstanceStreamsWithTheReceiverEvenWhenAnotherCrateOwnsTheFreeName(
+        bool streamFirst, bool mapped)
+    {
+        const string receiver = """{"Class":{"id":0,"name":"pixeval_maho_feed","release_symbol":"release_feed"}}""";
+        const string streams = """
+            {"Stream":{"name":"values","owner":0,"item":{"Direct":{"ty":"I32","size":4}},
+                       "protocol":{"subscribe":"boltffi_stream_pixeval_native_feed_values_subscribe"}}},
+            {"Stream":{"name":"lines","owner":0,"item":{"Encoded":{"ty":"String","shape":"Buffer"}}}}
+            """;
+        var envelope = Envelope(streamFirst ? streams + "," + receiver : receiver + "," + streams);
+        var names = new Dictionary<string, string> { ["Values"] = "other" };
+        if (mapped) names["PixevalMahoFeed"] = "feed_api";
+        var routed = BoltFfiCoexistence.Prepare([envelope, envelope],
+            ["other", "feed_api", "pixeval_maho", "pixeval_native"], names);
+        var group = Assert.Single(routed);
+        Assert.Equal(mapped ? "feed_api" : "pixeval_maho", group.Package.PackageName);
+        Assert.Equal(envelope.Bindings.Native!.Decls, group.Bindings.Native!.Decls);
+        string source = BoltFfiCodeGenerator.Generate(group, "pixeval_native.dll", "Bindings");
+        var assembly = GeneratedBindings.Compile(source);
+        var feed = assembly.GetType("Bindings.PixevalMahoFeed", true)!;
+        Assert.Equal(typeof(IAsyncEnumerable<int>), feed.GetMethod("Values")!.ReturnType);
+        Assert.Equal(typeof(IAsyncEnumerable<string>), feed.GetMethod("Lines")!.ReturnType);
+    }
+
+    [Theory]
     [InlineData("{\"Optional\":\"String\"}")]
     [InlineData("{\"Sequence\":\"Bytes\"}")]
     [InlineData("{\"Map\":{\"key\":\"String\",\"value\":\"Bytes\"}}")]
