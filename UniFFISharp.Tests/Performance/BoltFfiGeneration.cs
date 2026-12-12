@@ -42,6 +42,14 @@ public partial class PerformanceOptimizationTests
 
         string source = BoltFfiCodeGenerator.Generate(env, "opt_crate.dll", "Opt.Ns", methodConfigs);
 
+        GeneratedBindings.AssertCompiles(source, """
+            namespace Opt.Ns;
+            public static partial class OptCrateMethods
+            {
+                public static partial long FastAdd(long a, long b);
+            }
+            """);
+
         Assert.Contains("internal void Encode(ref ValueWireWriter writer)", source);
         Assert.Contains("internal void Encode(WireWriter writer)", source);
         Assert.Contains("WriteSet(", source);
@@ -54,9 +62,10 @@ public partial class PerformanceOptimizationTests
         Assert.Contains("reader.ReadUnmanagedArray<int>()", source);
         Assert.Contains("batchSize: 64", source);
 
-        Assert.Contains("[SuppressGCTransition]\r\n        [DllImport(NativeLib, EntryPoint = \"boltffi_fast_add\"", source.Replace("\n", "\r\n").Replace("\r\r\n", "\r\n"));
-        Assert.Contains("[SuppressGCTransition]\r\n        [DllImport(NativeLib, EntryPoint = \"boltffi_engine_tick\"", source.Replace("\n", "\r\n").Replace("\r\r\n", "\r\n"));
-        Assert.DoesNotContain("[SuppressGCTransition]\r\n        [DllImport(NativeLib, EntryPoint = \"boltffi_normal_add\"", source.Replace("\n", "\r\n").Replace("\r\r\n", "\r\n"));
-        Assert.DoesNotContain("[SuppressGCTransition]\r\n        [DllImport(NativeLib, EntryPoint = \"boltffi_engine_free\"", source.Replace("\n", "\r\n").Replace("\r\r\n", "\r\n"));
+        string normalized = source.ReplaceLineEndings("\n");
+        Assert.Contains("[SuppressGCTransition]\n        [DllImport(NativeLib, EntryPoint = \"boltffi_fast_add\"", normalized);
+        Assert.Contains("[SuppressGCTransition]\n        [DllImport(NativeLib, EntryPoint = \"boltffi_engine_tick\"", normalized);
+        Assert.DoesNotContain("[SuppressGCTransition]\n        [DllImport(NativeLib, EntryPoint = \"boltffi_normal_add\"", normalized);
+        Assert.DoesNotContain("[SuppressGCTransition]\n        [DllImport(NativeLib, EntryPoint = \"boltffi_engine_free\"", normalized);
     }
 }

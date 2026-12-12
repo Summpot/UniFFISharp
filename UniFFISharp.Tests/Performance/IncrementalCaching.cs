@@ -67,7 +67,7 @@ public partial class PerformanceOptimizationTests
             ["build_property.UniFFISkipChecksums"] = "true"
         }, parseOptions, trackSteps: true);
 
-        driver = driver.RunGenerators(compilationV1);
+        driver = driver.RunAndCompile(compilationV1);
         var res1 = driver.GetRunResult().Results[0];
         string genText = res1.GeneratedSources.Single(s => s.HintName.StartsWith("BoltFFIBindings.")).SourceText.ToString();
         Assert.Contains("[SuppressGCTransition]", genText);
@@ -78,7 +78,7 @@ public partial class PerformanceOptimizationTests
         // Modify unrelated C# class body and re-run generator: final output step must be Cached
         var treeUnrelatedV2 = CSharpSyntaxTree.ParseText(unrelatedSourceV2, parseOptions, path: "MathHelper.cs");
         var compilationV2 = compilationV1.ReplaceSyntaxTree(treeUnrelatedV1, treeUnrelatedV2);
-        driver = driver.RunGenerators(compilationV2);
+        driver = driver.RunAndCompile(compilationV2);
         var res2 = driver.GetRunResult().Results[0];
         Assert.NotEmpty(res2.TrackedOutputSteps);
         foreach (var step in res2.TrackedOutputSteps.SelectMany(kv => kv.Value))

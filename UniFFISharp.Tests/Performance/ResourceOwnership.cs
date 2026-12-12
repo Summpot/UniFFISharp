@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using UniFFISharp.Generator.Codegen;
 using UniFFISharp.Generator.Metadata;
 using Xunit;
@@ -64,10 +63,7 @@ public partial class PerformanceOptimizationTests
                 }
             }
             """;
-        using var image = new MemoryStream();
-        var emit = GeneratedBindings.Preview(source).Emit(image);
-        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics));
-        var fixture = System.Reflection.Assembly.Load(image.ToArray()).GetType("Probe.Fixture")!;
+        var fixture = GeneratedBindings.Compile(GeneratedBindings.Preview(source)).GetType("Probe.Fixture")!;
         Assert.Equal(new[] { 2, 1 }, (int[])fixture.GetMethod("Run")!.Invoke(null, null)!);
     }
 }

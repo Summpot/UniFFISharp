@@ -32,25 +32,33 @@ internal static class GeneratedBindings
         IReadOnlyDictionary<string, string> options, string? userSource = null)
     {
         var input = userSource == null ? Create() : Create(CSharpSyntaxTree.ParseText(userSource));
-        var result = library.CreateDriver(options).RunGeneratorsAndUpdateCompilation(
-            input, out var output, out var diagnostics).GetRunResult();
-        Assert.Null(Assert.Single(result.Results).Exception);
-        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
-        Emit(Stream.Null, output);
-        return result;
+        return library.CreateDriver(options).RunAndCompile(input).GetRunResult();
     }
 
-    public static void AssertCompiles(params string[] sources) => Emit(Stream.Null, sources);
+    public static GeneratorDriver RunAndCompile(this GeneratorDriver driver, Compilation input)
+    {
+        driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
+        Assert.Null(Assert.Single(driver.GetRunResult().Results).Exception);
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        AssertCompiles(output);
+        return driver;
+    }
 
-    public static Assembly Compile(params string[] sources)
+    private static Compilation Parse(string[] sources) =>
+        Create(sources.Select(source => CSharpSyntaxTree.ParseText(source)).ToArray());
+
+    public static void AssertCompiles(params string[] sources) => AssertCompiles(Parse(sources));
+
+    public static void AssertCompiles(Compilation compilation) => Emit(Stream.Null, compilation);
+
+    public static Assembly Compile(params string[] sources) => Compile(Parse(sources));
+
+    public static Assembly Compile(Compilation compilation)
     {
         using var stream = new MemoryStream();
-        Emit(stream, sources);
+        Emit(stream, compilation);
         return Assembly.Load(stream.ToArray());
     }
-
-    private static void Emit(Stream target, string[] sources)
-        => Emit(target, Create(sources.Select(source => CSharpSyntaxTree.ParseText(source)).ToArray()));
 
     private static void Emit(Stream target, Compilation compilation)
     {

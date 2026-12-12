@@ -116,6 +116,16 @@ public partial class PerformanceOptimizationTests
             new CodeGeneratorOptions { SkipChecksums = false },
             impls);
 
+        GeneratedBindings.AssertCompiles(source, """
+            using System.Threading.Tasks;
+            namespace Perf.Test;
+            public sealed class FastProgress : IProgressCb
+            {
+                public void OnStep(int pct) { }
+                public Task<int> ComputeAsync() => Task.FromResult(42);
+            }
+            """);
+
         // O(1) composite AllocationSize
         Assert.Contains("return value == null ? 4 : checked(4 + value.Count * 24);", source);
         Assert.Contains("return value == null ? 4 : checked(4 + value.Count * 28);", source);
@@ -147,6 +157,7 @@ public partial class PerformanceOptimizationTests
 
         // SkipChecksums omits checksum invocation and declaration
         string skipSource = CodeGenerator.Generate(ci, "perf_crate.dll", null, new CodeGeneratorOptions { SkipChecksums = true });
+        GeneratedBindings.AssertCompiles(skipSource);
         Assert.DoesNotContain("uniffiCheckApiChecksums();", skipSource);
         Assert.DoesNotContain("uniffi_perf_crate_checksum_func_process", skipSource);
     }

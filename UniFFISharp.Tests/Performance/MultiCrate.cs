@@ -68,5 +68,6 @@ public partial class PerformanceOptimizationTests
         var compilation = GeneratedBindings.Preview(u1, u2, b1, b2);
         var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
         Assert.Empty(errors);
+        GeneratedBindings.AssertCompiles(compilation);
     }
 }
