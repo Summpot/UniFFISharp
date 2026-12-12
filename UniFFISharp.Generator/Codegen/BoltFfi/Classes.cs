@@ -76,7 +76,7 @@ internal sealed partial class BoltFfiEmitter
             }
             else
             {
-                call = $"NativeMethods.{init.Symbol}({string.Join(", ", init.Parameters.Select(DirectArgument))})";
+                call = $"NativeMethods.{init.Symbol}({string.Join(", ", init.Parameters.Select(p => new NativeParameter(this, p).Argument))})";
             }
             sb.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
             sb.AppendLine($"        public {className}({ManagedParameters(init)})");

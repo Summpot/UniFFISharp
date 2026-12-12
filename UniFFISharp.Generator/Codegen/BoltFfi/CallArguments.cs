@@ -1,0 +1,132 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using UniFFISharp.Generator.Metadata.BoltFfi;
+
+namespace UniFFISharp.Generator.Codegen;
+
+internal sealed partial class BoltFfiEmitter
+{
+    // Pins and rented buffers belong to the initial native call, never to future polling.
+    private void EmitCallWithArguments(
+        StringBuilder sb, BoltFfiFunctionDecl func, CallKind kind, NativeResult result,
+        string managedType, string indent, Action<string, string> emitCall)
+    {
+        bool isAsync = func.IsAsync;
+        var setup = new List<string>();
+        var cleanup = new List<string>();
+        var pins = new List<(string ptrType, string ptrName, string targetExpr)>();
+        var arguments = new List<string>();
+        if (kind == CallKind.Method) arguments.Add("GetHandle()");
+        if (isAsync)
+        {
+            setup.Add("nint asyncFutureHandle = 0;");
+        }
+
+        void Pin(string type, string local, string span, string length)
+        {
+            pins.Add((type, $"{local}_ptr", span));
+            arguments.Add($"{local}_ptr_nint");
+            arguments.Add(length);
+        }
+
+        foreach (var parameter in func.Parameters)
+        {
+            var p = new NativeParameter(this, parameter);
+            string local = p.Local;
+            string value = p.Name;
+            if (p.Type.Kind is BoltFfiTypeKind.String or BoltFfiTypeKind.Bytes)
+            {
+                string span = isAsync ? $"{local}_wire" : $"{local}_span";
+                bool text = p.Type.Kind == BoltFfiTypeKind.String;
+                if (text)
+                {
+                    setup.Add($"int {local}_len = {value}?.Length ?? 0;");
+                    setup.Add($"int {local}_maxBytes = {local}_len <= 680 ? 4 + {local}_len * 3 : 0;");
+                    setup.Add($"byte[]? {local}_rented = null;");
+                    setup.Add($"Span<byte> {span} = {local}_maxBytes > 0 ? stackalloc byte[{local}_maxBytes] : ({local}_rented = global::System.Buffers.ArrayPool<byte>.Shared.Rent(checked(4 + {local}_len * 3))).AsSpan(0, checked(4 + {local}_len * 3));");
+                    setup.Add($"int {local}_utf8Len = {local}_len == 0 ? 0 : global::System.Text.Encoding.UTF8.GetBytes({value}.AsSpan(), {span}.Slice(4));");
+                    setup.Add($"global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian({span}, (uint){local}_utf8Len);");
+                }
+                else
+                {
+                    setup.Add($"int {local}_len = {value} != null ? {value}.Length : 0;");
+                    setup.Add($"byte[]? {local}_rented = null;");
+                    setup.Add($"Span<byte> {span} = {local}_len <= 2044 ? stackalloc byte[4 + {local}_len] : ({local}_rented = global::System.Buffers.ArrayPool<byte>.Shared.Rent(4 + {local}_len)).AsSpan(0, 4 + {local}_len);");
+                    setup.Add($"global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian({span}, (uint){local}_len);");
+                    setup.Add($"if ({value} != null && {local}_len > 0) {value}.AsSpan().CopyTo({span}.Slice(4));");
+                }
+                cleanup.Add($"if ({local}_rented != null) global::System.Buffers.ArrayPool<byte>.Shared.Return({local}_rented);");
+                string length = text ? $"{local}_utf8Len" : $"{local}_len";
+                Pin("byte", local, span, $"(nuint)(4 + {length})");
+            }
+            else if (p.Type.IsDirectVec)
+            {
+                string element = DirectElement(p.Type);
+                setup.Add($"int {local}_count = {value} != null ? {value}.Count : 0;");
+                setup.Add($"var {local}_span = {value} != null ? global::System.Runtime.InteropServices.CollectionsMarshal.AsSpan({value}) : global::System.ReadOnlySpan<{element}>.Empty;");
+                // The direct record ABI counts bytes. Primitive vectors count elements.
+                string length = p.Type.InnerType?.Kind == BoltFfiTypeKind.Record
+                    ? $"(nuint)({local}_count * global::System.Runtime.CompilerServices.Unsafe.SizeOf<{element}>())"
+                    : $"(nuint){local}_count";
+                Pin(element, local, $"{local}_span", length);
+            }
+            else if (p.IsSlice)
+            {
+                setup.Add($"Span<byte> {local}_stack = stackalloc byte[256];");
+                setup.Add($"var {local}_writer = new ValueWireWriter({local}_stack);");
+                setup.Add($"{WireWriteStatement(p.Type, value, $"{local}_writer", isValueWriter: true)};");
+                cleanup.Add($"{local}_writer.Dispose();");
+                Pin("byte", local, $"{local}_writer.RawBufferSpan", $"(nuint){local}_writer.Length");
+            }
+            else arguments.Add(p.Argument);
+        }
+
+        if (!isAsync && result.HasOutValue)
+        {
+            if (result.ValueType != managedType)
+            {
+                setup.Add($"{result.ValueType} outNativeVal = default;");
+                arguments.Add("out outNativeVal");
+            }
+            else arguments.Add($"out {managedType} outVal");
+        }
+
+        foreach (string line in setup) sb.AppendLine($"{indent}{line}");
+        void Open(string statement)
+        {
+            sb.AppendLine($"{indent}{statement}");
+            sb.AppendLine($"{indent}{{");
+            indent += "    ";
+        }
+
+        void Close()
+        {
+            indent = indent.Substring(0, indent.Length - 4);
+            sb.AppendLine($"{indent}}}");
+        }
+
+        if (cleanup.Count != 0) Open("try");
+        if (pins.Count != 0) Open("unsafe");
+        foreach (var (type, name, span) in pins)
+        {
+            Open($"fixed ({type}* {name} = {span})");
+            sb.AppendLine($"{indent}nint {name}_nint = (nint){name};");
+        }
+
+        emitCall(indent, $"NativeMethods.{func.Symbol}({string.Join(", ", arguments)})");
+
+        if (pins.Count != 0)
+        {
+            for (int i = 0; i < pins.Count; i++) Close();
+            Close(); // unsafe
+        }
+        if (cleanup.Count != 0)
+        {
+            Close();
+            Open("finally");
+            foreach (string line in cleanup) sb.AppendLine($"{indent}{line}");
+            Close();
+        }
+    }
+}

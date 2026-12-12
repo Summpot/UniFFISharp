@@ -28,6 +28,16 @@ internal sealed partial class BoltFfiEmitter
         }
 
         internal bool IsSlice => directType == null;
+
+        internal string Argument => Type.Kind switch
+        {
+            BoltFfiTypeKind.Class => $"{Name}.GetHandle()",
+            BoltFfiTypeKind.Callback when !string.IsNullOrEmpty(Type.CustomTypeName) =>
+                $"{ToPascal(Type.CustomTypeName)}Bridge.Create({Name})",
+            BoltFfiTypeKind.Bool => $"({Name} ? (byte)1 : (byte)0)",
+            _ => Name
+        };
+
         internal string Types => directType ?? "nint, nuint";
         internal string Declaration => IsSlice
             ? $"nint {Local}_ptr, nuint {Local}_len"

@@ -188,19 +188,6 @@ internal sealed partial class BoltFfiEmitter(
         return names;
     }
 
-    private static string DirectArgument(BoltFfiParamDecl parameter)
-    {
-        string name = ToCamel(parameter.Name);
-        var type = parameter.Type;
-        return type.Kind switch
-        {
-            BoltFfiTypeKind.Class => $"{name}.GetHandle()",
-            BoltFfiTypeKind.Callback when !string.IsNullOrEmpty(type.CustomTypeName) => $"{ToPascal(type.CustomTypeName)}Bridge.Create({name})",
-            BoltFfiTypeKind.Bool => $"({name} ? (byte)1 : (byte)0)",
-            _ => name
-        };
-    }
-
     private void EmitMethod(
         StringBuilder sb,
         BoltFfiFunctionDecl func,
@@ -216,293 +203,149 @@ internal sealed partial class BoltFfiEmitter(
         bool rawHandle = kind == CallKind.Initializer && factoryType == null;
         var returnType = factoryType == null ? func.ReturnType : BoltFfiType.Class(factoryType);
         string retType = rawHandle ? "nint" : factoryType ?? MapType(returnType);
-        var preStmts = new List<string>();
-        var postStmts = new List<string>();
-        var fixedVars = new List<(string ptrType, string ptrName, string targetExpr)>();
-        var callArgs = new List<string>();
-        if (kind == CallKind.Method) callArgs.Add("GetHandle()");
-        if (isAsync)
-        {
-            preStmts.Add("nint asyncFutureHandle = 0;");
-        }
-
-        foreach (var p in func.Parameters)
-        {
-            string pName = ToCamel(p.Name);
-            string cleanParam = pName.TrimStart('@');
-            if (p.Type.Kind == BoltFfiTypeKind.String)
-            {
-                string wireVar = isAsync ? $"{cleanParam}_wire" : $"{cleanParam}_span";
-                preStmts.Add($"int {cleanParam}_len = {pName}?.Length ?? 0;");
-                preStmts.Add($"int {cleanParam}_maxBytes = {cleanParam}_len <= 680 ? 4 + {cleanParam}_len * 3 : 0;");
-                preStmts.Add($"byte[]? {cleanParam}_rented = null;");
-                preStmts.Add($"Span<byte> {wireVar} = {cleanParam}_maxBytes > 0 ? stackalloc byte[{cleanParam}_maxBytes] : ({cleanParam}_rented = global::System.Buffers.ArrayPool<byte>.Shared.Rent(checked(4 + {cleanParam}_len * 3))).AsSpan(0, checked(4 + {cleanParam}_len * 3));");
-                preStmts.Add($"int {cleanParam}_utf8Len = {cleanParam}_len == 0 ? 0 : global::System.Text.Encoding.UTF8.GetBytes({pName}.AsSpan(), {wireVar}.Slice(4));");
-                preStmts.Add($"global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian({wireVar}, (uint){cleanParam}_utf8Len);");
-                postStmts.Add($"if ({cleanParam}_rented != null) global::System.Buffers.ArrayPool<byte>.Shared.Return({cleanParam}_rented);");
-                fixedVars.Add(("byte", $"{cleanParam}_ptr", wireVar));
-                callArgs.Add($"{cleanParam}_ptr_nint");
-                callArgs.Add($"(nuint)(4 + {cleanParam}_utf8Len)");
-            }
-            else if (p.Type.Kind == BoltFfiTypeKind.Bytes)
-            {
-                string wireVar = isAsync ? $"{cleanParam}_wire" : $"{cleanParam}_span";
-                preStmts.Add($"int {cleanParam}_len = {pName} != null ? {pName}.Length : 0;");
-                preStmts.Add($"byte[]? {cleanParam}_rented = null;");
-                preStmts.Add($"Span<byte> {wireVar} = {cleanParam}_len <= 2044 ? stackalloc byte[4 + {cleanParam}_len] : ({cleanParam}_rented = global::System.Buffers.ArrayPool<byte>.Shared.Rent(4 + {cleanParam}_len)).AsSpan(0, 4 + {cleanParam}_len);");
-                preStmts.Add($"global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian({wireVar}, (uint){cleanParam}_len);");
-                preStmts.Add($"if ({pName} != null && {cleanParam}_len > 0) {pName}.AsSpan().CopyTo({wireVar}.Slice(4));");
-                postStmts.Add($"if ({cleanParam}_rented != null) global::System.Buffers.ArrayPool<byte>.Shared.Return({cleanParam}_rented);");
-                fixedVars.Add(("byte", $"{cleanParam}_ptr", wireVar));
-                callArgs.Add($"{cleanParam}_ptr_nint");
-                callArgs.Add($"(nuint)(4 + {cleanParam}_len)");
-            }
-            else if (p.Type.IsDirectVec)
-            {
-                string elemType = DirectElement(p.Type);
-                preStmts.Add($"int {cleanParam}_count = {pName} != null ? {pName}.Count : 0;");
-                preStmts.Add($"var {cleanParam}_span = {pName} != null ? global::System.Runtime.InteropServices.CollectionsMarshal.AsSpan({pName}) : global::System.ReadOnlySpan<{elemType}>.Empty;");
-                fixedVars.Add((elemType, $"{cleanParam}_ptr", $"{cleanParam}_span"));
-                callArgs.Add($"{cleanParam}_ptr_nint");
-                if (p.Type.InnerType?.Kind == BoltFfiTypeKind.Record)
-                {
-                    callArgs.Add($"(nuint)({cleanParam}_count * global::System.Runtime.CompilerServices.Unsafe.SizeOf<{elemType}>())");
-                }
-                else
-                {
-                    callArgs.Add($"(nuint){cleanParam}_count");
-                }
-            }
-            else if (NeedsWireBuffer(p.Type))
-            {
-                preStmts.Add($"Span<byte> {cleanParam}_stack = stackalloc byte[256];");
-                preStmts.Add($"var {cleanParam}_writer = new ValueWireWriter({cleanParam}_stack);");
-                preStmts.Add($"{WireWriteStatement(p.Type, pName, $"{cleanParam}_writer", isValueWriter: true)};");
-                postStmts.Add($"{cleanParam}_writer.Dispose();");
-                fixedVars.Add(("byte", $"{cleanParam}_ptr", $"{cleanParam}_writer.RawBufferSpan"));
-                callArgs.Add($"{cleanParam}_ptr_nint");
-                callArgs.Add($"(nuint){cleanParam}_writer.Length");
-            }
-            else
-            {
-                callArgs.Add(DirectArgument(p));
-            }
-        }
-
         var result = new NativeResult(this, func, kind);
         string nativeRet = result.ValueType;
-        if (!isAsync && result.HasOutValue)
-        {
-            if (nativeRet != retType)
-            {
-                preStmts.Add($"{nativeRet} outNativeVal = default;");
-                callArgs.Add("out outNativeVal");
-            }
-            else
-            {
-                callArgs.Add($"out {retType} outVal");
-            }
-        }
-
         if (!rawHandle) AppendMethodDocumentation(sb, func, isAsync);
         string accessibility = rawHandle ? "private" : "public";
         string staticMod = kind == CallKind.Method ? "" : "static ";
         string partialMod = isPartial ? "partial " : "";
-        string curIndent = indent;
         string signature = ManagedSignature(func, methodName, retType, includeDefaults: !rawHandle);
         if (!isAsync) sb.AppendLine($"{indent}[MethodImpl(MethodImplOptions.AggressiveInlining)]");
         sb.AppendLine($"{indent}[global::System.Runtime.CompilerServices.SkipLocalsInit]");
         sb.AppendLine($"{indent}{accessibility} {staticMod}{partialMod}{signature}");
-        sb.AppendLine($"{curIndent}{{");
-        curIndent += "    ";
+        sb.AppendLine($"{indent}{{");
+        EmitCallWithArguments(sb, func, kind, result, retType, indent + "    ", Invoke);
 
-        foreach (var s in preStmts)
+        void Invoke(string curIndent, string callExpr)
         {
-            sb.AppendLine($"{curIndent}{s}");
-        }
-
-        bool hasFinally = postStmts.Count > 0;
-        if (hasFinally)
-        {
-            sb.AppendLine($"{curIndent}try");
-            sb.AppendLine($"{curIndent}{{");
-            curIndent += "    ";
-        }
-
-        // Fixed statements nesting
-        int fixedCount = fixedVars.Count;
-        if (fixedCount > 0)
-        {
-            sb.AppendLine($"{curIndent}unsafe");
-            sb.AppendLine($"{curIndent}{{");
-            curIndent += "    ";
-        }
-
-        for (int i = 0; i < fixedCount; i++)
-        {
-            var (ptrType, ptrName, targetExpr) = fixedVars[i];
-            sb.AppendLine($"{curIndent}fixed ({ptrType}* {ptrName} = {targetExpr})");
-            sb.AppendLine($"{curIndent}{{");
-            curIndent += "    ";
-            sb.AppendLine($"{curIndent}nint {ptrName}_nint = (nint){ptrName};");
-        }
-
-        string callExpr = $"NativeMethods.{func.Symbol}({string.Join(", ", callArgs)})";
-
-        if (isAsync)
-        {
-            sb.AppendLine($"{curIndent}asyncFutureHandle = {callExpr};");
-        }
-        else if (result.Fallible)
-        {
-            sb.AppendLine($"{curIndent}var errBuf = {callExpr};");
-            sb.AppendLine($"{curIndent}if (errBuf.ptr != 0 && errBuf.len > 0)");
-            sb.AppendLine($"{curIndent}{{");
-            sb.AppendLine($"{curIndent}    try");
-            sb.AppendLine($"{curIndent}    {{");
-            if (func.ErrorType != null && (func.ErrorType.Kind == BoltFfiTypeKind.Enum || func.ErrorType.Kind == BoltFfiTypeKind.Record || !string.IsNullOrEmpty(func.ErrorType.CustomTypeName)))
+            if (isAsync)
             {
-                sb.AppendLine($"{curIndent}        var errReader = new WireReader(errBuf);");
-                sb.AppendLine($"{curIndent}        var errObj = {QualifyType(func.ErrorType)}.Decode(ref errReader);");
-                sb.AppendLine($"{curIndent}        if (errObj is global::System.Exception ex) throw ex;");
-                sb.AppendLine($"{curIndent}        throw new UniFFISharp.Exceptions.UniffiException(errObj?.ToString() ?? \"BoltFFI Error\");");
+                sb.AppendLine($"{curIndent}asyncFutureHandle = {callExpr};");
             }
-            else
+            else if (result.Fallible)
             {
-                sb.AppendLine($"{curIndent}        string errMsg = errBuf.ReadString();");
-                sb.AppendLine($"{curIndent}        throw new UniFFISharp.Exceptions.UniffiException(errMsg);");
-            }
-            sb.AppendLine($"{curIndent}    }}");
-            sb.AppendLine($"{curIndent}    finally");
-            sb.AppendLine($"{curIndent}    {{");
-            sb.AppendLine($"{curIndent}        if (errBuf.ptr != 0) NativeMethods.boltffi_free_buf(errBuf);");
-            sb.AppendLine($"{curIndent}    }}");
-            sb.AppendLine($"{curIndent}}}");
-            if (rawHandle)
-                sb.AppendLine($"{curIndent}return {result.Handle("outNativeVal")};");
-            else if (retType != "void")
-            {
-                if (nativeRet != retType)
+                sb.AppendLine($"{curIndent}var errBuf = {callExpr};");
+                sb.AppendLine($"{curIndent}if (errBuf.ptr != 0 && errBuf.len > 0)");
+                sb.AppendLine($"{curIndent}{{");
+                sb.AppendLine($"{curIndent}    try");
+                sb.AppendLine($"{curIndent}    {{");
+                if (func.ErrorType != null && (func.ErrorType.Kind == BoltFfiTypeKind.Enum || func.ErrorType.Kind == BoltFfiTypeKind.Record || !string.IsNullOrEmpty(func.ErrorType.CustomTypeName)))
                 {
-                    if (returnType.Kind == BoltFfiTypeKind.String)
-                    {
-                        sb.AppendLine($"{curIndent}try {{ return outNativeVal.ReadString(); }} finally {{ NativeMethods.boltffi_free_buf(outNativeVal); }}");
-                    }
-                    else if (returnType.Kind == BoltFfiTypeKind.Bytes)
-                    {
-                        sb.AppendLine($"{curIndent}try {{ return outNativeVal.ToArray(); }} finally {{ NativeMethods.boltffi_free_buf(outNativeVal); }}");
-                    }
-                    else if (returnType.Kind == BoltFfiTypeKind.Class)
-                    {
-                        string targetCls = !string.IsNullOrEmpty(returnType.CustomTypeName) ? ToPascal(returnType.CustomTypeName) : retType;
-                        sb.AppendLine($"{curIndent}return new {targetCls}({result.Handle("outNativeVal")}, true);");
-                    }
-                    else if (returnType.Kind == BoltFfiTypeKind.Bool)
-                    {
-                        sb.AppendLine($"{curIndent}return outNativeVal != 0;");
-                    }
-                    else if (NeedsWireBuffer(returnType))
-                    {
-                        sb.AppendLine($"{curIndent}try {{ var outReader = new WireReader(outNativeVal); return {WireReadExpr(returnType, "outReader")}; }} finally {{ if (outNativeVal.ptr != 0) NativeMethods.boltffi_free_buf(outNativeVal); }}");
-                    }
-                    else
-                    {
-                        sb.AppendLine($"{curIndent}return outNativeVal;");
-                    }
+                    sb.AppendLine($"{curIndent}        var errReader = new WireReader(errBuf);");
+                    sb.AppendLine($"{curIndent}        var errObj = {QualifyType(func.ErrorType)}.Decode(ref errReader);");
+                    sb.AppendLine($"{curIndent}        if (errObj is global::System.Exception ex) throw ex;");
+                    sb.AppendLine($"{curIndent}        throw new UniFFISharp.Exceptions.UniffiException(errObj?.ToString() ?? \"BoltFFI Error\");");
                 }
                 else
                 {
-                    sb.AppendLine($"{curIndent}return outVal;");
+                    sb.AppendLine($"{curIndent}        string errMsg = errBuf.ReadString();");
+                    sb.AppendLine($"{curIndent}        throw new UniFFISharp.Exceptions.UniffiException(errMsg);");
+                }
+                sb.AppendLine($"{curIndent}    }}");
+                sb.AppendLine($"{curIndent}    finally");
+                sb.AppendLine($"{curIndent}    {{");
+                sb.AppendLine($"{curIndent}        if (errBuf.ptr != 0) NativeMethods.boltffi_free_buf(errBuf);");
+                sb.AppendLine($"{curIndent}    }}");
+                sb.AppendLine($"{curIndent}}}");
+                if (rawHandle)
+                    sb.AppendLine($"{curIndent}return {result.Handle("outNativeVal")};");
+                else if (retType != "void")
+                {
+                    if (nativeRet != retType)
+                    {
+                        if (returnType.Kind == BoltFfiTypeKind.String)
+                        {
+                            sb.AppendLine($"{curIndent}try {{ return outNativeVal.ReadString(); }} finally {{ NativeMethods.boltffi_free_buf(outNativeVal); }}");
+                        }
+                        else if (returnType.Kind == BoltFfiTypeKind.Bytes)
+                        {
+                            sb.AppendLine($"{curIndent}try {{ return outNativeVal.ToArray(); }} finally {{ NativeMethods.boltffi_free_buf(outNativeVal); }}");
+                        }
+                        else if (returnType.Kind == BoltFfiTypeKind.Class)
+                        {
+                            string targetCls = !string.IsNullOrEmpty(returnType.CustomTypeName) ? ToPascal(returnType.CustomTypeName) : retType;
+                            sb.AppendLine($"{curIndent}return new {targetCls}({result.Handle("outNativeVal")}, true);");
+                        }
+                        else if (returnType.Kind == BoltFfiTypeKind.Bool)
+                        {
+                            sb.AppendLine($"{curIndent}return outNativeVal != 0;");
+                        }
+                        else if (NeedsWireBuffer(returnType))
+                        {
+                            sb.AppendLine($"{curIndent}try {{ var outReader = new WireReader(outNativeVal); return {WireReadExpr(returnType, "outReader")}; }} finally {{ if (outNativeVal.ptr != 0) NativeMethods.boltffi_free_buf(outNativeVal); }}");
+                        }
+                        else
+                        {
+                            sb.AppendLine($"{curIndent}return outNativeVal;");
+                        }
+                    }
+                    else
+                    {
+                        sb.AppendLine($"{curIndent}return outVal;");
+                    }
                 }
             }
-        }
-        else if (rawHandle)
-        {
-            sb.AppendLine($"{curIndent}return {callExpr};");
-        }
-        else if (returnType.Kind == BoltFfiTypeKind.Void)
-        {
-            sb.AppendLine($"{curIndent}{callExpr};");
-        }
-        else if (returnType.Kind == BoltFfiTypeKind.String)
-        {
-            sb.AppendLine($"{curIndent}var retBuf = {callExpr};");
-            sb.AppendLine($"{curIndent}try");
-            sb.AppendLine($"{curIndent}{{");
-            sb.AppendLine($"{curIndent}    return retBuf.ReadString();");
-            sb.AppendLine($"{curIndent}}}");
-            sb.AppendLine($"{curIndent}finally");
-            sb.AppendLine($"{curIndent}{{");
-            sb.AppendLine($"{curIndent}    if (retBuf.ptr != 0) NativeMethods.boltffi_free_buf(retBuf);");
-            sb.AppendLine($"{curIndent}}}");
-        }
-        else if (returnType.Kind == BoltFfiTypeKind.Bytes)
-        {
-            sb.AppendLine($"{curIndent}var retBuf = {callExpr};");
-            sb.AppendLine($"{curIndent}try");
-            sb.AppendLine($"{curIndent}{{");
-            sb.AppendLine($"{curIndent}    return retBuf.ToArray();");
-            sb.AppendLine($"{curIndent}}}");
-            sb.AppendLine($"{curIndent}finally");
-            sb.AppendLine($"{curIndent}{{");
-            sb.AppendLine($"{curIndent}    if (retBuf.ptr != 0) NativeMethods.boltffi_free_buf(retBuf);");
-            sb.AppendLine($"{curIndent}}}");
-        }
-        else if (returnType.Kind == BoltFfiTypeKind.Class)
-        {
-            string clsName = !string.IsNullOrEmpty(returnType.CustomTypeName)
-                ? ToPascal(returnType.CustomTypeName)
-                : "object";
-            sb.AppendLine($"{curIndent}nint handle = {callExpr};");
-            sb.AppendLine($"{curIndent}return new {clsName}(handle, true);");
-        }
-        else if (returnType.Kind == BoltFfiTypeKind.Bool)
-        {
-            sb.AppendLine($"{curIndent}return {callExpr} != 0;");
-        }
-        else if (NeedsWireBuffer(returnType))
-        {
-            sb.AppendLine($"{curIndent}var retBuf = {callExpr};");
-            sb.AppendLine($"{curIndent}try");
-            sb.AppendLine($"{curIndent}{{");
-            sb.AppendLine($"{curIndent}    var reader = new WireReader(retBuf);");
-            sb.AppendLine($"{curIndent}    return {WireReadExpr(returnType)};");
-            sb.AppendLine($"{curIndent}}}");
-            sb.AppendLine($"{curIndent}finally");
-            sb.AppendLine($"{curIndent}{{");
-            sb.AppendLine($"{curIndent}    if (retBuf.ptr != 0) NativeMethods.boltffi_free_buf(retBuf);");
-            sb.AppendLine($"{curIndent}}}");
-        }
-        else
-        {
-            sb.AppendLine($"{curIndent}return {callExpr};");
-        }
-
-        // Close fixed blocks
-        for (int i = 0; i < fixedCount; i++)
-        {
-            curIndent = curIndent.Substring(0, curIndent.Length - 4);
-            sb.AppendLine($"{curIndent}}}");
-        }
-
-        if (fixedCount > 0)
-        {
-            curIndent = curIndent.Substring(0, curIndent.Length - 4);
-            sb.AppendLine($"{curIndent}}}");
-        }
-
-        // Close try/finally
-        if (hasFinally)
-        {
-            curIndent = curIndent.Substring(0, curIndent.Length - 4);
-            sb.AppendLine($"{curIndent}}}");
-            sb.AppendLine($"{curIndent}finally");
-            sb.AppendLine($"{curIndent}{{");
-            foreach (var post in postStmts)
+            else if (rawHandle)
             {
-                sb.AppendLine($"{curIndent}    {post}");
+                sb.AppendLine($"{curIndent}return {callExpr};");
             }
-            sb.AppendLine($"{curIndent}}}");
+            else if (returnType.Kind == BoltFfiTypeKind.Void)
+            {
+                sb.AppendLine($"{curIndent}{callExpr};");
+            }
+            else if (returnType.Kind == BoltFfiTypeKind.String)
+            {
+                sb.AppendLine($"{curIndent}var retBuf = {callExpr};");
+                sb.AppendLine($"{curIndent}try");
+                sb.AppendLine($"{curIndent}{{");
+                sb.AppendLine($"{curIndent}    return retBuf.ReadString();");
+                sb.AppendLine($"{curIndent}}}");
+                sb.AppendLine($"{curIndent}finally");
+                sb.AppendLine($"{curIndent}{{");
+                sb.AppendLine($"{curIndent}    if (retBuf.ptr != 0) NativeMethods.boltffi_free_buf(retBuf);");
+                sb.AppendLine($"{curIndent}}}");
+            }
+            else if (returnType.Kind == BoltFfiTypeKind.Bytes)
+            {
+                sb.AppendLine($"{curIndent}var retBuf = {callExpr};");
+                sb.AppendLine($"{curIndent}try");
+                sb.AppendLine($"{curIndent}{{");
+                sb.AppendLine($"{curIndent}    return retBuf.ToArray();");
+                sb.AppendLine($"{curIndent}}}");
+                sb.AppendLine($"{curIndent}finally");
+                sb.AppendLine($"{curIndent}{{");
+                sb.AppendLine($"{curIndent}    if (retBuf.ptr != 0) NativeMethods.boltffi_free_buf(retBuf);");
+                sb.AppendLine($"{curIndent}}}");
+            }
+            else if (returnType.Kind == BoltFfiTypeKind.Class)
+            {
+                string clsName = !string.IsNullOrEmpty(returnType.CustomTypeName)
+                    ? ToPascal(returnType.CustomTypeName)
+                    : "object";
+                sb.AppendLine($"{curIndent}nint handle = {callExpr};");
+                sb.AppendLine($"{curIndent}return new {clsName}(handle, true);");
+            }
+            else if (returnType.Kind == BoltFfiTypeKind.Bool)
+            {
+                sb.AppendLine($"{curIndent}return {callExpr} != 0;");
+            }
+            else if (NeedsWireBuffer(returnType))
+            {
+                sb.AppendLine($"{curIndent}var retBuf = {callExpr};");
+                sb.AppendLine($"{curIndent}try");
+                sb.AppendLine($"{curIndent}{{");
+                sb.AppendLine($"{curIndent}    var reader = new WireReader(retBuf);");
+                sb.AppendLine($"{curIndent}    return {WireReadExpr(returnType)};");
+                sb.AppendLine($"{curIndent}}}");
+                sb.AppendLine($"{curIndent}finally");
+                sb.AppendLine($"{curIndent}{{");
+                sb.AppendLine($"{curIndent}    if (retBuf.ptr != 0) NativeMethods.boltffi_free_buf(retBuf);");
+                sb.AppendLine($"{curIndent}}}");
+            }
+            else
+            {
+                sb.AppendLine($"{curIndent}return {callExpr};");
+            }
         }
 
         if (isAsync)
