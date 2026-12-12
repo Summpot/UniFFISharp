@@ -35,6 +35,8 @@ public static partial class CodeGenerator
     {
         internal string Suffix => suffix;
         internal string ResultType => resultType;
+        internal bool IsPointer => resultType == "IntPtr";
+        internal string CompletionCast => IsPointer ? "(IntPtr)" : "";
         internal string Poll => $"ffi_{crate}_rust_future_poll_{suffix}";
         internal string Cancel => $"ffi_{crate}_rust_future_cancel_{suffix}";
         internal string Complete => $"ffi_{crate}_rust_future_complete_{suffix}";
@@ -57,26 +59,38 @@ public static partial class CodeGenerator
         Import(cb, symbols.Release, "void", $"RustBuffer buffer, {status}", suppress: true);
         Import(cb, symbols.ContractVersion, "uint", "", suppress: true);
 
-        var declared = new HashSet<string>(StringComparer.Ordinal);
-        void DeclareFuture(UniFFIType? result)
+        // Keep the first declaration order. A single u64 export can serve
+        // both object pointers and full-width numbers or callback handles.
+        var futures = new List<FutureSymbols>();
+        void RequestFuture(UniFFIType? result)
         {
             var future = symbols.Future(result);
-            if (!declared.Add(future.Suffix)) return;
-            Import(cb, future.Poll, "void", "ulong handle, IntPtr callback, ulong data");
-            Import(cb, future.Cancel, "void", "ulong handle");
-            Import(cb, future.Complete, future.ResultType, $"ulong handle, {status}");
-            Import(cb, future.Free, "void", "ulong handle");
+            for (int i = 0; i < futures.Count; i++)
+            {
+                if (futures[i].Suffix != future.Suffix) continue;
+                if (futures[i].IsPointer) futures[i] = future;
+                return;
+            }
+            futures.Add(future);
         }
 
         foreach (var fn in ci.Functions)
-            if (fn.IsAsync) DeclareFuture(fn.ReturnType);
+            if (fn.IsAsync) RequestFuture(fn.ReturnType);
         foreach (var obj in ci.Objects)
         {
             if (IsTypeSuppressed(options, obj.Name, TypeHelper.ToPascalCase(obj.Name))) continue;
             foreach (var ctor in obj.Constructors)
-                if (ctor.IsAsync) DeclareFuture(UniFFIType.Primitive(TypeKind.Interface));
+                if (ctor.IsAsync) RequestFuture(UniFFIType.Primitive(TypeKind.Interface));
             foreach (var method in obj.Methods)
-                if (method.IsAsync) DeclareFuture(method.ReturnType);
+                if (method.IsAsync) RequestFuture(method.ReturnType);
+        }
+
+        foreach (var future in futures)
+        {
+            Import(cb, future.Poll, "void", "ulong handle, IntPtr callback, ulong data");
+            Import(cb, future.Cancel, "void", "ulong handle");
+            Import(cb, future.Complete, future.ResultType, $"ulong handle, {status}");
+            Import(cb, future.Free, "void", "ulong handle");
         }
 
         void DeclareCall(string symbol, string name, IReadOnlyList<FnParamMetadata> inputs, UniFFIType? result,

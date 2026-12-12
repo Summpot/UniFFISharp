@@ -12,12 +12,11 @@ public static partial class CodeGenerator
     {
         var future = new NativeSymbols(crate).Future(result);
         string api = valueTask ? "UniffiRustCallValueTaskAsync" : "UniffiRustCallAsync";
-        string cast = constructor ? "(IntPtr)" : "";
         cb.AppendLine($"return _UniFFIAsync.{api}(");
         cb.Indent();
         cb.AppendLine("futureHandle,");
         cb.AppendLine($"static (f, cb, d) => _UniFFILib.{future.Poll}(f, cb, d),");
-        cb.AppendLine($"static (ulong f, ref UniffiRustCallStatus s) => {cast}_UniFFILib.{future.Complete}(f, ref s),");
+        cb.AppendLine($"static (ulong f, ref UniffiRustCallStatus s) => {future.CompletionCast}_UniFFILib.{future.Complete}(f, ref s),");
         cb.AppendLine($"static (ulong f) => _UniFFILib.{future.Free}(f),");
         if (result != null)
         {
