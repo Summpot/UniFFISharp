@@ -14,6 +14,8 @@
 
   <!-- Mirror source paths in boundary tests without a per-file list. -->
   <ItemGroup>
+    <EmbeddedResource Include="..\UniFFISharp\Runtime\**\*.cs"
+                      LogicalName="Boundary/Runtime/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\UniFFISharp.Generator\Metadata\**\*.cs"
                       LogicalName="Boundary/Metadata/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\UniFFISharp.Generator\Binary\**\*.cs"

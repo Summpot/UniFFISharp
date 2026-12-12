@@ -1,13 +1,4 @@
-﻿using System;
-
 namespace UniFFISharp.Exceptions;
-
-public class UniffiException : Exception
-{
-    public UniffiException() : base() { }
-    public UniffiException(string message) : base(message) { }
-    public UniffiException(string message, Exception innerException) : base(message, innerException) { }
-}
 
 public class UndeclaredErrorException : UniffiException
 {
@@ -22,11 +13,6 @@ public class PanicException : UniffiException
 public class AllocationException : UniffiException
 {
     public AllocationException(string message) : base(message) { }
-}
-
-public class InternalException : UniffiException
-{
-    public InternalException(string message) : base(message) { }
 }
 
 public class InvalidEnumException : InternalException

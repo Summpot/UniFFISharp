@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -43,26 +42,7 @@ public class GeneratorBoundaryTests
 
     private static void Compile(Type entry, params string[] layers)
     {
-        var tests = typeof(GeneratorBoundaryTests).Assembly;
-        var files = tests.GetManifestResourceNames();
-        var sources = layers.Prepend("Metadata/Shared").SelectMany(layer =>
-        {
-            var group = files.Where(name =>
-                name.Replace('\\', '/').StartsWith($"Boundary/{layer}/", StringComparison.Ordinal)).ToArray();
-            Assert.NotEmpty(group);
-            return group;
-        }).Select(name =>
-        {
-            using var reader = new StreamReader(tests.GetManifestResourceStream(name)!);
-            return CSharpSyntaxTree.ParseText(reader.ReadToEnd(), path: name);
-        }).ToArray();
-
-        // The test host also loads both projects, Roslyn and the binary parser.
-        // Start from platform assemblies so host copies cannot hide a back edge.
-        var compilation = GeneratedBindings.Create(sources);
-        var platform = Path.GetDirectoryName(typeof(object).Assembly.Location);
-        var isolated = compilation.WithReferences(compilation.References.Where(reference =>
-            Path.GetDirectoryName(reference.Display) == platform));
+        var isolated = IsolatedCompilation.Create(["Metadata/Shared", ..layers]);
         // The public generation options expose Roslyn's LanguageVersion.
         if (layers.Contains("Codegen/Shared"))
             isolated = isolated.AddReferences(MetadataReference.CreateFromFile(typeof(LanguageVersion).Assembly.Location));
