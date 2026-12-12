@@ -35,6 +35,10 @@ public class CallbackSelectionTests
     [InlineData("namespace Other; public interface IObserver<T> { } public sealed class Sink : IObserver<int> { }", false)]
     [InlineData("namespace Jobs; public sealed class Sink : IObserver { int IObserver.Run(int x) => x; }", false)]
     [InlineData("namespace Jobs; public sealed class Sink : IObserver { public int Run(int x) => -1; int IObserver.Run(int x) => x; }", false)]
+    [InlineData("using Contract = Jobs.IObserver; namespace Jobs; public sealed class Sink : IObserver { int Contract.Run(int x) => x; }", false)]
+    [InlineData("using Contract = Jobs.IObserver; namespace Jobs; public sealed class Sink : IObserver { public int Run(int x) => -1; int Contract.Run(int x) => x; }", false)]
+    [InlineData("namespace Jobs; public class Base : IObserver { int IObserver.Run(int x) => x; } public sealed class Sink : Base, IObserver { }", false)]
+    [InlineData("namespace Jobs; public sealed class Sink : IObserver, System.IDisposable { public int Run(int x) => x; void System.IDisposable.Dispose() { } }", true)]
     [InlineData("namespace Jobs; file sealed class Sink : IObserver { public int Run(int x) => x; }", false)]
     [InlineData("namespace Jobs; public partial class Sink : IObserver { public int Run(int x) => x; } public partial class Sink : IObserver { }", true)]
     public void OnlyVisibleImplementationsOfThisInterfaceGetADirectCall(string user, bool direct)
@@ -63,6 +67,19 @@ public class CallbackSelectionTests
         Assert.DoesNotContain(".Sink direct0", tasks);
         Assert.Contains("cb.Run(value)", jobs);
         Assert.Contains("cb.Run(value)", tasks);
+    }
+
+    [Fact]
+    public void ExplicitAliasInAnotherPartUsesItsOwnSyntaxTree()
+    {
+        using var library = new BoltTestLibrary(Library("jobs"));
+        var input = GeneratedBindings.Create(
+            CSharpSyntaxTree.ParseText("namespace Jobs; public sealed partial class Sink : IObserver { }"),
+            CSharpSyntaxTree.ParseText("using Contract = Jobs.IObserver; namespace Jobs; partial class Sink { int Contract.Run(int x) => x; }"));
+        var result = library.CreateDriver(Options).RunAndCompile(input).GetRunResult();
+        string code = result.GeneratedTrees.Single(t => t.FilePath.Contains("BoltFFIBindings")).ToString();
+        Assert.DoesNotContain(".Sink direct0", code);
+        Assert.Contains("cb.Run(value)", code);
     }
 
     [Fact]

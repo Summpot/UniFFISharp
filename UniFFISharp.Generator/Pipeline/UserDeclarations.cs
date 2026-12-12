@@ -168,64 +168,11 @@ internal static class UserDeclarations
                 }
             }
 
-            return CallbackCandidate(ctx.SemanticModel, classDecl, symbol, ct);
+            return CallbackCandidates.Read(ctx.SemanticModel, classDecl, symbol, ct);
         }
 
         return null;
     }
-
-    private static CallbackImplementationInfo? CallbackCandidate(SemanticModel model, ClassDeclarationSyntax declaration,
-        INamedTypeSymbol symbol, CancellationToken ct)
-    {
-        if (symbol.IsAbstract || declaration.BaseList == null) return null;
-        for (var type = symbol; type != null; type = type.ContainingType)
-        {
-            if (type.IsFileLocal || type.IsGenericType ||
-                type.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal))
-                return null;
-        }
-
-        var interfaces = new List<string>();
-        foreach (var baseType in declaration.BaseList.Types)
-        {
-            // Generated interfaces are often unresolved at this stage. Retain
-            // their spelling, but never reduce a bound or qualified type to a suffix.
-            string? name = model.GetTypeInfo(baseType.Type, ct).Type switch
-            {
-                null or { TypeKind: TypeKind.Error } => baseType.Type.ToString(),
-                INamedTypeSymbol { TypeKind: TypeKind.Interface, IsGenericType: false } iface
-                    when CanExtendGeneratedInterface(iface, ct) =>
-                    iface.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                _ => null
-            };
-            if (name != null) interfaces.Add(name);
-        }
-        if (interfaces.Count == 0) return null;
-
-        // An explicit implementation can coexist with a different public method
-        // of the same name. Only interface dispatch selects the intended member.
-        foreach (var member in symbol.GetMembers())
-        {
-            if (member is not IMethodSymbol { MethodKind: MethodKind.ExplicitInterfaceImplementation }) continue;
-            foreach (var syntax in member.DeclaringSyntaxReferences)
-            {
-                if (syntax.GetSyntax(ct) is MethodDeclarationSyntax { ExplicitInterfaceSpecifier: { } specifier } &&
-                    GetSimpleNameText(specifier.Name) is { } contract)
-                    interfaces.RemoveAll(i => i == contract || i.EndsWith("." + contract, StringComparison.Ordinal));
-            }
-        }
-
-        return interfaces.Count == 0 ? null : new CallbackImplementationInfo(
-            symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), symbol.Name, symbol.IsSealed, interfaces);
-    }
-
-    // A bound interface can only be part of a generated contract via a
-    // top-level partial declaration in this compilation. Framework interfaces
-    // and ordinary user interfaces should never invalidate binding output.
-    private static bool CanExtendGeneratedInterface(INamedTypeSymbol iface, CancellationToken ct) =>
-        iface.ContainingType == null && !iface.IsFileLocal && iface.DeclaringSyntaxReferences.Any(reference =>
-            reference.GetSyntax(ct) is InterfaceDeclarationSyntax declaration &&
-            declaration.Modifiers.Any(SyntaxKind.PartialKeyword));
 
     private static bool TryResolveEngine(AttributeData attr, out InteropEngine engine)
     {
