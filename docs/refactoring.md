@@ -49,7 +49,11 @@ and CodeGenerator changed 24, 17 and 16 times.
 | Done | Built-in codecs, optional errors and C# 15 unions (`dcef5fc` through `033b7ba`). A compiled 51-field model and both .NET 11 union formats round-trip. The package also runs a native union against Rust. |
 | Done | Collection loops, field defaults, variant tags and nested codecs (`21b6717` through `9cb3563`). Both writer forms run against nested maps, sets and options. Shared Cdecl parameters are checked through live generated callbacks, with and without direct dispatch. Managed aliases are tested separately from import selection. |
 | Done | Fallible class outputs (`0f0685e`). Two compilation tests and a temporary Rust fixture using BoltFFI 0.31.0 exposed mismatched imports. After the fix the real library passed 25 rounds of constructors, factories, scalar and buffer calls with eight error paths. 377 tests passed. |
-| Next | Review remaining call and cleanup paths, handle lifetime and test ownership. Compare independent changes and repeat the integration checks. |
+| Done | Call argument scope, result conversion and record errors (`c3067a0` through `f0003a3`). A Rust fixture exercised ten error paths and the normal calls in 25 rounds. |
+| Done | Callback registration, handle rollback and argument encoding (`ca7a6d7`, `627a9a2`). Six regression tests first failed. In the 64-setting matrix all diagnostic logs and 112 sources stayed identical. A local script checked the remaining 48 sources against the original with only the expected cleanup edits applied. |
+| Done | Handle reuse and big-endian streams (`3193af6` through `9962318`). Filled and reused the handle table. On net8.0 and net10.0 the local UniFFI and BoltFFI wire probes matched the original 3,725,046 and 576,272 bytes respectively. |
+| Done | Roslyn test isolation and compilation (`42cf346` through `b0194db`). All 403 tests passed with the same discovered IDs after splitting files. Driver tests now compile user and generated code together, including a synthetic dual export through a COFF archive. |
+| Next | Review arbitration, callback ownership and benchmark boundaries. Compare independent changes and repeat integration checks. |
 
 ### Decisions
 
@@ -97,6 +101,18 @@ slots. NativeResult owns the return slot and optional output pointer. The
 fallible class output uses BoltFFI's native u64 carrier. Existing object,
 release and future imports use pointer-sized handles. Any wider change to
 32-bit interop needs a native target and a compatible migration.
+
+CallArguments scopes pins and rentals to the initial native call. Calls owns
+success conversion across sync and async forms. A callback bridge frees
+a vtable only before publication and removes its managed root when native
+creation fails. Rust owns successful registrations. Cleanup after transfer
+must follow that protocol.
+
+Test fixtures in BoltFfiCodegen, Arbitration and Performance keep the previous
+class names and xUnit collection boundaries. New cases can live alongside
+the behavior they exercise. GeneratedBindings shares immutable references
+and creates a new compilation per test. BoltTestLibrary owns the temporary
+file, stamp and driver for a single test.
 
 ### Verification loop
 
