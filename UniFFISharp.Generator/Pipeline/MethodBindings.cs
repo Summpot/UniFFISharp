@@ -95,7 +95,7 @@ internal sealed class MethodBindings(
             foreach (var fn in component.Functions)
             {
                 string name = BindingNames.ToPascalCase(fn.Name);
-                methods.TryGetValue(name, out var method);
+                var method = BindingNames.FindFunction(methods, name, fn.IsAsync);
                 Decide(name, fn, null, component, method, preference, shared: false);
             }
         }
@@ -104,7 +104,7 @@ internal sealed class MethodBindings(
             foreach (var fn in Functions(declarations))
             {
                 string name = fn.Name.ToPascalCase();
-                methods.TryGetValue(name, out var method);
+                var method = BindingNames.FindFunction(methods, name, fn.IsAsync);
                 Decide(name, null, fn, null, method, preference, shared: false);
             }
         }
@@ -143,7 +143,10 @@ internal sealed class MethodBindings(
         {
             uniFunctions.TryGetValue(name, out var uniFn);
             boltFunctions.TryGetValue(name, out var boltFn);
-            methods.TryGetValue(name, out var method);
+            // A mixed sync/async pair can also expose a distinct synchronous
+            // method. Do not apply an Async declaration to its bare name.
+            bool asyncOnly = uniFn?.IsAsync != false && boltFn?.IsAsync != false;
+            var method = BindingNames.FindFunction(methods, name, asyncOnly);
             var decision = Decide(name, uniFn, boltFn, component, method, preference, shared: true);
             bool selectUni = decision.SelectedEngine == InteropEngine.UniFFI;
             uni[name] = Configure(method, selectUni);

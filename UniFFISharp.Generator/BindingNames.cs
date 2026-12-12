@@ -27,6 +27,18 @@ internal static class BindingNames
     internal static string WithAsyncSuffix(string name, bool isAsync = true) =>
         isAsync && !name.EndsWith("Async") ? name + "Async" : name;
 
+    // UniFFI configuration historically checks the PascalCase and native
+    // spellings first. A declaration written with the generated Async suffix
+    // must also apply when the planner visits its unsuffixed alias.
+    internal static T? FindFunction<T>(IReadOnlyDictionary<string, T>? index, string pascal, bool isAsync,
+        string? raw = null) where T : class
+    {
+        if (index == null) return null;
+        if (index.TryGetValue(pascal, out var item) || (raw != null && index.TryGetValue(raw, out item)))
+            return item;
+        return isAsync && index.TryGetValue(WithAsyncSuffix(pascal), out item) ? item : null;
+    }
+
     private static readonly HashSet<string> ReservedKeywords = new(StringComparer.Ordinal)
     {
         "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked",

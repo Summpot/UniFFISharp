@@ -14,21 +14,8 @@ public static partial class CodeGenerator
         foreach (var fn in ci.Functions)
         {
             string pascal = TypeHelper.ToPascalCase(fn.Name);
-            bool emit = true;
-            bool isPartial = false;
-            if (methodConfigs != null)
-            {
-                if (methodConfigs.TryGetValue(pascal, out var cfg) ||
-                    methodConfigs.TryGetValue(fn.Name, out cfg))
-                {
-                    emit = cfg.EmitMethod;
-                    isPartial = cfg.IsPartial;
-                }
-            }
-            if (emit)
-            {
-                fnsToEmit.Add((fn, isPartial));
-            }
+            var config = BindingNames.FindFunction(methodConfigs, pascal, fn.IsAsync, fn.Name);
+            if (config?.EmitMethod != false) fnsToEmit.Add((fn, config?.IsPartial == true));
         }
 
         if (fnsToEmit.Count == 0) return;

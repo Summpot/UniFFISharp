@@ -77,6 +77,36 @@ public class MethodBindingTests
         Assert.DoesNotContain("Counter.Reset", planner.ForBoltFFI("other", "Elsewhere", [], false)!.Keys);
     }
 
+    [Fact]
+    public void AsyncDeclarationDoesNotClaimASynchronousExportInTheOtherEngine()
+    {
+        var users = new UserSyntaxSnapshot(
+            new([new UserPartialMethodInfo("Math", "MathMethods", "AddOneAsync", 1, InteropEngine.BoltFFI, true)]), default, default);
+        var planner = new MethodBindings(Settings("Auto"), users, (_, _) => throw new InvalidOperationException());
+        var decl = Function();
+        decl.Function!.IsAsync = true;
+        var (uni, bolt) = planner.ForSharedNamespace("math", "Math", Component(), [decl]);
+        Assert.False(uni["AddOne"].IsPartial);
+        Assert.False(bolt["AddOne"].IsPartial);
+        Assert.True(bolt["AddOneAsync"].IsPartial);
+    }
+
+    [Fact]
+    public void ExplicitAsyncPreferenceSilencesTheSingleAndPairedMissingExportWarning()
+    {
+        var users = new UserSyntaxSnapshot(
+            new([new UserPartialMethodInfo("Math", "MathMethods", "AddOneAsync", 1, InteropEngine.UniFFI, true)]), default, default);
+        var warnings = new List<string>();
+        var planner = new MethodBindings(Settings("Auto", "true"), users, (name, _) => warnings.Add(name));
+        var component = Component();
+        component.Functions[0].IsAsync = true;
+        planner.ForUniFFI("math", "Math", component);
+        var (uni, _) = planner.ForSharedNamespace("math", "Math", component, []);
+        Assert.Empty(warnings);
+        Assert.True(uni["AddOne"].IsPartial);
+        Assert.True(uni["AddOneAsync"].IsPartial);
+    }
+
     [Theory]
     [InlineData("", "Auto", 1, 0)]
     [InlineData("false", "Auto", 0, 0)]
