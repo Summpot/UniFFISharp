@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -51,191 +50,56 @@ public static class ElfMetadataExtractor
             return Array.Empty<ComponentInterface>();
         }
 
-        bool is64 = fileBytes[4] == 2;
-        bool isLE = fileBytes[5] == 1;
-
         var exports = new UniffiSymbols();
-
-        var symbols = is64
-            ? ExtractSymbolsElf64(fileBytes, isLE)
-            : ExtractSymbolsElf32(fileBytes, isLE);
-
-        exports.AddRange(symbols);
+        exports.AddRange(ExtractSymbols(fileBytes, archive: false));
         return exports.Metadata.BuildAll();
     }
 
-    private static List<(string Name, ArraySegment<byte> Data)> ExtractSymbolsElf64(byte[] data, bool isLE)
+    internal static List<(string Name, ArraySegment<byte> Data)> ExtractSymbols(byte[] data, bool archive)
     {
         var results = new List<(string, ArraySegment<byte>)>();
-        if (data.Length < 64) return results;
+        if (!ElfLayout.TryRead(data, data.Length, out var layout) || (archive && !layout.Wide)) return results;
 
-        ulong shoff = ReadUInt64(data, 40, isLE);
-        ushort shentsize = ReadUInt16(data, 58, isLE);
-        ushort shnum = ReadUInt16(data, 60, isLE);
-
-        if (shentsize < 64 || shoff + (ulong)(shnum * shentsize) > (ulong)data.Length)
+        var table = data.AsSpan(layout.Offset, layout.TableSize);
+        int stride = layout.Wide ? 24 : 16;
+        for (int i = 0; i < layout.Count; i++)
         {
-            return results;
-        }
+            var symbols = layout.Section(table, i);
+            // Archives contain relocatable objects with section-relative addresses.
+            // Shared libraries may also expose SHT_DYNSYM with virtual addresses.
+            if (symbols.Type != 2 && (archive || symbols.Type != 11)) continue;
+            if (symbols.Link >= layout.Count || !BinaryView.Fits(data.Length, symbols.Offset, symbols.Size)) continue;
+            var names = layout.Section(table, (int)symbols.Link);
+            if (!BinaryView.Fits(data.Length, names.Offset, names.Size)) continue;
 
-        var sections = new (uint type, ulong addr, ulong offset, ulong size, uint link)[shnum];
-        for (int i = 0; i < shnum; i++)
-        {
-            int sPos = (int)shoff + i * shentsize;
-            uint type = ReadUInt32(data, sPos + 4, isLE);
-            ulong addr = ReadUInt64(data, sPos + 16, isLE);
-            ulong offset = ReadUInt64(data, sPos + 24, isLE);
-            ulong size = ReadUInt64(data, sPos + 32, isLE);
-            uint link = ReadUInt32(data, sPos + 40, isLE);
-            sections[i] = (type, addr, offset, size, link);
-        }
-
-        // Search both SHT_DYNSYM (11) and SHT_SYMTAB (2)
-        for (int s = 0; s < shnum; s++)
-        {
-            if (sections[s].type != 11 && sections[s].type != 2) continue;
-
-            var symsec = sections[s];
-            int strsecIdx = (int)symsec.link;
-            if (strsecIdx >= shnum) continue;
-            var strsec = sections[strsecIdx];
-
-            int symEntrySize = 24; // sizeof(Elf64_Sym)
-            int numSyms = (int)(symsec.size / (ulong)symEntrySize);
-
-            for (int i = 0; i < numSyms; i++)
+            int end = (int)(symbols.Offset + symbols.Size);
+            for (int position = (int)symbols.Offset; position <= end - stride; position += stride)
             {
-                int entryPos = (int)symsec.offset + i * symEntrySize;
-                if (entryPos + symEntrySize > data.Length) break;
+                var symbol = new BinaryView(data.AsSpan(position, stride), layout.LittleEndian);
+                uint name = symbol.UInt32(0);
+                if (name == 0 || name >= names.Size) continue;
+                int start = (int)(names.Offset + name);
+                int remaining = (int)(names.Size - name);
+                if (!UniffiSymbols.HasPrefix(data, start, remaining)) continue;
+                int terminator = Array.IndexOf(data, (byte)0, start, remaining);
+                if (terminator < 0) continue;
 
-                uint st_name = ReadUInt32(data, entryPos, isLE);
-                ushort st_shndx = ReadUInt16(data, entryPos + 6, isLE);
-                ulong st_value = ReadUInt64(data, entryPos + 8, isLE);
-                ulong st_size = ReadUInt64(data, entryPos + 16, isLE);
+                ushort index = symbol.UInt16(layout.Wide ? 6 : 14);
+                if (index >= layout.Count) continue;
+                var target = layout.Section(table, index);
+                if (!BinaryView.Fits(data.Length, target.Offset, target.Size)) continue;
+                ulong value = layout.Wide ? symbol.UInt64(8) : symbol.UInt32(4);
+                ulong size = layout.Wide ? symbol.UInt64(16) : symbol.UInt32(8);
+                if (!archive && value >= target.Address) value -= target.Address;
+                if (value >= target.Size) continue;
+                if (size == 0) size = target.Size - value;
+                if (size > target.Size - value) continue;
 
-                if (st_name == 0 || (int)strsec.offset + (int)st_name >= data.Length) continue;
-
-                int strStart = (int)strsec.offset + (int)st_name;
-                int nullPos = Array.IndexOf<byte>(data, 0, strStart);
-                if (nullPos < 0 || !UniffiSymbols.HasPrefix(data, strStart, nullPos - strStart)) continue;
-                string symName = Encoding.ASCII.GetString(data, strStart, nullPos - strStart);
-
-                {
-                    if (st_shndx < shnum)
-                    {
-                        var targetSec = sections[st_shndx];
-                        int dataPos = (targetSec.addr > 0 && st_value >= targetSec.addr)
-                            ? (int)targetSec.offset + (int)(st_value - targetSec.addr)
-                            : (int)targetSec.offset + (int)st_value;
-
-                        int dataLen = (int)st_size;
-                        if (dataLen <= 0)
-                        {
-                            dataLen = (int)(targetSec.size - (ulong)(dataPos - (int)targetSec.offset));
-                        }
-
-                        if (dataPos >= 0 && dataPos + dataLen <= data.Length && dataLen > 0)
-                        {
-                            results.Add((symName, new ArraySegment<byte>(data, dataPos, dataLen)));
-                        }
-                    }
-                }
+                string symbolName = Encoding.ASCII.GetString(data, start, terminator - start);
+                results.Add((symbolName, new ArraySegment<byte>(data, (int)(target.Offset + value), (int)size)));
             }
         }
 
         return results;
     }
-
-    private static List<(string Name, ArraySegment<byte> Data)> ExtractSymbolsElf32(byte[] data, bool isLE)
-    {
-        var results = new List<(string, ArraySegment<byte>)>();
-        if (data.Length < 52) return results;
-
-        uint shoff = ReadUInt32(data, 32, isLE);
-        ushort shentsize = ReadUInt16(data, 46, isLE);
-        ushort shnum = ReadUInt16(data, 48, isLE);
-
-        if (shentsize < 40 || (int)shoff + shnum * shentsize > data.Length)
-        {
-            return results;
-        }
-
-        var sections = new (uint type, uint addr, uint offset, uint size, uint link)[shnum];
-        for (int i = 0; i < shnum; i++)
-        {
-            int sPos = (int)shoff + i * shentsize;
-            uint type = ReadUInt32(data, sPos + 4, isLE);
-            uint addr = ReadUInt32(data, sPos + 12, isLE);
-            uint offset = ReadUInt32(data, sPos + 16, isLE);
-            uint size = ReadUInt32(data, sPos + 20, isLE);
-            uint link = ReadUInt32(data, sPos + 24, isLE);
-            sections[i] = (type, addr, offset, size, link);
-        }
-
-        for (int s = 0; s < shnum; s++)
-        {
-            if (sections[s].type != 11 && sections[s].type != 2) continue;
-
-            var symsec = sections[s];
-            int strsecIdx = (int)symsec.link;
-            if (strsecIdx >= shnum) continue;
-            var strsec = sections[strsecIdx];
-
-            int symEntrySize = 16; // sizeof(Elf32_Sym)
-            int numSyms = (int)(symsec.size / (uint)symEntrySize);
-
-            for (int i = 0; i < numSyms; i++)
-            {
-                int entryPos = (int)symsec.offset + i * symEntrySize;
-                if (entryPos + symEntrySize > data.Length) break;
-
-                uint st_name = ReadUInt32(data, entryPos, isLE);
-                uint st_value = ReadUInt32(data, entryPos + 4, isLE);
-                uint st_size = ReadUInt32(data, entryPos + 8, isLE);
-                ushort st_shndx = ReadUInt16(data, entryPos + 14, isLE);
-
-                if (st_name == 0 || (int)strsec.offset + (int)st_name >= data.Length) continue;
-
-                int strStart = (int)strsec.offset + (int)st_name;
-                int nullPos = Array.IndexOf<byte>(data, 0, strStart);
-                if (nullPos < 0 || !UniffiSymbols.HasPrefix(data, strStart, nullPos - strStart)) continue;
-                string symName = Encoding.ASCII.GetString(data, strStart, nullPos - strStart);
-
-                {
-                    if (st_shndx < shnum)
-                    {
-                        var targetSec = sections[st_shndx];
-                        int dataPos = (targetSec.addr > 0 && st_value >= targetSec.addr)
-                            ? (int)targetSec.offset + (int)(st_value - targetSec.addr)
-                            : (int)targetSec.offset + (int)st_value;
-
-                        int dataLen = (int)st_size;
-                        if (dataLen <= 0)
-                        {
-                            dataLen = (int)(targetSec.size - (uint)(dataPos - (int)targetSec.offset));
-                        }
-
-                        if (dataPos >= 0 && dataPos + dataLen <= data.Length && dataLen > 0)
-                        {
-                            results.Add((symName, new ArraySegment<byte>(data, dataPos, dataLen)));
-                        }
-                    }
-                }
-            }
-        }
-
-        return results;
-    }
-
-    private static ushort ReadUInt16(byte[] data, int offset, bool isLE) =>
-        isLE ? BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(offset, 2))
-             : BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(offset, 2));
-
-    private static uint ReadUInt32(byte[] data, int offset, bool isLE) =>
-        isLE ? BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset, 4))
-             : BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(offset, 4));
-
-    private static ulong ReadUInt64(byte[] data, int offset, bool isLE) =>
-        isLE ? BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(offset, 8))
-             : BinaryPrimitives.ReadUInt64BigEndian(data.AsSpan(offset, 8));
 }

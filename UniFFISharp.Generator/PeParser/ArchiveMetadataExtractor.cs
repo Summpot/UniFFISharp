@@ -121,16 +121,10 @@ public static class ArchiveMetadataExtractor
 
     internal static List<(string Name, ArraySegment<byte> Data)> ExtractFromObject(byte[] objBytes)
     {
+        if (ElfMetadataExtractor.IsElf(objBytes))
+            return ElfMetadataExtractor.ExtractSymbols(objBytes, archive: true);
+
         var results = new List<(string, ArraySegment<byte>)>();
-        if (objBytes.Length < 20) return results;
-
-        // Check if ELF object file (0x7F 'E' 'L' 'F')
-        if (objBytes[0] == 0x7F && objBytes[1] == (byte)'E' && objBytes[2] == (byte)'L' && objBytes[3] == (byte)'F')
-        {
-            ExtractFromElf(objBytes, results);
-            return results;
-        }
-
         // Check if Mach-O object file
         if (MachOMetadataExtractor.IsMachO(objBytes))
         {
@@ -219,78 +213,6 @@ public static class ArchiveMetadataExtractor
                         if (availLong > 0)
                         {
                             results.Add((symName, new ArraySegment<byte>(objBytes, (int)dataStart, (int)availLong)));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private static void ExtractFromElf(byte[] objBytes, List<(string, ArraySegment<byte>)> results)
-    {
-        if (objBytes.Length < 64) return;
-        bool is64 = objBytes[4] == 2; // ELFCLASS64
-        if (!is64) return;
-
-        // ELF64 Header
-        ulong shoff = BitConverter.ToUInt64(objBytes, 40);
-        ushort shentsize = BitConverter.ToUInt16(objBytes, 58);
-        ushort shnum = BitConverter.ToUInt16(objBytes, 60);
-        ushort shstrndx = BitConverter.ToUInt16(objBytes, 62);
-
-        if (shoff + (ulong)(shnum * shentsize) > (ulong)objBytes.Length) return;
-
-        // Read sections
-        var sections = new (uint type, ulong offset, ulong size, uint link)[shnum];
-        for (int i = 0; i < shnum; i++)
-        {
-            int sPos = (int)shoff + i * shentsize;
-            uint type = BitConverter.ToUInt32(objBytes, sPos + 4);
-            ulong offset = BitConverter.ToUInt64(objBytes, sPos + 24);
-            ulong size = BitConverter.ToUInt64(objBytes, sPos + 32);
-            uint link = BitConverter.ToUInt32(objBytes, sPos + 40);
-            sections[i] = (type, offset, size, link);
-        }
-
-        // Find symbol table (.symtab has type SHT_SYMTAB = 2)
-        for (int s = 0; s < shnum; s++)
-        {
-            if (sections[s].type != 2) continue;
-
-            var symsec = sections[s];
-            int strsecIdx = (int)symsec.link;
-            if (strsecIdx >= shnum) continue;
-            var strsec = sections[strsecIdx];
-
-            int symEntrySize = 24; // sizeof(Elf64_Sym)
-            int numSyms = (int)(symsec.size / (ulong)symEntrySize);
-
-            for (int i = 0; i < numSyms; i++)
-            {
-                int entryPos = (int)symsec.offset + i * symEntrySize;
-                uint st_name = BitConverter.ToUInt32(objBytes, entryPos);
-                ushort st_shndx = BitConverter.ToUInt16(objBytes, entryPos + 6);
-                ulong st_value = BitConverter.ToUInt64(objBytes, entryPos + 8);
-                ulong st_size = BitConverter.ToUInt64(objBytes, entryPos + 16);
-
-                if (st_name == 0 || (int)strsec.offset + (int)st_name >= objBytes.Length) continue;
-
-                int strStart = (int)strsec.offset + (int)st_name;
-                int nullPos = Array.IndexOf<byte>(objBytes, 0, strStart);
-                if (nullPos < 0 || !UniffiSymbols.HasPrefix(objBytes, strStart, nullPos - strStart)) continue;
-                string symName = Encoding.ASCII.GetString(objBytes, strStart, nullPos - strStart);
-
-                {
-                    if (st_shndx < shnum)
-                    {
-                        var targetSec = sections[st_shndx];
-                        int dataPos = (int)targetSec.offset + (int)st_value;
-                        int dataLen = (int)st_size;
-                        if (dataLen == 0) dataLen = (int)(targetSec.size - st_value);
-
-                        if (dataPos + dataLen <= objBytes.Length && dataLen > 0)
-                        {
-                            results.Add((symName, new ArraySegment<byte>(objBytes, dataPos, dataLen)));
                         }
                     }
                 }
