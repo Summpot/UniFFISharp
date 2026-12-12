@@ -21,7 +21,16 @@ public static partial class CodeGenerator
         internal string Constructor(string owner, string name) => $"uniffi_{crate}_fn_constructor_{Lower(owner)}_{Lower(name)}";
         internal string Method(string owner, string name) => $"uniffi_{crate}_fn_method_{Lower(owner)}_{Lower(name)}";
         internal string InitCallback(string name) => $"uniffi_{crate}_fn_init_callback_vtable_{Lower(name)}";
-        internal string Future(string action, string suffix) => $"ffi_{crate}_rust_future_{action}_{suffix}";
+        internal FutureSymbols Future(UniFFIType? result) => new(crate, TypeHelper.FutureSuffix(result));
+    }
+
+    private readonly struct FutureSymbols(string crate, string suffix)
+    {
+        internal string Suffix => suffix;
+        internal string Poll => $"ffi_{crate}_rust_future_poll_{suffix}";
+        internal string Cancel => $"ffi_{crate}_rust_future_cancel_{suffix}";
+        internal string Complete => $"ffi_{crate}_rust_future_complete_{suffix}";
+        internal string Free => $"ffi_{crate}_rust_future_free_{suffix}";
     }
 
     private static void Import(CSharpCodeBuilder cb, string symbol, string result, string parameters, bool suppress = false)
@@ -43,12 +52,12 @@ public static partial class CodeGenerator
         var declared = new HashSet<string>(StringComparer.Ordinal);
         void DeclareFuture(UniFFIType? result)
         {
-            string suffix = TypeHelper.FutureSuffix(result);
-            if (!declared.Add(suffix)) return;
-            Import(cb, symbols.Future("poll", suffix), "void", "ulong handle, IntPtr callback, ulong data");
-            Import(cb, symbols.Future("cancel", suffix), "void", "ulong handle");
-            Import(cb, symbols.Future("complete", suffix), TypeHelper.FutureCompleteFfiType(result), $"ulong handle, {status}");
-            Import(cb, symbols.Future("free", suffix), "void", "ulong handle");
+            var future = symbols.Future(result);
+            if (!declared.Add(future.Suffix)) return;
+            Import(cb, future.Poll, "void", "ulong handle, IntPtr callback, ulong data");
+            Import(cb, future.Cancel, "void", "ulong handle");
+            Import(cb, future.Complete, TypeHelper.FutureCompleteFfiType(result), $"ulong handle, {status}");
+            Import(cb, future.Free, "void", "ulong handle");
         }
 
         foreach (var fn in ci.Functions)
