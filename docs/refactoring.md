@@ -57,7 +57,13 @@ and CodeGenerator changed 24, 17 and 16 times.
 | Done | Callback dispatch, slots and completion (`a212864` through `54093fc`). Two failed partial-hook cases showed an extra buffer free. Compiled Cdecl fixtures exercise hook fallback, deferred completion and synchronous replies. |
 | Done | Pending callbacks and registration (`fc90ef1` through `af24ac8`). Reproduced drop-time leaks, escaping exceptions and unpublished table leaks. Verified 25 rounds with UniFFI 0.32, with separate controlled managed tests for drop races and injected failures. |
 | Done | UniFFI call ownership (`fa0d32d` through `2c745f4`). The constructor test detected a null Arc release. Eleven pre-transfer cases failed before the fix. Afterward 465 tests passed. In the generation matrix 64 sources and all diagnostic logs matched the base. A local comparison applied the reviewed edits to the other 96 and checked every byte. |
-| Next | Finish BoltFFI argument ownership and callback selection review. Check benchmark boundaries, compare independent changes and repeat integration checks. |
+| Done | BoltFFI pre-call cleanup (`7f29099`). Six failures reproduced before the fix. Two post-transfer controls keep the proxy and callback owned by Rust. |
+| Done | Callback selection (`211e65e` through `c483b1b`). Compiled explicit implementations and duplicate names across engines. Renaming an unrelated interface implementation now keeps binding output cached in a tracked Roslyn run. Renaming a real target still triggers generation. |
+| Done | UniFFI future imports (`03f91a3`, `236550a`). Native calls round-trip signed byte, boolean, object and full-width unsigned values against UniFFI 0.32 over 25 rounds. |
+| Done | Benchmark verification (`f2904ce` through `f814b44`). A corrupt final byte and an extra echo suffix passed the old verifier and failed the new one. Release output and all 224 discovered benchmark names stayed identical. Timing methods are untouched. |
+| Done | Crate assembly (`f31e848`, `be74dcc`). Three repeated-build tests exposed duplicate members. All 19 binary samples retained their metadata. |
+| Done | Imported types (`8e3618b` through `433e56f`). A pair estimated at two bytes actually wrote nine. Both enum layouts failed to compile for optional values and streams. Compiled round-trips, stream signatures and the .NET 11 nullable native union passed after the fixes. 507 tests passed. |
+| Next | Check record size traversal, composite converter bounds and remaining shared rules. Compare independent changes and repeat integration checks. |
 
 ### Decisions
 
@@ -127,6 +133,19 @@ The generator can reclaim their buffers when they implement
 `FfiConverterRustBuffer<T>`. An opaque converter without a release contract
 keeps its existing behavior. Receiver calls retain their original `Free`
 requirement.
+
+SingleCrateAggregator attaches pending members once. MetadataAggregator keeps
+the order of discovery. The first discovered crate may be empty. BuildAll
+omits empty crates. Build returns the first remaining crate or a fresh
+empty instance. BindingNames owns the module prefix used
+by aggregation and type resolution. Wire sizes cannot use a local name for
+an imported type. Optional values and async streams let the C# compiler
+unwrap a present item, including a struct from another crate.
+
+The UniFFI future plan assigns boolean to the signed byte family. When a
+numeric result shares a completion import with an object, the import keeps
+all 64 bits and only object consumers convert to a pointer. Existing public
+TypeHelper conventions remain available to standalone callers.
 
 Two native lifecycle questions remain. A dropped UniFFI callback still sends
 no reply. The Rust oneshot sender is reconstructed on reply in UniFFI 0.32.
