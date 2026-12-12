@@ -64,4 +64,59 @@ public class MetadataAggregatorTests
         Assert.Equal("crate_b", MetadataAggregator.GetCrateName(new RecordMetadata { ModulePath = "crate_b" }));
         Assert.Equal("umbrella", MetadataAggregator.GetCrateName(new NamespaceMetadata { CrateName = "umbrella" }));
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReadingAllCratesAfterThePrimaryDoesNotReplayPendingMembers(bool declareOwners)
+    {
+        var agg = new MetadataAggregator();
+        var ctor = new ConstructorMetadata { ModulePath = "one::ctors", SelfName = "Counter", Name = "new" };
+        var method = new MethodMetadata { ModulePath = "one::api", SelfName = "counter", Name = "get" };
+        var callback = new TraitMethodMetadata { ModulePath = "two::handlers", TraitName = "Observer", Index = 1, Name = "stop" };
+        agg.AddItem(method);
+        agg.AddItem(ctor);
+        agg.AddItem(callback);
+
+        var counter = new ObjectMetadata { ModulePath = "one", Name = "Counter" };
+        var observer = new CallbackInterfaceMetadata { ModulePath = "two", Name = "Observer" };
+        if (declareOwners)
+        {
+            agg.AddItem(counter);
+            agg.AddItem(observer);
+        }
+
+        var first = agg.Build();
+        var all = agg.BuildAll();
+        Assert.Same(first, all[0]);
+        var owner = Assert.Single(first.Objects);
+        var handler = Assert.Single(all[1].CallbackInterfaces);
+        if (declareOwners)
+        {
+            Assert.Same(counter, owner);
+            Assert.Same(observer, handler);
+        }
+        else
+        {
+            Assert.Equal(ctor.ModulePath, owner.ModulePath);
+            Assert.Equal(callback.ModulePath, handler.ModulePath);
+        }
+        Assert.Same(ctor, Assert.Single(owner.Constructors));
+        Assert.Same(method, Assert.Single(owner.Methods));
+        Assert.Same(callback, Assert.Single(handler.Methods));
+    }
+
+    [Fact]
+    public void LaterBuildConsumesOnlyNewMembersInSlotOrder()
+    {
+        var agg = new SingleCrateAggregator("one");
+        var late = new TraitMethodMetadata { TraitName = "Observer", Index = 1, Name = "stop" };
+        var early = new TraitMethodMetadata { TraitName = "observer", Index = 0, Name = "start" };
+        agg.AddItem(late);
+        var owner = Assert.Single(agg.Build().CallbackInterfaces);
+
+        agg.AddItem(early);
+        Assert.Same(owner, Assert.Single(agg.Build().CallbackInterfaces));
+        Assert.Equal(new[] { early, late }, owner.Methods);
+    }
 }
