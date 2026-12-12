@@ -63,7 +63,10 @@ and CodeGenerator changed 24, 17 and 16 times.
 | Done | Benchmark verification (`f2904ce` through `f814b44`). A corrupt final byte and an extra echo suffix passed the old verifier and failed the new one. Release output and all 224 discovered benchmark names stayed identical. Timing methods are untouched. |
 | Done | Crate assembly (`f31e848`, `be74dcc`). Three repeated-build tests exposed duplicate members. All 19 binary samples retained their metadata. |
 | Done | Imported types (`8e3618b` through `433e56f`). A pair estimated at two bytes actually wrote nine. Both enum layouts failed to compile for optional values and streams. Compiled round-trips, stream signatures and the .NET 11 nullable native union passed after the fixes. 507 tests passed. |
-| Next | Check record size traversal, composite converter bounds and remaining shared rules. Compare independent changes and repeat integration checks. |
+| Done | UniFFI layout traversal (`e5b9824`). A local probe checked 31,250 widths and 25 generated bindings. A 50,000-level graph finished on three small stacks. |
+| Done | UTF-8 transfer and allocation bounds (`a94acc9` through `6ee19b4`). Tests cover a failed write, signed lengths, checked field and collection totals, and mixed map widths. A valid five-byte entry with an empty record previously failed. |
+| Done | Callback discovery and dispatch (`9102d17`, `dd6ec47`). Both Cdecl bridges returned 1, 1, 1 when a derived class reimplemented its interface. Both now return 1, 2, 1. All 533 tests passed. |
+| Next | Review type ownership, namespace handling and collisions between public parameters and generated code. Repeat integration checks. |
 
 ### Decisions
 
@@ -159,6 +162,39 @@ class names and xUnit collection boundaries. New cases can live alongside
 the behavior they exercise. GeneratedBindings shares immutable references
 and creates a new compilation per test. BoltTestLibrary owns the temporary
 file, stamp and driver for a single test.
+
+### Two independent changes
+
+The callback optimization (`7b4ac0f`) and missing-export warnings
+(`c4048e1`) both changed UniFFIGenerator. At `6eea0c8` the two emitters
+wrote five direct-call conditions, and three output paths reported UFFI0021.
+For changes to the existing rules, the following paths are independent.
+
+| Rule | Where to change it | Filter for dotnet test |
+| --- | --- | --- |
+| Which callbacks can run directly | CallbackCandidates resolves declarations, CallbackTargets handles ambiguity, CallbackDispatch owns the type guard and order for both engines | `FullyQualifiedName~CallbackSelectionTests\|FullyQualifiedName~CallbackDispatchTests` |
+| When a missing export warrants a warning | SignatureShape and InteropArbitrator classify the signature. MethodBindings.Decide applies the preference and warning scope. BindingOutput formats the diagnostic. | `FullyQualifiedName~Suboptimal\|FullyQualifiedName~MissingExportWarningDefaultsAndPreferenceScope` |
+
+The file comparison is a reading of history and present call sites. It does
+not replay the two features. Adding compiler inputs can still involve
+UniFFIGenerator, GeneratorSettings and the package props. New output data
+can require BindingOutput changes. GeneratedBindings and BoltTestLibrary
+remain common test infrastructure.
+
+At `dd6ec47`, a disposable source copy was rebuilt for each experiment.
+The numbers are failed tests per group, with 27 callback and 14 warning
+cases discovered each time. Both groups ran separately in Release.
+
+| Change in the copy | Callbacks | Warnings |
+| --- | ---: | ---: |
+| Bypass the exact-type check in CallbackDispatch | 3 | 0 |
+| Default an unset warning flag to false in MethodBindings | 0 | 1 |
+| Both changes | 3 | 1 |
+| Both changes reverted | 0 | 0 |
+
+The combined failures were the same four tests as in the separate runs.
+This measures the two test groups' sensitivity to these edits. It does
+not guarantee conflict-free merges for arbitrary features.
 
 ### Verification loop
 
