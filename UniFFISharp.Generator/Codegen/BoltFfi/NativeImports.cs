@@ -117,12 +117,7 @@ internal sealed partial class BoltFfiEmitter
                     Import(callback.CreateHandleSymbol, "BoltFFICallbackHandle", "ulong handle");
                     break;
                 case BoltFfiDeclKind.Stream when decl.Stream is { } stream:
-                    Import(stream.SubscribeSymbol, "ulong", "");
-                    Import(stream.PopBatchSymbol, "FfiBuf", "ulong subscription, nuint maxCount");
-                    Import(stream.WaitSymbol, "int", "ulong subscription, int timeoutMs");
-                    Import(stream.PollSymbol, "int", "ulong subscription");
-                    Import(stream.UnsubscribeSymbol, "void", "ulong subscription");
-                    Import(stream.FreeSymbol, "void", "ulong subscription");
+                    EmitStreamImports(stream, (symbol, result, args) => Import(symbol, result, args));
                     break;
             }
         }
