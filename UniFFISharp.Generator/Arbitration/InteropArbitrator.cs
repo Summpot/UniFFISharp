@@ -352,20 +352,9 @@ public static class InteropArbitrator
 
     private static bool IsScalarPrimitive(UniFFIType type) => NumericBinding.IsScalar(type.Kind);
 
-    private static bool IsScalarPrimitive(BoltFfiType type)
-    {
-        return type.Kind switch
-        {
-            BoltFfiTypeKind.Bool or
-            BoltFfiTypeKind.UInt8 or BoltFfiTypeKind.Int8 or
-            BoltFfiTypeKind.UInt16 or BoltFfiTypeKind.Int16 or
-            BoltFfiTypeKind.UInt32 or BoltFfiTypeKind.Int32 or
-            BoltFfiTypeKind.UInt64 or BoltFfiTypeKind.Int64 or
-            BoltFfiTypeKind.Float32 or BoltFfiTypeKind.Float64 => true,
-            BoltFfiTypeKind.Enum when type.IsCStyleEnum => true,
-            _ => false
-        };
-    }
+    private static bool IsScalarPrimitive(BoltFfiType type) =>
+        BoltFfiBuiltin.For(type.Kind) is { IsScalar: true } ||
+        (type.Kind == BoltFfiTypeKind.Enum && type.IsCStyleEnum);
 
     /// <summary>
     /// Checks whether a UniFFI function signature can hypothetically be bound by BoltFFI.
