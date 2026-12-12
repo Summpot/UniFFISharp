@@ -42,7 +42,11 @@ and CodeGenerator changed 24, 17 and 16 times.
 | Done | Bounded binary parsing and symbol registration (`a248b23` through `0aa0430`). Real Rust/LLVM fixtures for seven targets produced identical metadata names on 19 files. Synthetic tests cover byte order, malformed bounds, index variants and padding. |
 | Done | Cache and build invalidation (`9c86ed2`, `75fb966`). A local consumer regenerated after adding, rewriting and removing adjacent archives. Its original stamp was unchanged and a repeated build skipped compilation. |
 | Done | Package integration (`f56590f` through `6c9a210`). 319 tests passed. The packaged benchmark bindings ran on net8.0, net10.0 and win-x64 NativeAOT. The static test originally failed to link the Windows address-wait APIs. |
-| Next | Review the Cargo invocation, BoltFFI binding plans, emitter ownership, tests and final risks. |
+| Done | Build and clean share Cargo manifest, package selection and validation (`4bfb6cf`). The package test uses an echo command to exercise both paths without cleaning the workspace. |
+| Done | BoltFFI type plans, declaration text and per-envelope references (`8e5211e` through `9682d9b`). Before and after results matched on 10,773 local parser cases. 339 tests passed. |
+| Done | UniFFI slice bounds, callable layouts and literal consumption (`9f3cb0a` through `1cb5231`). A three-byte input reproduced two integer overflow failures. Tests truncate four signature fixtures at every byte and check their checksums. |
+| Done | BoltFFI recursive metadata reads (`968dcb2`). A separate process recovered the three valid frames around two 100,000-level frames on 512, 1024 and 4096 KiB stacks. 359 tests passed. |
+| Next | Review BoltFFI wire expressions, generated declarations, callbacks and calls. Compare change paths, review remaining runtime boundaries and repeat the integration checks. |
 
 ### Decisions
 
@@ -75,6 +79,13 @@ the old stamp. Changing content without changing timestamps or length
 can still evade invalidation. NativeDependencies.targets owns native
 dependency traversal and the Windows system library list. A project
 that only forwards dependencies does not opt in to Cargo.
+
+For BoltFFI inputs, `BoltFfiType` decodes payloads and results.
+`BoltFfiTypeReferences` resolves an entire envelope before it is cached.
+Data declarations share field keys, defaults and docs. Callables share the
+protocol symbol reader. Async symbols fall back as a group when the poll
+symbol is missing. Stream entries fall back individually. A type ID is local
+to its declaration kind. The final name determines the wire layout.
 
 ### Verification loop
 
