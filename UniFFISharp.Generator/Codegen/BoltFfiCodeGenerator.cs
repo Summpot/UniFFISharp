@@ -49,7 +49,11 @@ internal sealed partial class BoltFfiEmitter(
     HashSet<string>? uniffiDefinedErrorEnums,
     IReadOnlyList<BoltFfiDecl> decls)
 {
-    private readonly HashSet<string> errorTypeNames = FindErrorTypes(decls);
+    private readonly HashSet<string> returnedErrors = FindReturnedErrors(decls);
+    private readonly HashSet<string> declaredErrors = new(
+        decls.Where(d => d.Kind == BoltFfiDeclKind.Enum && d.Enum is { } en &&
+            (en.IsError || UsesUniFfiError(en, uniffiDefinedErrorEnums))).Select(d => d.DeclName),
+        StringComparer.Ordinal);
 
     internal string Generate(
         BoltFfiPackageInfo package,
@@ -134,27 +138,12 @@ internal sealed partial class BoltFfiEmitter(
             }
             else if (decl.Kind == BoltFfiDeclKind.Enum && decl.Enum != null)
             {
-                string enmPascal = decl.Enum.Name.ToPascalCase();
-                bool isUniffiDefined = uniffiDefinedErrorEnums != null && (
-                    uniffiDefinedErrorEnums.Contains(decl.DeclName) ||
-                    uniffiDefinedErrorEnums.Contains(enmPascal) ||
-                    (!string.IsNullOrEmpty(decl.Enum.Name.SourceSpelling) && uniffiDefinedErrorEnums.Contains(decl.Enum.Name.SourceSpelling!)));
-                bool isError = decl.Enum.IsError || errorTypeNames.Contains(enmPascal) || isUniffiDefined;
-                if (isError)
-                {
-                    if (isUniffiDefined)
-                    {
-                        EmitErrorEnumDecoderExtension(sb, decl.Enum);
-                    }
-                    else
-                    {
-                        EmitErrorEnum(sb, decl.Enum);
-                    }
-                }
+                if (UsesUniFfiError(decl.Enum, uniffiDefinedErrorEnums))
+                    EmitErrorEnumDecoderExtension(sb, decl.Enum);
+                else if (IsException(decl.DeclName))
+                    EmitErrorEnum(sb, decl.Enum);
                 else
-                {
                     EmitEnum(sb, decl.Enum);
-                }
             }
             else if (decl.Kind == BoltFfiDeclKind.Class && decl.Class != null)
             {
@@ -177,7 +166,13 @@ internal sealed partial class BoltFfiEmitter(
         return sb.ToString();
     }
 
-    private static HashSet<string> FindErrorTypes(IReadOnlyList<BoltFfiDecl> declarations)
+    private static bool UsesUniFfiError(BoltFfiEnumDecl en, HashSet<string>? errors) =>
+        errors != null && (errors.Contains(en.Name.ToPascalCase()) ||
+            (!string.IsNullOrEmpty(en.Name.SourceSpelling) && errors.Contains(en.Name.SourceSpelling!)));
+
+    private bool IsException(string name) => returnedErrors.Contains(name) || declaredErrors.Contains(name);
+
+    private static HashSet<string> FindReturnedErrors(IReadOnlyList<BoltFfiDecl> declarations)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Add(BoltFfiFunctionDecl function)
