@@ -218,19 +218,21 @@ internal sealed partial class BoltFfiEmitter
                 string writer = p.Local + "_writer";
                 sb.AppendLine($"            Span<byte> {writer}_stack = stackalloc byte[256];");
                 sb.AppendLine($"            var {writer} = new ValueWireWriter({writer}_stack);");
-                sb.AppendLine($"            {owner.WireWriteStatement(p.Type, p.Name, writer, isValueWriter: true)};");
             }
             if (slices.Length > 0)
             {
                 sb.AppendLine("            try");
                 sb.AppendLine("            {");
                 foreach (var p in slices)
+                    sb.AppendLine($"                {owner.WireWriteStatement(p.Type, p.Name, p.Local + "_writer", isValueWriter: true)};");
+                foreach (var p in slices)
                     sb.AppendLine($"                fixed (byte* {p.Local}_ptr = {p.Local}_writer.RawBufferSpan)");
                 sb.AppendLine("                {");
             }
             string prefix = managedType == "void" ? "" : "return ";
             string suffix = method.ReturnType.Kind == BoltFfiTypeKind.Bool ? " != 0" : "";
-            sb.AppendLine($"            {prefix}vtable.{Slot}({string.Join(", ", args)}){suffix};");
+            string indent = slices.Length > 0 ? "                    " : "            ";
+            sb.AppendLine($"{indent}{prefix}vtable.{Slot}({string.Join(", ", args)}){suffix};");
             if (slices.Length > 0)
             {
                 sb.AppendLine("                }");
