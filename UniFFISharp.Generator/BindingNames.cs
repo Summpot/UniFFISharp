@@ -35,6 +35,9 @@ internal static class BindingNames
     internal static string WithAsyncSuffix(string name, bool isAsync = true) =>
         isAsync && !name.EndsWith("Async") ? name + "Async" : name;
 
+    internal static string UniFfiMethod(string name, bool isAsync) =>
+        WithAsyncSuffix(ToPascalCase(name), isAsync);
+
     // UniFFI configuration historically checks the PascalCase and native
     // spellings first. A declaration written with the generated Async suffix
     // must also apply when the planner visits its unsuffixed alias.

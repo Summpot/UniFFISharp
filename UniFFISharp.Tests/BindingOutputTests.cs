@@ -78,6 +78,52 @@ public class BindingOutputTests
         Assert.Equal(2, component.Objects.Count);
     }
 
+    [Theory]
+    [InlineData("Auto")]
+    [InlineData("PreferBoltFFI")]
+    [InlineData("PreferUniFFI")]
+    public void AMethodAndAnUnrelatedRecordCanShareAName(string preference)
+    {
+        component.Records.Add(new RecordMetadata { Name = "CreatePoint" });
+        Emit(preference);
+        var assembly = GeneratedBindings.Compile(Uni, Bolt);
+        var record = assembly.GetType("Geometry.Core.CreatePoint", true);
+        var method = assembly.GetType("Geometry.Core.GeometryCoreMethods", true)!.GetMethod("CreatePoint");
+        Assert.NotNull(record);
+        Assert.NotNull(method);
+        Assert.Equal(assembly.GetType("Geometry.Core.Point", true), method!.ReturnType);
+    }
+
+    [Fact]
+    public void ErrorKeepsReportingCrossEngineSymbolMatchesEvenAcrossKinds()
+    {
+        component.Records.Add(new RecordMetadata { Name = "CreatePoint" });
+        Emit("Error");
+        Assert.Collection(diagnostics,
+            d => Assert.Contains("'Point'", d.GetMessage()),
+            d => Assert.Contains("'CreatePoint'", d.GetMessage()));
+        Assert.All(diagnostics, d => Assert.Equal("UFFI0020", d.Id));
+    }
+
+    [Fact]
+    public void PreferUniRetainsTheOnlyExistingExportWhenBothEnginesAndARecordShareAName()
+    {
+        component.Records.Add(new RecordMetadata { Name = "CreatePoint" });
+        component.Functions.Add(new FnMetadata
+        {
+            Name = "create_point",
+            Inputs =
+            {
+                new() { Name = "x", Type = UniFFIType.Primitive(TypeKind.Float64) },
+                new() { Name = "y", Type = UniFFIType.Primitive(TypeKind.Float64) }
+            }
+        });
+        Emit("PreferUniFFI");
+        var assembly = GeneratedBindings.Compile(Uni, Bolt);
+        var method = assembly.GetType("Geometry.Core.GeometryCoreMethods", true)!.GetMethod("CreatePoint");
+        Assert.Equal(typeof(void), method!.ReturnType);
+    }
+
     [Fact]
     public void PreferUniDropsOnlyCollidingBoltTypes()
     {

@@ -201,7 +201,7 @@ public static partial class CodeGenerator
             {
                 var call = new ManagedCall(crateNorm, namespaceResolver, m.Inputs, m.IsAsync);
                 call.AppendDocs(cb, m.Docstring);
-                string methodName = ManagedCall.MethodName(m.Name, m.IsAsync);
+                string methodName = BindingNames.UniFfiMethod(m.Name, m.IsAsync);
                 string entryPoint = symbols.Method(obj.Name, m.Name);
                 bool isPartial = options.MethodConfigs is { } configs &&
                     (configs.TryGetValue($"{objName}.{methodName}", out var config) ||
@@ -249,7 +249,7 @@ public static partial class CodeGenerator
             }
 
             if (stream is { } descriptor)
-                EmitAsyncEnumerator(cb, itemType!, ManagedCall.MethodName(descriptor.Method.Name, isAsync: true));
+                EmitAsyncEnumerator(cb, itemType!, BindingNames.UniFfiMethod(descriptor.Method.Name, isAsync: true));
 
             // Finalizer & IDisposable
             cb.AppendLine($"~{objName}() => Destroy();");

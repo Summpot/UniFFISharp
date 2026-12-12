@@ -12,6 +12,9 @@ internal sealed class TypeBindings(GeneratorSettings settings, Action<string, st
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
+    private static bool IsType(BoltFfiDecl decl) => decl.Kind is
+        BoltFfiDeclKind.Record or BoltFfiDeclKind.Enum or BoltFfiDeclKind.Class or BoltFfiDeclKind.Callback;
+
     private static HashSet<string> DeclaredNames(IEnumerable<BoltFfiDecl> declarations) =>
         new(declarations.Select(d => d.DeclName).Where(name => !string.IsNullOrEmpty(name)), Names);
 
@@ -35,8 +38,20 @@ internal sealed class TypeBindings(GeneratorSettings settings, Action<string, st
         {
             var owned = new HashSet<string>(CrateMap.TypeNames(component, includeErrors: false), Names);
             if (owned.Count != 0)
-                declarations = declarations.Where(d => !owned.Contains(d.DeclName)).ToList();
+                declarations = declarations.Where(Keep).ToList();
             return (declarations, null);
+
+            bool Keep(BoltFfiDecl decl)
+            {
+                string name = decl.DeclName;
+                if (!owned.Contains(name)) return true;
+                if (IsType(decl)) return false;
+
+                // Members live on the methods class. Restore an unrelated member
+                // without reintroducing a previously suppressed duplicate export.
+                string member = BindingNames.WithAsyncSuffix(name, decl.Function?.IsAsync == true);
+                return !component.Functions.Any(f => Names.Equals(BindingNames.UniFfiMethod(f.Name, f.IsAsync), member));
+            }
         }
 
         // UniFFI owns one-based flat enums and the exception hierarchy. Keep BoltFFI
@@ -44,7 +59,7 @@ internal sealed class TypeBindings(GeneratorSettings settings, Action<string, st
         var flat = new HashSet<string>(component.Enums.Where(e => e.IsFlat).Select(e => e.Name), Names);
         if (flat.Count != 0)
             declarations = declarations.Where(d => d.Kind != BoltFfiDeclKind.Enum || !flat.Contains(d.DeclName)).ToList();
-        var suppress = DeclaredNames(declarations);
+        var suppress = DeclaredNames(declarations.Where(IsType));
         suppress.ExceptWith(errorEnums);
         return (declarations, suppress);
     }

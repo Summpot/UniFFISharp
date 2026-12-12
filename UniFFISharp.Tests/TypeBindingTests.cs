@@ -2,12 +2,72 @@ using System.Collections.Generic;
 using System.Linq;
 using UniFFISharp.Generator;
 using UniFFISharp.Generator.Metadata;
+using UniFFISharp.Generator.Metadata.BoltFfi;
 using Xunit;
 
 namespace UniFFISharp.Tests;
 
 public class TypeBindingTests
 {
+    private static GeneratorSettings Settings(string preference) =>
+        new(new BoltTestLibrary.OptionsProvider(new Dictionary<string, string>
+        {
+            ["build_property.UniFFIEnginePrefer"] = preference
+        }).GlobalOptions);
+
+    [Theory]
+    [InlineData("Auto")]
+    [InlineData("PreferUniFFI")]
+    public void ConstantsAndStreamsAreMembersWhileCallbacksAreTypes(string preference)
+    {
+        var component = new ComponentInterface
+        {
+            Records = { new() { Name = "Version" }, new() { Name = "Events" } },
+            CallbackInterfaces = { new() { Name = "Observer" } }
+        };
+        var version = new BoltFfiDecl
+        {
+            Kind = BoltFfiDeclKind.Constant, Constant = new() { Name = { Parts = { "version" } } }
+        };
+        var events = new BoltFfiDecl
+        {
+            Kind = BoltFfiDeclKind.Stream, Stream = new() { Name = { Parts = { "events" } } }
+        };
+        var callback = new BoltFfiDecl
+        {
+            Kind = BoltFfiDeclKind.Callback, Callback = new() { Name = { Parts = { "observer" } } }
+        };
+        var types = new TypeBindings(Settings(preference), (_, _) => Assert.Fail("Unexpected collision"));
+        var (bolt, suppress) = types.ForSharedNamespace("demo", "Demo", component, [version, events, callback], []);
+        if (preference == "Auto")
+        {
+            Assert.Equal([version, events, callback], bolt);
+            Assert.Equal("Observer", Assert.Single(suppress!));
+        }
+        else
+        {
+            Assert.Equal([version, events], bolt);
+            Assert.Null(suppress);
+        }
+    }
+
+    [Theory]
+    [InlineData("render", true, false)]
+    [InlineData("render", false, true)]
+    [InlineData("render_async", true, false)]
+    public void PreferUniComparesExistingMethodsByTheirEmittedName(string name, bool async, bool keepBolt)
+    {
+        var component = new ComponentInterface
+        {
+            Records = { new() { Name = "RenderAsync" } },
+            Functions = { new() { Name = name, IsAsync = async } }
+        };
+        var declarations = GeometryFixture.Bolt().Bindings.Native!.Decls;
+        var types = new TypeBindings(Settings("PreferUniFFI"), (_, _) => Assert.Fail("Unexpected collision"));
+        var (bolt, _) = types.ForSharedNamespace("geometry_core", "Geo", component, declarations, []);
+        Assert.Equal(keepBolt, bolt.Contains(declarations.Single(d => d.DeclName == "RenderAsync")));
+    }
+
     [Theory]
     [InlineData("Auto", true, true)]
     [InlineData("PreferBoltFFI", true, true)]
@@ -15,10 +75,6 @@ public class TypeBindingTests
     [InlineData("Error", true, false)]
     public void ReplanningRetainsOrderAndNeverEditsTheCachedList(string preference, bool keepPoint, bool paired)
     {
-        var settings = new GeneratorSettings(new BoltTestLibrary.OptionsProvider(new Dictionary<string, string>
-        {
-            ["build_property.UniFFIEnginePrefer"] = preference
-        }).GlobalOptions);
         var component = new ComponentInterface
         {
             Records = { new RecordMetadata { Name = "point" } },
@@ -27,7 +83,7 @@ public class TypeBindingTests
         var declarations = GeometryFixture.Bolt().Bindings.Native!.Decls;
         var original = declarations.ToArray();
         var collisions = new List<string>();
-        var types = new TypeBindings(settings, (name, ns) => collisions.Add($"{ns}.{name}"));
+        var types = new TypeBindings(Settings(preference), (name, ns) => collisions.Add($"{ns}.{name}"));
         for (int run = 0; run < 2; run++)
         {
             var (bolt, suppress) = types.ForSharedNamespace("geometry_core", "Geo", component, declarations, []);
