@@ -37,7 +37,9 @@ and CodeGenerator changed 24, 17 and 16 times.
 | Done | Per-call BoltFFI state, managed signatures and native imports (`1064029` through `3dbf92b`). Reentry and a complex constructor exposed incorrect output on the base revision. Compilation and reflection check managed and native signatures. |
 | Done | Shared names and signature eligibility (`db534c0`, `7713d33`). Prediction does not require an export. Actual BoltFFI binding requires a symbol and return plan. |
 | Done | Incremental inputs, method ownership, crate routing and output (`3ffba18` through `2d5e891`). 214 tests passed. A local Roslyn probe compared 160 sources and 64 diagnostic logs byte for byte across 64 settings. The matrix checks generation, with separate compilation tests for representative outputs. |
-| Next | Isolate ABI, converter, runtime encoding and lifetime rules. Review file and archive handling, build integration and package consumers. |
+| Done | UniFFI imports, futures, signatures, numeric bindings and converters (`d33b1f9` through `716fa4e`). A compiled fixture exposed four swapped-field decoders. The constructor order and wire order are now tested separately. |
+| Done | BoltFFI encoding, payload bounds and future lifetime (`85f30fc` through `77e95bb`). 276 tests passed. Two cancellation-count tests failed before the fix. Concurrent handle and lifetime tests also passed five repeated runs. |
+| Next | Review file selection, archive bounds, BoltFFI metadata and remaining emitter responsibilities. Verify build integration and package consumers. |
 
 ### Decisions
 
@@ -48,6 +50,14 @@ per invocation. `CrateMap` scopes names to a library. `MethodBindings` matches
 declarations and passes preferences to `InteropArbitrator`. Emitters never
 change cached metadata. Generated hints, source encoding, SHA-256, diagnostic
 IDs and public entry points remain stable.
+
+ConstructorFields preserves declaration order for decoding even when required
+C# constructor parameters precede optional ones. NumericBinding owns integer
+and float widths. WireEncoding writes the same bytes to the BoltFFI heap and
+span writers. Each writer retains its storage and growth policy. The two
+native async ABIs have independent callback signatures and handle maps.
+FutureContinuation owns the poll gate, token registration and pool eligibility.
+UniFFI keeps cancellation registered during completion. BoltFFI unregisters first.
 
 Keep distinct wire formats, buffer ownership and native future protocols.
 Changing the behavior of `PreferUniFFI` for shared free methods or adding a
