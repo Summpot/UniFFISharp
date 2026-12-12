@@ -78,11 +78,19 @@ and CodeGenerator changed 24, 17 and 16 times.
 | Done | Returned buffers and bulk reads (`d3b8d61` through `83026fa`). Injected status, cancellation and truncated input failures. Wire probes matched the base on .NET 8 and 10. |
 | Done | Package API checks and quickstart (`d9084ed` through `069ac94`). SDKs 10 and 11 passed. Renaming a parameter on either side failed the strict check. Built the README consumer against UniFFI 0.32.2 and the local package in Debug and Release. |
 | Done | Names and declaration ownership (`c0450b3` through `d451ab9`). Three Rust consumers exposed missing types and duplicate declarations in the original package. The new package passed 25 rounds each across crates, engine namespaces and snake_case metadata. All 652 tests passed. |
-| Next | Check stream subscriptions against native plans. Verify module boundaries and repeat package integration. |
+| Done | BoltFFI subscriptions (`eda4708` through `92497c1`). A C# consumer of a Rust library using BoltFFI 0.31.0 ran 25 rounds across five instance streams, including direct and encoded batches, early exit and disposal. Eighteen legacy metadata shapes generated identical stream code. |
+| Done | Dependency boundaries (`e0291ca`). In a temporary copy, adding cross-reader edges and a Codegen reference to Arbitration broke exactly the three affected isolation tests. The entire project still compiled. Removing the edges restored all four checks. |
+| Done | Analyzer loading and packaging (`74f2a34` through `c3e7380`). The legacy host read a real PE using only embedded dependencies. A .NET 10 host read the same crate and reclaimed both contexts for all seven combinations of lower-version parser stubs. Cold and repeated packs produced the same four analyzer files. |
+| Next | Check preference declarations and run the final integration suite. |
 
 ### Decisions
 
-The Roslyn entry point owns registration and the analyzer dependency loader.
+The Roslyn entry point registers the pipeline. `AnalyzerDependencies.props`
+lists the parser packages, resources and build outputs. `AnalyzerDependencies`
+uses those embedded names. A .NET Framework host resolves exact simple names.
+On a modern host, a lower version in the analyzer context triggers a local
+fallback for the entire parser group. Existing compatible names remain
+host-owned. Unloading detaches the handler and releases the fallback.
 `LibraryInputs` owns library invalidation. `GeneratorSettings` and
 `UserDeclarations` normalize independent inputs. `BindingOutput` deduplicates
 per invocation. `CrateMap` scopes names to a library. `TypeBindings` filters
@@ -160,6 +168,12 @@ unsubmitted transfers in reverse order. A successful native entry commits
 the transfer even if lifting the result fails. An external class still
 supplies `GetHandle` and manages its lifetime independently.
 
+A stream follows the class that owns its subscription. Keep the receiver
+alive through subscription and give the enumerator its own cleanup.
+A direct batch uses an element count and caller-provided storage. An
+encoded batch returns owned bytes, including an empty probe. The older
+untagged shape keeps its separate native signatures.
+
 NativeParameter also owns vector length units. Primitive vectors carry
 element counts. Record vectors carry bytes. FfiBuf carries bytes in either
 case. WireReader enforces any positive capacity and preserves pointer-only
@@ -211,6 +225,21 @@ class names and xUnit collection boundaries. New cases can live alongside
 the behavior they exercise. GeneratedBindings shares immutable references
 and creates a new compilation per test. BoltTestLibrary owns the temporary
 file, stamp and driver for a single test.
+
+### Compatibility decisions still open
+
+* A real BoltFFI 0.31.0 record with `meta.default` keeps its positional
+  constructor and direct layout on both revisions. Two eight-byte records
+  passed 25 Rust round-trips each. In a separate synthetic legacy model,
+  moving an optional field before a required one reordered the in-memory
+  fields. One shape grew from the expected eight bytes to twelve on both
+  revisions. No native call used this synthetic layout. Decide how to
+  version the constructor and memory layout together before changing it.
+* With the analyzer and runtime together, applying either engine marker
+  triggers CS0436 on both revisions. A local package consumer failed with
+  warnings as errors. Reflection in the regular build located both markers
+  in the consumer. Using only the public runtime versions would change the
+  declaring assembly. No diagnostics have been disabled.
 
 ### Two independent changes
 
@@ -267,7 +296,9 @@ dotnet msbuild eng/VerifyApi.proj -p:BaselinePackage=path/to/before.nupkg -p:Cur
 Run `pwsh ./eng/VerifyPackage.ps1` to build the Rust fixture and test the
 local package through an app, an unconfigured bridge and a bindings project.
 The default run checks nested tagged unions and scalar calls on .NET 8 and
-10. Add `-NativeUnions` with the .NET 11 SDK to exercise C# 15 unions against
-the same Rust exports. Add `-NativeAot` with the host toolchain and .NET 10 native packs available
+10. It compares packaged parser files with the embedded copies by SHA-256.
+Add `-NativeUnions` with the .NET 11 SDK to exercise C# 15 unions against
+the same Rust exports.
+Add `-NativeAot` with the host toolchain and .NET 10 native packs available
 in the local NuGet cache. The static check links and runs under `obj/`.
 Neither path uploads the package.
