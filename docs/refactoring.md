@@ -74,7 +74,11 @@ and CodeGenerator changed 24, 17 and 16 times.
 | Done | BoltFFI vector lengths (`a58697a`). The old callback received zero of three integers. A compiled length expression produced 8 for 4,294,967,304 bytes. Both directions now use the native units. A temporary Rust fixture passed 25 rounds including records, empty lists, direct and mixed callbacks. |
 | Done | Buffer bounds and library resolution (`7d337f3`, `76eca61`). A capacity of three previously permitted a seven-byte view. In a controlled copy, a second registrar returned before installation on net8.0 and net10.0. It now waits. The host resolver remains in control. |
 | Done | BoltFFI callback proxy (`014b25e`). Three tests exposed early release during invocation, cloning and concurrent disposal. Added a nested call case. All 581 tests passed. Five repeated runs of 62 lifetime and concurrency tests passed. |
-| Next | Review native class lifetimes and remaining boundaries. Recheck packaged integration and document untested decisions. |
+| Done | Class and proxy lifetimes (`c93fa43` through `1002284`). Tested competing calls, disposal, aliasing, entry failure and transfer. A temporary Rust library counted exactly 250 drops over 25 rounds. |
+| Done | Returned buffers and bulk reads (`d3b8d61` through `83026fa`). Injected status, cancellation and truncated input failures. Wire probes matched the base on .NET 8 and 10. |
+| Done | Package API checks and quickstart (`d9084ed` through `069ac94`). SDKs 10 and 11 passed. Renaming a parameter on either side failed the strict check. Built the README consumer against UniFFI 0.32.2 and the local package in Debug and Release. |
+| Done | Names and declaration ownership (`c0450b3` through `d451ab9`). Three Rust consumers exposed missing types and duplicate declarations in the original package. The new package passed 25 rounds each across crates, engine namespaces and snake_case metadata. All 652 tests passed. |
+| Next | Check stream subscriptions against native plans. Verify module boundaries and repeat package integration. |
 
 ### Decisions
 
@@ -86,6 +90,14 @@ coexisting declarations without editing its inputs. `MethodBindings` matches
 declarations and passes preferences to `InteropArbitrator`. Emitters never
 change cached metadata. Generated hints, source encoding, SHA-256, diagnostic
 IDs and public entry points remain stable.
+
+Pair the engines by configuration. Resolve references using the namespace
+each engine actually emits. A top-level type and a member of the methods
+class can coexist. Keep the broad `Error` diagnostics and the existing
+selection when both engines and a type shared the same name. Extra type
+matches use the exact C# namespace and spelling. An enum shared only by
+its managed spelling can retain explicit BoltFFI discriminants in `Auto`.
+The UniFFI converter always maps variants to its own one-based tags.
 
 ConstructorFields preserves declaration order for decoding even when required
 C# constructor parameters precede optional ones. Use named read arguments
@@ -140,6 +152,13 @@ success conversion across sync and async forms. A callback bridge frees
 a vtable only before publication and removes its managed root when native
 creation fails. Rust owns successful registrations. Cleanup after transfer
 must follow that protocol.
+
+HandleLifetime shares the closing bit and borrow count for proxy and class
+receivers. Within one generated binding, class arguments are borrowed
+unless the handle plan explicitly transfers a class by value. Roll back
+unsubmitted transfers in reverse order. A successful native entry commits
+the transfer even if lifting the result fails. An external class still
+supplies `GetHandle` and manages its lifetime independently.
 
 NativeParameter also owns vector length units. Primitive vectors carry
 element counts. Record vectors carry bytes. FfiBuf carries bytes in either
