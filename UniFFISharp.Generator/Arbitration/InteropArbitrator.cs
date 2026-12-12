@@ -115,8 +115,8 @@ public static class InteropArbitrator
         // which adds overhead on the success path (UniFFI 2.801 ns vs BoltFFI 5.350 ns).
         // Failure is cheaper with BoltFFI (922.154 ns vs 1122.956 ns), but signatures do not reveal failure rates.
         // This also applies to C-style enums which are returned as register integers.
-        bool isFallible = (uniffiFn?.Throws != null) || (boltFn?.HasError == true);
-        if (isFallible && IsPureScalarSignature(uniffiFn, boltFn))
+        var signature = new SignatureShape(uniffiFn, boltFn);
+        if (signature.IsFallible && signature.IsPureScalar)
         {
             return (InteropEngine.UniFFI, "register RAX scalar return avoids wire buffer allocations on success (~47% lower latency)");
         }
@@ -126,7 +126,7 @@ public static class InteropArbitrator
         // (StringReturn: UniFFI 68.975 ns vs BoltFFI 91.196 ns; StringRoundtrip: 60.722 ns vs 82.930 ns).
         // However, if there are multiple string inputs (like concat) or string queries, BoltFFI's
         // stackalloc wire encoder favors BoltFFI (StringPass16B: 5.891 ns vs 28.784 ns, both 0B allocated).
-        if (IsSingleStringReturnSignature(uniffiFn, boltFn))
+        if (signature.IsSingleStringReturn)
         {
             return (InteropEngine.UniFFI, "direct RustBuffer lift avoids wire envelope overhead (~25% lower latency)");
         }
@@ -143,7 +143,7 @@ public static class InteropArbitrator
         // BoltFFI direct Point3D roundtrip: 0.960 ns vs UniFFI 123.094 ns, both 0B allocated.
         // Complex record inputs are effectively tied (PassComplexEntities50: 16.48 us vs 16.46 us);
         // retain BoltFFI for encoding rather than extending the return-decoding heuristic to inputs.
-        if (HasTopLevelType(uniffiFn, boltFn, TypeKind.Record, BoltFfiTypeKind.Record))
+        if (signature.HasRecord)
         {
             return (InteropEngine.BoltFFI, "zero-copy C-ABI avoids record serialization (up to 99% lower latency)");
         }
@@ -152,7 +152,7 @@ public static class InteropArbitrator
         // BoltFFI direct handle table calls achieve ~4.2 ns vs optimized UniFFI ~18 ns
         // (optimized from unoptimized ~48.88 ns by eliminating redundant CloneRustArcPtr P/Invoke & CAS spin).
         // BoltFFI also allocates less memory on lifecycle creation (24 B vs 40 B).
-        if (HasTopLevelType(uniffiFn, boltFn, TypeKind.Interface, BoltFfiTypeKind.Class))
+        if (signature.HasObject)
         {
             return (InteropEngine.BoltFFI, "direct handle table calls avoid CAS spin and Arc clone overhead");
         }
@@ -160,7 +160,7 @@ public static class InteropArbitrator
         // 5. Byte arrays / Slices / Large Buffers (Vec<u8>, byte[]):
         // BoltFFI wins for inputs and managed byte[] returns (BytesPass64B: 30.413 ns vs 80.331 ns;
         // BytesReturn4KB: 241.134 ns vs 1692.989 ns; LargeBuffer1MB: 270.856 us vs 1568.729 us).
-        if (HasTopLevelType(uniffiFn, boltFn, TypeKind.Bytes, BoltFfiTypeKind.Bytes))
+        if (signature.HasBytes)
         {
             return (InteropEngine.BoltFFI, "zero-copy slice passing avoids buffer allocation (~70% lower latency)");
         }
@@ -168,7 +168,7 @@ public static class InteropArbitrator
         // 6. Collections & Tagged Unions (Vec<T>, List<T>, Map, Set, ADT Enums):
         // BoltFFI wins for tagged-union input (AST evaluation: 221.36 ns vs 289.92 ns).
         // Other collection shapes retain BoltFFI unless the complex-record return rule above applies.
-        if (HasCollectionOrDataEnumSignature(uniffiFn, boltFn))
+        if (signature.HasCollectionOrDataEnum)
         {
             return (InteropEngine.BoltFFI, "wire AST / collection encoding");
         }
@@ -176,74 +176,20 @@ public static class InteropArbitrator
         // 7. String inputs (infallible or multi-string):
         // BoltFFI single-pass stackalloc UTF-8 encoding is 2x to 5x faster with 0B allocations
         // (StringPass16B: 5.891 ns vs 28.784 ns; StringPass1KB: 18.644 ns vs 53.149 ns).
-        if (HasStringInputSignature(uniffiFn, boltFn))
+        if (signature.HasStringInput)
         {
             return (InteropEngine.BoltFFI, "single-pass stackalloc UTF-8 encoding avoids allocation (2x-5x faster)");
         }
 
         // 8. Infallible pure scalars:
         // Direct C-ABI call avoids the status channel (AddInt64: 0.743 ns vs UniFFI 2.756 ns).
-        if (!isFallible && IsPureScalarSignature(uniffiFn, boltFn))
+        if (!signature.IsFallible && signature.IsPureScalar)
         {
             return (InteropEngine.BoltFFI, "direct P/Invoke avoids status channel (~73% lower latency)");
         }
 
         // 9. Other signature shapes use BoltFFI.
         return (InteropEngine.BoltFFI, "direct wire ABI");
-    }
-
-    private static bool IsPureScalarSignature(FnMetadata? uniffiFn, BoltFfiFunctionDecl? boltFn)
-    {
-        if (uniffiFn != null)
-        {
-            bool inputsScalar = uniffiFn.Inputs.All(p => IsScalarType(p.Type, GetBoltParamType(boltFn, p.Name)));
-            bool returnScalar = uniffiFn.ReturnType == null || IsScalarType(uniffiFn.ReturnType, boltFn?.ReturnType);
-            return inputsScalar && returnScalar;
-        }
-        if (boltFn != null)
-        {
-            bool inputsScalar = boltFn.Parameters.All(p => IsScalarPrimitive(p.Type));
-            bool returnScalar = boltFn.ReturnType.Kind == BoltFfiTypeKind.Void || IsScalarPrimitive(boltFn.ReturnType);
-            return inputsScalar && returnScalar;
-        }
-        return false;
-    }
-
-    private static bool IsSingleStringReturnSignature(FnMetadata? uniffiFn, BoltFfiFunctionDecl? boltFn)
-    {
-        bool returnsStringOrOptionalString = false;
-        if (uniffiFn?.ReturnType != null)
-        {
-            returnsStringOrOptionalString = uniffiFn.ReturnType.Kind == TypeKind.String ||
-                (uniffiFn.ReturnType.Kind == TypeKind.Option && uniffiFn.ReturnType.InnerType?.Kind == TypeKind.String);
-        }
-        else if (boltFn != null)
-        {
-            returnsStringOrOptionalString = boltFn.ReturnType.Kind == BoltFfiTypeKind.String ||
-                (boltFn.ReturnType.Kind == BoltFfiTypeKind.Option && boltFn.ReturnType.InnerType?.Kind == BoltFfiTypeKind.String);
-        }
-
-        if (!returnsStringOrOptionalString) return false;
-
-        int stringInputsCount = 0;
-        bool otherInputsScalar = true;
-
-        if (uniffiFn != null)
-        {
-            stringInputsCount = uniffiFn.Inputs.Count(p => p.Type.Kind == TypeKind.String);
-            otherInputsScalar = uniffiFn.Inputs
-                .Where(p => p.Type.Kind != TypeKind.String)
-                .All(p => IsScalarType(p.Type, GetBoltParamType(boltFn, p.Name)));
-        }
-        else if (boltFn != null)
-        {
-            stringInputsCount = boltFn.Parameters.Count(p => p.Type.Kind == BoltFfiTypeKind.String);
-            otherInputsScalar = boltFn.Parameters
-                .Where(p => p.Type.Kind != BoltFfiTypeKind.String)
-                .All(p => IsScalarPrimitive(p.Type));
-        }
-
-        return stringInputsCount <= 1 && otherInputsScalar;
     }
 
     private static bool ContainsEncodedRecordReturn(FnMetadata? uniffiFn, BoltFfiFunctionDecl? boltFn, ComponentInterface? ci = null)
@@ -261,7 +207,7 @@ public static class InteropArbitrator
                     var rec = ci.Records.FirstOrDefault(r => string.Equals(r.Name, uniffiFn.ReturnType.Name, StringComparison.OrdinalIgnoreCase));
                     if (rec != null)
                     {
-                        bool isDirect = rec.Fields.Count > 0 && rec.Fields.All(f => IsScalarPrimitive(f.Type));
+                        bool isDirect = rec.Fields.Count > 0 && rec.Fields.All(f => NumericBinding.IsScalar(f.Type.Kind));
                         return !isDirect;
                     }
                 }
@@ -284,41 +230,6 @@ public static class InteropArbitrator
         };
     }
 
-    private static bool HasTopLevelType(
-        FnMetadata? uniffiFn, BoltFfiFunctionDecl? boltFn, TypeKind uniffiKind, BoltFfiTypeKind boltKind) =>
-        (uniffiFn != null && (uniffiFn.Inputs.Any(p => p.Type.Kind == uniffiKind) || uniffiFn.ReturnType?.Kind == uniffiKind)) ||
-        (boltFn != null && (boltFn.Parameters.Any(p => p.Type.Kind == boltKind) || boltFn.ReturnType.Kind == boltKind));
-
-    private static bool HasCollectionOrDataEnumSignature(FnMetadata? uniffiFn, BoltFfiFunctionDecl? boltFn)
-    {
-        if (uniffiFn != null)
-        {
-            bool inputs = uniffiFn.Inputs.Any(p => p.Type.Kind is TypeKind.Sequence or TypeKind.Map or TypeKind.Set ||
-                (p.Type.Kind == TypeKind.Enum && !IsScalarType(p.Type, GetBoltParamType(boltFn, p.Name))));
-            bool ret = uniffiFn.ReturnType != null && (uniffiFn.ReturnType.Kind is TypeKind.Sequence or TypeKind.Map or TypeKind.Set ||
-                (uniffiFn.ReturnType.Kind == TypeKind.Enum && !IsScalarType(uniffiFn.ReturnType, boltFn?.ReturnType)));
-            if (inputs || ret) return true;
-        }
-        if (boltFn != null)
-        {
-            bool inputs = boltFn.Parameters.Any(p => p.Type.Kind is BoltFfiTypeKind.Sequence or BoltFfiTypeKind.Map or BoltFfiTypeKind.Set ||
-                (p.Type.Kind == BoltFfiTypeKind.Enum && !p.Type.IsCStyleEnum));
-            bool ret = boltFn.ReturnType.Kind is BoltFfiTypeKind.Sequence or BoltFfiTypeKind.Map or BoltFfiTypeKind.Set ||
-                (boltFn.ReturnType.Kind == BoltFfiTypeKind.Enum && !boltFn.ReturnType.IsCStyleEnum);
-            if (inputs || ret) return true;
-        }
-        return false;
-    }
-
-    private static bool HasStringInputSignature(FnMetadata? uniffiFn, BoltFfiFunctionDecl? boltFn)
-    {
-        if (uniffiFn != null && uniffiFn.Inputs.Any(p => p.Type.Kind == TypeKind.String))
-            return true;
-        if (boltFn != null && boltFn.Parameters.Any(p => p.Type.Kind == BoltFfiTypeKind.String))
-            return true;
-        return false;
-    }
-
     private static bool ContainsEncodedRecord(BoltFfiType type)
     {
         return type.Kind switch
@@ -333,29 +244,6 @@ public static class InteropArbitrator
         };
     }
 
-    private static bool IsScalarType(UniFFIType uniffiType, BoltFfiType? boltType = null)
-    {
-        if (IsScalarPrimitive(uniffiType)) return true;
-        if (boltType != null && boltType.Kind == BoltFfiTypeKind.Enum && boltType.IsCStyleEnum) return true;
-        return false;
-    }
-
-    private static BoltFfiType? GetBoltParamType(BoltFfiFunctionDecl? boltFn, string paramName)
-    {
-        if (boltFn == null) return null;
-        var match = boltFn.Parameters.FirstOrDefault(p =>
-            string.Equals(p.Name, paramName, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(p.Name.Replace("_", ""), paramName.Replace("_", ""), StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(BindingNames.ToPascalCase(p.Name), BindingNames.ToPascalCase(paramName), StringComparison.OrdinalIgnoreCase));
-        return match?.Type;
-    }
-
-    private static bool IsScalarPrimitive(UniFFIType type) => NumericBinding.IsScalar(type.Kind);
-
-    private static bool IsScalarPrimitive(BoltFfiType type) =>
-        BoltFfiBuiltin.For(type.Kind) is { IsScalar: true } ||
-        (type.Kind == BoltFfiTypeKind.Enum && type.IsCStyleEnum);
-
     /// <summary>
     /// Checks whether a UniFFI function signature can hypothetically be bound by BoltFFI.
     /// </summary>
@@ -369,7 +257,7 @@ public static class InteropArbitrator
     private static bool IsTypeSupportedByBoltFfi(UniFFIType? type, bool allowVoid = false)
     {
         if (type == null) return allowVoid;
-        if (IsScalarPrimitive(type)) return true;
+        if (NumericBinding.IsScalar(type.Kind)) return true;
         return type.Kind switch
         {
             TypeKind.String or TypeKind.Bytes or
