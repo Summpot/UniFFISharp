@@ -54,7 +54,7 @@ internal sealed partial class BoltFfiEmitter
             {
                 result = result == "void" ? "Task" : $"Task<{result}>";
                 if (parameters.Length > 0) parameters += ", ";
-                parameters += "CancellationToken cancellationToken = default";
+                parameters += $"CancellationToken {Names.Cancellation} = default";
             }
             return $"{result} {name}({parameters})";
         }
@@ -65,7 +65,7 @@ internal sealed partial class BoltFfiEmitter
             for (int i = 0; i < function.Parameters.Count; i++)
                 AppendParamComment(sb, Names[i], function.Parameters[i].DocComment, "        ");
             if (hasCancellation)
-                AppendParamComment(sb, "cancellationToken", "A token to monitor for cancellation requests.", "        ");
+                AppendParamComment(sb, Names.Cancellation, "A token to monitor for cancellation requests.", "        ");
         }
     }
 
@@ -73,7 +73,6 @@ internal sealed partial class BoltFfiEmitter
     private static string ToPascal(BoltFfiCanonicalName name) => name.ToPascalCase();
 
     private static string ToCamel(string name) => TypeHelper.ToCamelCase(name);
-    private static string ToCamel(BoltFfiCanonicalName name) => name.ToCamelCase();
 
     private static void AppendDocComment(StringBuilder sb, string? docComment, string indent) =>
         AppendDocumentation(sb, docComment, indent, null);

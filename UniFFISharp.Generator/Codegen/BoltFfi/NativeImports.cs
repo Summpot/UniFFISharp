@@ -65,7 +65,6 @@ internal sealed partial class BoltFfiEmitter
             InitialReturnType = call.IsAsync ? "nint" : ReturnType;
         }
 
-        internal string OutputName(string managedType) => managedType == ValueType ? "outVal" : "outNativeVal";
         internal string Handle(string value) => Fallible ? $"unchecked((nint)checked((nuint){value}))" : value;
     }
 
@@ -110,7 +109,7 @@ internal sealed partial class BoltFfiEmitter
             if (string.IsNullOrEmpty(call.Symbol) || emitted.Contains(call.Symbol)) return;
             var parameters = new List<string>();
             var signature = new MethodSignature(call);
-            if (kind == CallKind.Method) parameters.Add("nint handle");
+            if (kind == CallKind.Method) parameters.Add($"nint {signature.Names.Generated("handle")}");
             foreach (var p in signature.NativeParameters(this))
                 parameters.Add(p.Declaration());
 

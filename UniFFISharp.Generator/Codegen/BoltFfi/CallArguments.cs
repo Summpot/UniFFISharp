@@ -19,7 +19,7 @@ internal sealed partial class BoltFfiEmitter
             var pins = new List<(string ptrType, string ptrName, string targetExpr)>();
             var arguments = new List<string>();
             if (kind == CallKind.Method) arguments.Add("GetHandle()");
-            if (IsAsync) declarations.Add($"{result.InitialReturnType} asyncFutureHandle = 0;");
+            if (IsAsync) declarations.Add($"{result.InitialReturnType} {FutureHandle} = 0;");
 
             void Pin(string type, string local, string span, string length)
             {
@@ -88,7 +88,7 @@ internal sealed partial class BoltFfiEmitter
 
             if (!IsAsync && result.HasOutValue)
             {
-                string variable = result.OutputName(retType);
+                string variable = OutputName;
                 if (result.ValueType != retType || callbacks != null)
                 {
                     setup.Add($"{result.ValueType} {variable} = default;");
