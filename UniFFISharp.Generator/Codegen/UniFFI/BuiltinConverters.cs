@@ -58,7 +58,7 @@ public static partial class CodeGenerator
                 }
             }
             cb.AppendLine();
-            cb.AppendLine("public override int AllocationSize(string value) => 4 + Encoding.UTF8.GetByteCount(value ?? string.Empty);");
+            cb.AppendLine("public override int AllocationSize(string value) => checked(4 + Encoding.UTF8.GetByteCount(value ?? string.Empty));");
             cb.AppendLine("public override void Write(string value, ref BigEndianStream stream) => stream.WriteString(value ?? string.Empty);");
             cb.AppendLine("public override string Read(ref BigEndianStream stream) => stream.ReadString();");
         }
@@ -68,7 +68,7 @@ public static partial class CodeGenerator
         using (cb.Block("internal sealed partial class FfiConverterByteArray : FfiConverterRustBuffer<byte[]>"))
         {
             BufferConverterMembers(cb, "FfiConverterByteArray");
-            cb.AppendLine("public override int AllocationSize(byte[] value) => 4 + (value?.Length ?? 0);");
+            cb.AppendLine("public override int AllocationSize(byte[] value) => checked(4 + (value?.Length ?? 0));");
             using (cb.Block("public override void Write(byte[] value, ref BigEndianStream stream)"))
             {
                 using (cb.Block("if (value == null)"))
