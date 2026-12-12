@@ -5,7 +5,7 @@ namespace UniFFISharp.Generator.Codegen;
 
 public static partial class CodeGenerator
 {
-    private static void GenerateRecord(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, RecordMetadata rec,
+    private static void GenerateRecord(CSharpCodeBuilder cb, FixedSizeResolver sizes, RecordMetadata rec,
         string crateNorm, Func<string, string>? namespaceResolver, CodeGeneratorOptions options)
     {
         string recordName = TypeHelper.ToPascalCase(rec.Name);

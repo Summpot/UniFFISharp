@@ -6,7 +6,7 @@ namespace UniFFISharp.Generator.Codegen;
 
 public static partial class CodeGenerator
 {
-    private static void GenerateCompositeConverters(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes,
+    private static void GenerateCompositeConverters(CSharpCodeBuilder cb, FixedSizeResolver sizes,
         ComponentInterface ci, string crateNorm, Func<string, string>? namespaceResolver)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -99,7 +99,7 @@ public static partial class CodeGenerator
         }
     }
 
-    private static void GenerateOptionalConverter(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver)
+    private static void GenerateOptionalConverter(CSharpCodeBuilder cb, FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver)
     {
         var inner = type.InnerType!;
         string innerCsType = TypeHelper.ToCSharpType(inner, crateNorm, namespaceResolver);
@@ -154,7 +154,7 @@ public static partial class CodeGenerator
         cb.AppendLine();
     }
 
-    private static void GenerateSequenceConverter(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver)
+    private static void GenerateSequenceConverter(CSharpCodeBuilder cb, FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver)
     {
         var inner = type.InnerType!;
         string innerCsType = TypeHelper.ToCSharpType(inner, crateNorm, namespaceResolver);
@@ -247,7 +247,7 @@ public static partial class CodeGenerator
         cb.AppendLine();
     }
 
-    private static void GenerateMapConverter(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver)
+    private static void GenerateMapConverter(CSharpCodeBuilder cb, FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver)
     {
         var key = type.KeyType!;
         var val = type.ValueType!;
@@ -324,7 +324,7 @@ public static partial class CodeGenerator
         cb.AppendLine();
     }
 
-    private static void GenerateSetConverter(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver)
+    private static void GenerateSetConverter(CSharpCodeBuilder cb, FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver)
     {
         var inner = type.InnerType!;
         string innerCsType = TypeHelper.ToCSharpType(inner, crateNorm, namespaceResolver);

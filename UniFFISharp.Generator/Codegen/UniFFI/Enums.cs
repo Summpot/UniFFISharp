@@ -6,7 +6,7 @@ namespace UniFFISharp.Generator.Codegen;
 
 public static partial class CodeGenerator
 {
-    private sealed class EnumEmitter(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, EnumMetadata enm,
+    private sealed class EnumEmitter(CSharpCodeBuilder cb, FixedSizeResolver sizes, EnumMetadata enm,
         string crateNorm, Func<string, string>? namespaceResolver, CodeGeneratorOptions options)
     {
         private readonly string enumName = TypeHelper.ToPascalCase(enm.Name);

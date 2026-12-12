@@ -20,7 +20,7 @@ public static partial class CodeGenerator
         return string.Join(", ", declarations);
     }
 
-    private static (int Fixed, List<string> Dynamic) FieldSizes(TypeHelper.FixedSizeResolver sizes,
+    private static (int Fixed, List<string> Dynamic) FieldSizes(FixedSizeResolver sizes,
         IEnumerable<FieldMetadata> fields, string receiver, string crate, Func<string, string>? resolve)
     {
         int fixedSize = 0;

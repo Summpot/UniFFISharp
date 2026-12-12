@@ -37,7 +37,7 @@ public static partial class CodeGenerator
     {
         options ??= new CodeGeneratorOptions();
         var cb = new CSharpCodeBuilder();
-        var sizes = new TypeHelper.FixedSizeResolver(ci);
+        var sizes = new FixedSizeResolver(ci);
         string rawNs = !string.IsNullOrEmpty(options.ResolvedNamespace) ? options.ResolvedNamespace! : ci.Namespace;
         string ns = string.IsNullOrEmpty(rawNs) ? TypeHelper.ToPascalCase(ci.CrateName) : TypeHelper.ToPascalCase(rawNs);
         string crateNorm = TypeHelper.SanitizeIdentifier(BindingNames.NormalizeCrate(ci.CrateName));

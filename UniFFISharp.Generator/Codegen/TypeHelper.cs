@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 using UniFFISharp.Generator.Metadata;
 
@@ -214,62 +212,4 @@ public static class TypeHelper
 
     public static bool TryGetFixedAllocationSize(UniFFIType type, ComponentInterface? ci, out int size)
         => new FixedSizeResolver(ci).TryGetSize(type, out size);
-
-    internal sealed class FixedSizeResolver(ComponentInterface? component)
-    {
-        private HashSet<string>? _flatEnumNames;
-        private Dictionary<string, RecordMetadata>? _records;
-        private readonly Dictionary<string, int> _sizes = new(StringComparer.Ordinal);
-
-        public bool TryGetSize(UniFFIType type, out int size)
-        {
-            if (type.Kind is TypeKind.Interface or TypeKind.CallbackInterface)
-            {
-                size = 8;
-                return true;
-            }
-            if (type.Kind is TypeKind.Record or TypeKind.Enum && ExternalCrate(type, component?.CrateName) != null)
-            {
-                size = 0;
-                return false;
-            }
-            if (type.Kind == TypeKind.Enum && component != null)
-            {
-                _flatEnumNames ??= new HashSet<string>(
-                    component.Enums.Where(e => e.IsFlat).Select(e => e.Name), StringComparer.Ordinal);
-                size = _flatEnumNames.Contains(type.Name) ? 4 : 0;
-                return size != 0;
-            }
-            if (type.Kind != TypeKind.Record || component == null)
-                return TryGetFixedAllocationSize(type, out size);
-
-            if (_sizes.TryGetValue(type.Name, out int cached))
-            {
-                size = Math.Max(cached, 0);
-                return cached >= 0;
-            }
-
-            if (_records == null)
-            {
-                _records = new Dictionary<string, RecordMetadata>(StringComparer.Ordinal);
-                foreach (var record in component.Records)
-                    if (!_records.ContainsKey(record.Name)) _records.Add(record.Name, record);
-            }
-
-            // A record encountered again on the current path has no finite fixed size.
-            _sizes[type.Name] = -1;
-            size = 0;
-            if (!_records.TryGetValue(type.Name, out var definition)) return false;
-
-            int total = 0;
-            foreach (var field in definition.Fields)
-            {
-                if (!TryGetSize(field.Type, out int fieldSize) || fieldSize > int.MaxValue - total)
-                    return false;
-                total += fieldSize;
-            }
-            _sizes[type.Name] = size = total;
-            return true;
-        }
-    }
 }
