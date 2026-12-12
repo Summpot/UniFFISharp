@@ -14,7 +14,8 @@ namespace UniFFISharp.Tests;
 // dispatch and foreign-future protocol intact. Each fixture owns its assembly.
 internal static class CallbackLibrary
 {
-    internal static Type Compile(TraitMethodMetadata[] methods, string fixture, bool specialize = false)
+    internal static Type Compile(TraitMethodMetadata[] methods, string fixture, bool specialize = false,
+        bool managedEntries = false)
     {
         var ci = new ComponentInterface { CrateName = "probe", Namespace = "Probe" };
         ci.CallbackInterfaces.Add(new CallbackInterfaceMetadata { Name = "observer", Methods = [.. methods] });
@@ -32,6 +33,13 @@ internal static class CallbackLibrary
             .Where(m => m.Modifiers.Any(SyntaxKind.ExternKeyword)).ToArray();
         Assert.Equal(4, imports.Length);
         var generated = root.RemoveNodes(imports, SyntaxRemoveOptions.KeepNoTrivia)!.ToFullString();
+        if (managedEntries)
+        {
+            // Fault injection checks the generated body using a managed table.
+            // Escaping exceptions would terminate the process on a native stack.
+            generated = generated.Replace("[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]", "")
+                .Replace("delegate* unmanaged[Cdecl]", "delegate* managed");
+        }
         return GeneratedBindings.Compile(generated, Exports, fixture).GetType("Probe._UniFFILib_probe", true)!;
     }
 

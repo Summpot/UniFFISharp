@@ -81,8 +81,7 @@ public static partial class CodeGenerator
             {
                 using (cb.Block($"if (!FfiConverterType{callback}.handleMap.TryGet(uniffiHandle, out var obj) || obj == null)"))
                 {
-                    cb.AppendLine("callStatus->code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
-                    cb.AppendLine($"callStatus->error_buf = FfiConverterString.INSTANCE.Lower($\"No callback found for handle {{uniffiHandle}}\");");
+                    UnexpectedError("callStatus->", "$\"No callback found for handle {uniffiHandle}\"");
                     cb.AppendLine("return;");
                 }
                 using (cb.Block("try"))
@@ -115,18 +114,38 @@ public static partial class CodeGenerator
                 if (m.Throws != null)
                 {
                     using (cb.Block($"catch ({ManagedType(m.Throws)} ex)"))
-                    {
-                        cb.AppendLine("callStatus->code = UniffiCallbackResponseStatus.ERROR;");
-                        cb.AppendLine($"callStatus->error_buf = {Converter(m.Throws)}.Lower(ex);");
-                    }
+                        DeclaredError("callStatus->", m.Throws, "ex");
                 }
                 using (cb.Block("catch (Exception ex)"))
-                {
-                    cb.AppendLine("callStatus->code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
-                    cb.AppendLine("callStatus->error_buf = FfiConverterString.INSTANCE.Lower(ex.Message);");
-                }
+                    UnexpectedError("callStatus->", "ex.Message");
             }
             cb.AppendLine();
+        }
+
+        // Encoding an error (even reading Exception.Message) can itself fail.
+        // Never propagate that second exception through an unmanaged callback.
+        private void DeclaredError(string status, UniFFIType type, string exception, Lowering? error = null)
+        {
+            using (cb.Block("try"))
+            {
+                cb.AppendLine($"{status}code = UniffiCallbackResponseStatus.ERROR;");
+                if (error is { } plan) LowerReply(plan, status + "error_buf", exception);
+                else cb.AppendLine($"{status}error_buf = {Converter(type)}.Lower({exception});");
+            }
+            using (cb.Block("catch"))
+            {
+                cb.AppendLine($"{status}code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
+                cb.AppendLine($"{status}error_buf = default;");
+            }
+        }
+
+        private void UnexpectedError(string status, string message)
+        {
+            cb.AppendLine($"{status}code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
+            using (cb.Block("try"))
+                cb.AppendLine($"{status}error_buf = FfiConverterString.INSTANCE.Lower({message});");
+            using (cb.Block("catch"))
+                cb.AppendLine($"{status}error_buf = default;");
         }
     }
 }

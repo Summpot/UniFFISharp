@@ -186,25 +186,5 @@ public static partial class CodeGenerator
             }
             else cb.AppendLine("if (ret.callStatus.error_buf.data != 0) _UniFFILib.Free(ret.callStatus.error_buf);");
         }
-
-        private void DeclaredError(string status, UniFFIType type, string exception, Lowering? error = null)
-        {
-            using (cb.Block("try"))
-            {
-                cb.AppendLine($"{status}code = UniffiCallbackResponseStatus.ERROR;");
-                if (error is { } plan) LowerReply(plan, status + "error_buf", exception);
-                else cb.AppendLine($"{status}error_buf = {Converter(type)}.Lower({exception});");
-            }
-            using (cb.Block("catch"))
-                cb.AppendLine($"{status}code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
-        }
-
-        private void UnexpectedError(string status, string message)
-        {
-            cb.AppendLine($"{status}code = UniffiCallbackResponseStatus.UNEXPECTED_ERROR;");
-            using (cb.Block("try"))
-                cb.AppendLine($"{status}error_buf = FfiConverterString.INSTANCE.Lower({message});");
-            using (cb.Block("catch")) { }
-        }
     }
 }
