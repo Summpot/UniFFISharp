@@ -10,10 +10,12 @@ internal static class AnalyzerDependencies
 {
     private static readonly Assembly Analyzer = typeof(AnalyzerDependencies).Assembly;
 
-    // Load dependencies before their dependents. The netstandard analyzer
-    // also runs on hosts that do not expose AssemblyLoadContext.
-    private static readonly string[] Names = ["AsmResolver", "AsmResolver.PE.File", "AsmResolver.PE"];
+    // The project embeds exactly the parser files from AnalyzerDependencies.props.
+    private static readonly string[] Names = Analyzer.GetManifestResourceNames()
+        .Where(file => file.StartsWith("AsmResolver.", StringComparison.Ordinal) && file.EndsWith(".dll", StringComparison.Ordinal))
+        .Select(Path.GetFileNameWithoutExtension).ToArray();
 
+    // The netstandard analyzer also runs on hosts without AssemblyLoadContext.
     internal static void Initialize()
     {
         try

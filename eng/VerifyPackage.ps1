@@ -19,6 +19,27 @@ function Invoke-PackageCheck([scriptblock] $Run) {
     if ($LASTEXITCODE -ne 0) { throw "Package check exited with code $LASTEXITCODE while running $Run" }
 }
 
+function Assert-AnalyzerContents([string] $Directory) {
+    $file = Join-Path $Directory 'UniFFISharp.Generator.dll'
+    $generator = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($file))
+    $dependencies = @($generator.GetManifestResourceNames() | Where-Object { $_ -like 'AsmResolver*.dll' })
+    $files = @(Get-ChildItem -LiteralPath $Directory -File -Filter '*.dll')
+    if (!$dependencies.Count -or $files.Count -ne $dependencies.Count + 1) {
+        throw "Unexpected analyzer files in $Directory. Found $($files.Name)"
+    }
+    foreach ($name in $dependencies) {
+        $stream = $generator.GetManifestResourceStream($name)
+        try {
+            $embedded = Get-FileHash -InputStream $stream
+            $packaged = Get-FileHash -LiteralPath (Join-Path $Directory $name)
+            if ($embedded.Hash -ne $packaged.Hash) { throw "The packaged $name differs from its embedded copy." }
+        } finally {
+            $stream.Dispose()
+        }
+    }
+    Write-Host "Verified $($dependencies.Count) embedded and packaged parser dependencies."
+}
+
 New-Item -ItemType Directory -Path $feed | Out-Null
 Write-Host "Checking local consumers in $work"
 # Cargo discovers the benchmark's boltffi_metadata setting from this directory.
@@ -45,6 +66,8 @@ foreach ($tfm in $frameworks) {
     Invoke-PackageCheck { dotnet build $app --no-restore @props --nologo }
     Invoke-PackageCheck { dotnet "$dir/App/bin/Release/$tfm/App.dll" }
 }
+
+Assert-AnalyzerContents (Get-Item "$packages/uniffisharp/*/analyzers/dotnet/cs").FullName
 
 # Inspect the package's build and clean arguments without running Cargo clean.
 $probe = New-Item -ItemType Directory -Path "$work/cargo-probe"

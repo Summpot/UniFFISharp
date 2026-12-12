@@ -25,12 +25,14 @@
     <PackageReference Include="BenchmarkDotNet" Version="0.14.0" />
   </ItemGroup>
 
+  <Import Project="..\..\UniFFISharp.Generator\AnalyzerDependencies.props" />
+
   <ItemGroup>
     <ProjectReference Include="..\..\UniFFISharp\UniFFISharp.csproj" />
     <ProjectReference Include="..\..\UniFFISharp.Generator\UniFFISharp.Generator.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false" />
-    <Analyzer Include="..\..\UniFFISharp.Generator\bin\$(Configuration)\netstandard2.0\AsmResolver*.dll" />
+    <Analyzer Include="@(_UniFFIParserOutput)" />
   </ItemGroup>
 
   <!-- Copy auxiliary native libraries to output directory if present -->

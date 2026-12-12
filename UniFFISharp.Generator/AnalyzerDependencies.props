@@ -1,0 +1,13 @@
+<Project>
+  <!-- Use explicit paths even before the analyzer has been built. A wildcard
+       would pick up leftover DLLs and miss the first build's dependencies. -->
+  <PropertyGroup>
+    <_UniFFIAnalyzerDirectory>$(MSBuildThisFileDirectory)bin\$(Configuration)\netstandard2.0</_UniFFIAnalyzerDirectory>
+  </PropertyGroup>
+  <ItemGroup>
+    <_UniFFIParser Include="AsmResolver" PackageRoot="$(PkgAsmResolver)" />
+    <_UniFFIParser Include="AsmResolver.PE.File" PackageRoot="$(PkgAsmResolver_PE_File)" />
+    <_UniFFIParser Include="AsmResolver.PE" PackageRoot="$(PkgAsmResolver_PE)" />
+    <_UniFFIParserOutput Include="@(_UniFFIParser->'$(_UniFFIAnalyzerDirectory)\%(Identity).dll')" />
+  </ItemGroup>
+</Project>

@@ -17,27 +17,13 @@
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
+  <Import Project="AnalyzerDependencies.props" />
+
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" PrivateAssets="all" />
-    <PackageReference Include="AsmResolver" Version="6.0.1" GeneratePathProperty="true" PrivateAssets="all" />
-    <PackageReference Include="AsmResolver.PE" Version="6.0.1" GeneratePathProperty="true" PrivateAssets="all" />
-    <PackageReference Include="AsmResolver.PE.File" Version="6.0.1" GeneratePathProperty="true" PrivateAssets="all" />
-  </ItemGroup>
-
-  <!-- Embed AsmResolver assemblies as embedded resources -->
-  <ItemGroup>
-    <EmbeddedResource Include="$(PkgAsmResolver)\lib\netstandard2.0\AsmResolver.dll" Condition="Exists('$(PkgAsmResolver)\lib\netstandard2.0\AsmResolver.dll')">
-      <LogicalName>AsmResolver.dll</LogicalName>
-      <Visible>false</Visible>
-    </EmbeddedResource>
-    <EmbeddedResource Include="$(PkgAsmResolver_PE)\lib\netstandard2.0\AsmResolver.PE.dll" Condition="Exists('$(PkgAsmResolver_PE)\lib\netstandard2.0\AsmResolver.PE.dll')">
-      <LogicalName>AsmResolver.PE.dll</LogicalName>
-      <Visible>false</Visible>
-    </EmbeddedResource>
-    <EmbeddedResource Include="$(PkgAsmResolver_PE_File)\lib\netstandard2.0\AsmResolver.PE.File.dll" Condition="Exists('$(PkgAsmResolver_PE_File)\lib\netstandard2.0\AsmResolver.PE.File.dll')">
-      <LogicalName>AsmResolver.PE.File.dll</LogicalName>
-      <Visible>false</Visible>
-    </EmbeddedResource>
+    <PackageReference Include="@(_UniFFIParser)" Version="6.0.1" GeneratePathProperty="true" PrivateAssets="all" />
+    <EmbeddedResource Include="@(_UniFFIParser->'%(PackageRoot)\lib\$(TargetFramework)\%(Identity).dll')"
+                      LogicalName="%(Filename)%(Extension)" Visible="false" />
   </ItemGroup>
 
   <Target Name="AddSourceGeneratorToPackage" BeforeTargets="_GetPackageFiles">
@@ -46,7 +32,7 @@
             Pack="true"
             PackagePath="analyzers/dotnet/cs"
             Visible="false" />
-      <None Include="$(OutputPath)AsmResolver*.dll"
+      <None Include="@(_UniFFIParser->'$(OutputPath)%(Identity).dll')"
             Pack="true"
             PackagePath="analyzers/dotnet/cs"
             Visible="false" />
