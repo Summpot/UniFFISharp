@@ -38,24 +38,19 @@ internal static class AnalyzerDependencies
             // Keep the fallback available when preloading is not possible.
         }
 
-        AppDomain.CurrentDomain.AssemblyResolve += (sender, args) =>
-        {
-            var requestedName = new AssemblyName(args.Name).Name;
-            var assembly = typeof(UniFFIGenerator).Assembly;
-            var resourceName = assembly.GetManifestResourceNames()
-                .FirstOrDefault(n => n.EndsWith($"{requestedName}.dll", StringComparison.OrdinalIgnoreCase));
+        AppDomain.CurrentDomain.AssemblyResolve += static (_, args) => Resolve(new AssemblyName(args.Name));
+    }
 
-            if (resourceName != null)
-            {
-                using var stream = assembly.GetManifestResourceStream(resourceName);
-                if (stream != null)
-                {
-                    byte[] data = new byte[stream.Length];
-                    stream.Read(data, 0, data.Length);
-                    return Assembly.Load(data);
-                }
-            }
-            return null;
-        };
+    internal static Assembly? Resolve(AssemblyName requested)
+    {
+        // A framework host can ask for unrelated assemblies through this event.
+        string file = requested.Name + ".dll";
+        var resource = Resources.FirstOrDefault(name => string.Equals(name, file, StringComparison.OrdinalIgnoreCase));
+        if (resource == null) return null;
+
+        using var stream = typeof(AnalyzerDependencies).Assembly.GetManifestResourceStream(resource);
+        if (stream == null) return null;
+        using var reader = new BinaryReader(stream);
+        return Assembly.Load(reader.ReadBytes(checked((int)stream.Length)));
     }
 }

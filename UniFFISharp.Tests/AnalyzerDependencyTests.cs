@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using UniFFISharp.Generator;
@@ -10,6 +11,19 @@ namespace UniFFISharp.Tests;
 
 public class AnalyzerDependencyTests
 {
+    [Theory]
+    [InlineData("AsmResolver", "AsmResolver")]
+    [InlineData("ASMRESOLVER.PE, Version=6.0.0.0, Culture=neutral", "AsmResolver.PE")]
+    [InlineData("asmresolver.pe.file", "AsmResolver.PE.File")]
+    [InlineData("mResolver.PE.File", null)]
+    [InlineData("PE", null)]
+    [InlineData("AsmResolver.resources", null)]
+    public void OnlyCompleteBundledNamesResolveOnLegacyHosts(string request, string? expected)
+    {
+        var resolved = AnalyzerDependencies.Resolve(new AssemblyName(request));
+        Assert.Equal(expected, resolved?.GetName().Name);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
