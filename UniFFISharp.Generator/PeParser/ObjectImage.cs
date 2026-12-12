@@ -32,6 +32,8 @@ internal readonly struct ObjectImage
         return Read(offset, size);
     }
 
+    internal byte[]? ReadAll() => _data ?? Read(0, (ulong)Size);
+
     internal byte[]? Read(ulong offset, ulong size)
     {
         if (!BinaryView.Fits(Size, offset, size)) return null;

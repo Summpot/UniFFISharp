@@ -10,17 +10,9 @@ internal sealed class UniffiSymbols
     private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
     internal MetadataAggregator Metadata { get; } = new();
 
-    internal static bool HasPrefix(byte[] data, int offset, int length)
-    {
-        if (length < Prefix.Length || offset < 0 || offset > data.Length - Prefix.Length) return false;
-        for (int i = 0; i < Prefix.Length; i++)
-        {
-            int value = data[offset + i];
-            if (value >= 'a' && value <= 'z') value -= 'a' - 'A';
-            if (value != Prefix[i]) return false;
-        }
-        return true;
-    }
+    internal static bool HasPrefix(byte[] data, int offset, int length) =>
+        length >= Prefix.Length && offset >= 0 && offset <= data.Length - Prefix.Length &&
+        BinaryView.StartsWithAscii(data.AsSpan(offset), Prefix);
 
     // Retain every export for diagnostics. Only the first definition of a
     // metadata symbol is decoded, even when a library spans many objects.

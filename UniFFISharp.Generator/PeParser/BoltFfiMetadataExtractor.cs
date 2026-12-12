@@ -4,7 +4,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
-using AsmResolver.PE.File;
 using UniFFISharp.Generator.Metadata.BoltFfi;
 
 namespace UniFFISharp.Generator.PeParser;
@@ -102,7 +101,7 @@ public static class BoltFfiMetadataExtractor
 
         if (fileBytes.AsSpan().StartsWith(RecordMagic)) return DecodeSectionBytes(fileBytes);
 
-        byte[]? section = ExtractSectionFromAny(fileBytes);
+        byte[]? section = BoltFfiSections.Find(new ObjectImage(fileBytes), fileBytes);
         return section != null ? DecodeSectionBytes(section) : Array.Empty<BoltFfiMetadataEnvelope>();
     }
 
@@ -151,113 +150,6 @@ public static class BoltFfiMetadataExtractor
         return envelopes;
     }
 
-    private static byte[]? ExtractSectionFromAny(byte[] data)
-    {
-        if (data == null || data.Length < 16) return null;
-
-        // ELF (0x7F 'E' 'L' 'F')
-        if (ElfMetadataExtractor.IsElf(data))
-        {
-            return BoltFfiSections.Elf(new ObjectImage(data), data);
-        }
-
-        // Mach-O
-        if (MachOMetadataExtractor.IsMachO(data))
-        {
-            return ExtractSectionFromMachO(data);
-        }
-
-        // PE / COFF
-        return ExtractSectionFromPeOrCoff(data);
-    }
-
-    private static byte[]? ExtractSectionFromPeOrCoff(byte[] data)
-    {
-        if (data.Length >= 20 && !(data[0] == (byte)'M' && data[1] == (byte)'Z'))
-        {
-            return BoltFfiSections.Coff(new ObjectImage(data), data);
-        }
-
-        try
-        {
-            using var ms = new MemoryStream(data, false);
-            var peFile = PEFile.FromStream(ms);
-            foreach (var section in peFile.Sections)
-            {
-                string name = section.Name?.ToString().TrimEnd('\0') ?? string.Empty;
-                if (name.Equals(".boltffi", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (section.Contents is AsmResolver.IReadableSegment readable)
-                    {
-                        var reader = readable.CreateReader(readable.Offset, readable.GetPhysicalSize());
-                        return reader.ReadBytes((int)reader.Length);
-                    }
-                }
-            }
-        }
-        catch
-        {
-            // Fallback: raw COFF object section parsing
-            return BoltFfiSections.Coff(new ObjectImage(data), data);
-        }
-
-        return null;
-    }
-
-    private static byte[]? ExtractSectionFromMachO(byte[] data)
-    {
-        if (data.Length < 32) return null;
-        uint magicBE = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(0, 4));
-        byte[] machOData = data;
-        if (magicBE == 0xCAFEBABE || magicBE == 0xBEBAFECA)
-        {
-            machOData = ExtractFromFatBinary(data);
-        }
-
-        uint magic = BinaryPrimitives.ReadUInt32LittleEndian(machOData.AsSpan(0, 4));
-        bool isLE = (magic == 0xFEEDFACF || magic == 0xFEEDFACE);
-        uint ncmds = ReadUInt32(machOData, 16, isLE);
-        int cmdOffset = 32;
-
-        for (int i = 0; i < ncmds && cmdOffset + 8 <= machOData.Length; i++)
-        {
-            uint cmd = ReadUInt32(machOData, cmdOffset, isLE);
-            uint cmdsize = ReadUInt32(machOData, cmdOffset + 4, isLE);
-            if (cmdsize < 8 || cmdOffset + (int)cmdsize > machOData.Length) break;
-
-            if (cmd == 0x19 /* LC_SEGMENT_64 */ && cmdOffset + 72 <= machOData.Length)
-            {
-                string segName = Encoding.ASCII.GetString(machOData, cmdOffset + 8, 16).TrimEnd('\0');
-                uint nsects = ReadUInt32(machOData, cmdOffset + 64, isLE);
-                int secStart = cmdOffset + 72;
-
-                for (int s = 0; s < nsects && secStart + 80 <= machOData.Length; s++)
-                {
-                    string sectName = Encoding.ASCII.GetString(machOData, secStart, 16).TrimEnd('\0');
-                    uint offset = ReadUInt32(machOData, secStart + 48, isLE);
-                    ulong size = ReadUInt64(machOData, secStart + 40, isLE);
-
-                    if (sectName.Equals("__boltffi", StringComparison.OrdinalIgnoreCase) &&
-                        (string.IsNullOrEmpty(segName) || segName.Equals("__DATA", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        if (offset + size <= (ulong)machOData.Length && size > 0)
-                        {
-                            byte[] result = new byte[size];
-                            Array.Copy(machOData, (int)offset, result, 0, (int)size);
-                            return result;
-                        }
-                    }
-
-                    secStart += 80;
-                }
-            }
-
-            cmdOffset += (int)cmdsize;
-        }
-
-        return null;
-    }
-
     private static IReadOnlyList<BoltFfiMetadataEnvelope> ExtractArchive(Stream stream)
     {
         var envelopes = new List<BoltFfiMetadataEnvelope>();
@@ -266,145 +158,11 @@ public static class BoltFfiMetadataExtractor
         foreach (var member in archive.Objects())
         {
             if (member.Size < 20) continue;
-            var section = TryExtractSectionStreaming(stream, member.Offset, member.Size, header);
+            stream.Position = member.Offset;
+            if (!ArchiveReader.ReadExactly(stream, header, Math.Min(header.Length, member.Size))) continue;
+            var section = BoltFfiSections.Find(new ObjectImage(stream, member.Offset, member.Size), header);
             if (section != null) envelopes.AddRange(DecodeSectionBytes(section));
         }
         return envelopes;
     }
-
-    private static byte[]? TryExtractSectionStreaming(Stream stream, long objStart, int memberSize, byte[] prefix)
-    {
-        int prefixLen = Math.Min(64, memberSize);
-        stream.Position = objStart;
-        if (!ArchiveReader.ReadExactly(stream, prefix, prefixLen)) return null;
-
-        var image = new ObjectImage(stream, objStart, memberSize);
-        if (ElfMetadataExtractor.IsElf(prefix))
-            return prefixLen >= 64 ? BoltFfiSections.Elf(image, prefix) : null;
-
-        // Mach-O 64-bit fast path
-        if (prefixLen >= 32)
-        {
-            uint magicLE = BinaryPrimitives.ReadUInt32LittleEndian(prefix.AsSpan(0, 4));
-            if (magicLE == 0xFEEDFACF || magicLE == 0xCFFAEDFE)
-            {
-                bool isLE = magicLE == 0xFEEDFACF;
-                return ExtractBoltFfiSectionFromMachO64Stream(stream, objStart, memberSize, prefix, isLE);
-            }
-            uint magicBE = BinaryPrimitives.ReadUInt32BigEndian(prefix.AsSpan(0, 4));
-            if (magicBE == 0xCAFEBABE || magicBE == 0xBEBAFECA || magicLE == 0xFEEDFACE || magicLE == 0xCEFAEDFE)
-            {
-                return ReadMemberAndExtract(stream, objStart, memberSize);
-            }
-        }
-
-        // COFF object fast path (no "MZ" PE signature)
-        if (!(prefix[0] == (byte)'M' && prefix[1] == (byte)'Z'))
-        {
-            return BoltFfiSections.Coff(image, prefix);
-        }
-
-        return ReadMemberAndExtract(stream, objStart, memberSize);
-    }
-
-    private static byte[]? ReadMemberAndExtract(Stream stream, long objStart, int memberSize)
-    {
-        byte[] objBytes = new byte[memberSize];
-        stream.Position = objStart;
-        if (!ArchiveReader.ReadExactly(stream, objBytes, memberSize)) return null;
-        return ExtractSectionFromAny(objBytes);
-    }
-
-    private static byte[]? ExtractBoltFfiSectionFromMachO64Stream(Stream stream, long objStart, int memberSize, byte[] machHeader, bool isLE)
-    {
-        uint ncmds = ReadUInt32(machHeader, 16, isLE);
-        uint sizeofcmds = ReadUInt32(machHeader, 20, isLE);
-        if (ncmds == 0 || 32L + sizeofcmds > memberSize) return null;
-
-        byte[] cmds = new byte[sizeofcmds];
-        stream.Position = objStart + 32;
-        if (!ArchiveReader.ReadExactly(stream, cmds, (int)sizeofcmds)) return null;
-
-        int cmdOffset = 0;
-        for (uint i = 0; i < ncmds && cmdOffset + 8 <= cmds.Length; i++)
-        {
-            uint cmd = ReadUInt32(cmds, cmdOffset, isLE);
-            uint cmdsize = ReadUInt32(cmds, cmdOffset + 4, isLE);
-            if (cmdsize < 8 || cmdOffset + (int)cmdsize > cmds.Length) break;
-
-            if (cmd == 0x19 /* LC_SEGMENT_64 */ && cmdOffset + 72 <= cmds.Length)
-            {
-                string segName = Encoding.ASCII.GetString(cmds, cmdOffset + 8, 16).TrimEnd('\0');
-                if (string.IsNullOrEmpty(segName) || segName.Equals("__DATA", StringComparison.OrdinalIgnoreCase))
-                {
-                    uint nsects = ReadUInt32(cmds, cmdOffset + 64, isLE);
-                    int secStart = cmdOffset + 72;
-                    for (uint s = 0; s < nsects && secStart + 80 <= cmds.Length; s++)
-                    {
-                        string sectName = Encoding.ASCII.GetString(cmds, secStart, 16).TrimEnd('\0');
-                        if (sectName.Equals("__boltffi", StringComparison.OrdinalIgnoreCase))
-                        {
-                            uint offset = ReadUInt32(cmds, secStart + 48, isLE);
-                            ulong size = ReadUInt64(cmds, secStart + 40, isLE);
-                            if (size >= BoltFfiSections.RecordHeaderSize && offset + size <= (ulong)memberSize)
-                            {
-                                byte[] slice = new byte[(int)size];
-                                stream.Position = objStart + offset;
-                                if (!ArchiveReader.ReadExactly(stream, slice, (int)size)) return null;
-                                return slice;
-                            }
-                        }
-                        secStart += 80;
-                    }
-                }
-            }
-
-            cmdOffset += (int)cmdsize;
-        }
-
-        return null;
-    }
-
-    private static byte[] ExtractFromFatBinary(byte[] data)
-    {
-        if (data.Length < 8) return data;
-        uint nfat = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(4, 4));
-
-        int bestOffset = 0;
-        int bestSize = 0;
-
-        for (int i = 0; i < nfat; i++)
-        {
-            int entryPos = 8 + i * 20;
-            if (entryPos + 20 > data.Length) break;
-
-            uint cpuType = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(entryPos, 4));
-            uint offset = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(entryPos + 8, 4));
-            uint size = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(entryPos + 12, 4));
-
-            if (cpuType == 0x0100000C || (cpuType == 0x01000007 && bestOffset == 0))
-            {
-                bestOffset = (int)offset;
-                bestSize = (int)size;
-                if (cpuType == 0x0100000C) break;
-            }
-        }
-
-        if (bestOffset > 0 && bestOffset + bestSize <= data.Length)
-        {
-            byte[] slice = new byte[bestSize];
-            Array.Copy(data, bestOffset, slice, 0, bestSize);
-            return slice;
-        }
-
-        return data;
-    }
-
-    private static uint ReadUInt32(byte[] data, int offset, bool isLE) =>
-        isLE ? BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset, 4))
-             : BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(offset, 4));
-
-    private static ulong ReadUInt64(byte[] data, int offset, bool isLE) =>
-        isLE ? BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(offset, 8))
-             : BinaryPrimitives.ReadUInt64BigEndian(data.AsSpan(offset, 8));
 }

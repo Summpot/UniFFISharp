@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using AsmResolver.PE.File;
 
 namespace UniFFISharp.Generator.PeParser;
 
@@ -6,7 +8,52 @@ internal static class BoltFfiSections
 {
     internal const int RecordHeaderSize = 16;
 
-    internal static byte[]? Coff(ObjectImage image, byte[] header)
+    internal static byte[]? Find(ObjectImage image, byte[] header)
+    {
+        if (image.Size < 20) return null;
+        if (ElfMetadataExtractor.IsElf(header)) return image.Size >= 64 ? Elf(image, header) : null;
+        if (MachOCommands.IsThin(header)) return MachO(image, header);
+        if (MachOCommands.IsFat(header))
+        {
+            byte[]? data = image.ReadAll();
+            byte[]? slice = data == null ? null : MachOCommands.SelectSlice(data);
+            return slice == null ? null : MachO(new ObjectImage(slice), slice);
+        }
+        if (header[0] == 'M' && header[1] == 'Z') return Pe(image);
+        return Coff(image, header);
+    }
+
+    private static byte[]? Pe(ObjectImage image)
+    {
+        byte[]? data = image.ReadAll();
+        if (data == null) return null;
+        try
+        {
+            using var ms = new MemoryStream(data, false);
+            var peFile = PEFile.FromStream(ms);
+            foreach (var section in peFile.Sections)
+            {
+                string name = section.Name?.ToString().TrimEnd('\0') ?? string.Empty;
+                if (name.Equals(".boltffi", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (section.Contents is AsmResolver.IReadableSegment readable)
+                    {
+                        var reader = readable.CreateReader(readable.Offset, readable.GetPhysicalSize());
+                        return reader.ReadBytes((int)reader.Length);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Fallback: raw COFF object section parsing
+            return Coff(image, data);
+        }
+
+        return null;
+    }
+
+    private static byte[]? Coff(ObjectImage image, byte[] header)
     {
         if (image.Size < 20) return null;
         var file = new BinaryView(header, littleEndian: true);
@@ -34,12 +81,12 @@ internal static class BoltFfiSections
                 name = image.View(strings + (uint)index, 9);
                 if (name.Length != 9 || name[8] != 0) continue;
             }
-            if (IsSectionName(name)) return image.Read(offset, size);
+            if (NameEquals(name, ".BOLTFFI")) return image.Read(offset, size);
         }
         return null;
     }
 
-    internal static byte[]? Elf(ObjectImage image, byte[] header)
+    private static byte[]? Elf(ObjectImage image, byte[] header)
     {
         if (!ElfLayout.TryRead(header, image.Size, out var layout) || !layout.Wide || layout.Names >= layout.Count)
             return null;
@@ -55,13 +102,32 @@ internal static class BoltFfiSections
                 !BinaryView.Fits(image.Size, section.Offset, section.Size) ||
                 !BinaryView.Fits(names.Length, section.Name, 9)) continue;
             var name = names.Slice((int)section.Name, 9);
-            if (name[8] == 0 && IsSectionName(name)) return image.Read(section.Offset, section.Size);
+            if (name[8] == 0 && NameEquals(name, ".BOLTFFI")) return image.Read(section.Offset, section.Size);
         }
         return null;
     }
 
-    private static bool IsSectionName(ReadOnlySpan<byte> name) =>
-        name[0] == '.' && (name[1] | 0x20) == 'b' && (name[2] | 0x20) == 'o' &&
-        (name[3] | 0x20) == 'l' && (name[4] | 0x20) == 't' && (name[5] | 0x20) == 'f' &&
-        (name[6] | 0x20) == 'f' && (name[7] | 0x20) == 'i';
+    private static byte[]? MachO(ObjectImage image, byte[] header)
+    {
+        var commands = new MachOCommands(image, header);
+        while (commands.NextSegment())
+        {
+            if (!NameEquals(commands.SegmentName, "") && !NameEquals(commands.SegmentName, "__DATA")) continue;
+            for (int i = 0; i < commands.SectionCount; i++)
+            {
+                if (!NameEquals(commands.SectionName(i), "__BOLTFFI")) continue;
+                var section = commands.Section(i);
+                if (section.Size >= RecordHeaderSize && BinaryView.Fits(image.Size, section.Offset, section.Size))
+                    return image.Read(section.Offset, section.Size);
+            }
+        }
+        return null;
+    }
+
+    private static bool NameEquals(ReadOnlySpan<byte> bytes, string upper)
+    {
+        int end = bytes.IndexOf((byte)0);
+        if (end >= 0) bytes = bytes.Slice(0, end);
+        return bytes.Length == upper.Length && BinaryView.StartsWithAscii(bytes, upper);
+    }
 }

@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -124,24 +123,12 @@ public static class ArchiveMetadataExtractor
         if (ElfMetadataExtractor.IsElf(objBytes))
             return ElfMetadataExtractor.ExtractSymbols(objBytes, archive: true);
 
-        var results = new List<(string, ArraySegment<byte>)>();
-        // Check if Mach-O object file
         if (MachOMetadataExtractor.IsMachO(objBytes))
-        {
-            ExtractFromMachO(objBytes, results);
-            return results;
-        }
+            return MachOMetadataExtractor.ExtractSymbols(objBytes);
 
-        // COFF object file
+        var results = new List<(string, ArraySegment<byte>)>();
         ExtractFromCoff(objBytes, results);
         return results;
-    }
-
-    private static void ExtractFromMachO(byte[] objBytes, List<(string, ArraySegment<byte>)> results)
-    {
-        uint magic = BinaryPrimitives.ReadUInt32LittleEndian(objBytes.AsSpan(0, 4));
-        bool isLE = (magic == 0xFEEDFACF || magic == 0xFEEDFACE);
-        results.AddRange(MachOMetadataExtractor.ExtractSymbolsMachO64(objBytes, isLE));
     }
 
     private static void ExtractFromCoff(byte[] objBytes, List<(string, ArraySegment<byte>)> results)
