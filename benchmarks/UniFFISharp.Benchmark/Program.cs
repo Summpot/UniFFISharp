@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Text;
 using BenchmarkDotNet.Running;
 using CsBindgenBench;
@@ -44,6 +43,28 @@ public static class Program
         BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
     }
 
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static async Task VerifyUniFFIAsync()
+    {
+        var immediate = await UniFfiBench.BenchAsyncComputeAsync(21, 0);
+        var delayed = await UniFfiBench.BenchAsyncComputeAsync(21, 10);
+        Require(immediate == 42 && delayed == 42, $"UniFFI async mismatch: {immediate}, {delayed}");
+
+        using var stream = new BenchAsyncStreamEngine(3);
+        int count = 0;
+        await foreach (var item in stream)
+        {
+            Require(count < 3 && item.Id == count && item.Title == $"StreamEntity_{count}", "Stream item mismatch");
+            count++;
+        }
+        Require(count == 3, $"Stream length mismatch: {count}");
+        Console.WriteLine($"[✓] UniFFI async compute and stream ({count} items)");
+    }
+
     public static unsafe void RunVerification()
     {
         Console.WriteLine("=== Verifying UniFFISharp (UniFFI), UniFFISharp (BoltFFI), Diplomat, CsBindgen & Interoptopus ===");
@@ -62,7 +83,7 @@ public static class Program
         long dAdd = DiplomatOps.BenchAddI64(100, 200);
         long cAdd = CsBindgen.cs_bench_add_i64(100, 200);
         long iAdd = Interoptopus.interop_bench_add_i64(100, 200);
-        Debug.Assert(uAdd == 300 && bAdd == 300 && dAdd == 300 && cAdd == 300 && iAdd == 300, $"Add mismatch");
+        Require(uAdd == 300 && bAdd == 300 && dAdd == 300 && cAdd == 300 && iAdd == 300, "Add mismatch");
         Console.WriteLine($"[✓] AddInt64: UniFFISharp (UniFFI)={uAdd}, UniFFISharp (BoltFFI)={bAdd}, Diplomat={dAdd}, CsBindgen={cAdd}, Interoptopus={iAdd}");
 
         // 3. Scalar Math
@@ -71,7 +92,7 @@ public static class Program
         double dMath = DiplomatOps.BenchScalarMath(10, 20, 30.5f, 40.5, true);
         double cMath = CsBindgen.cs_bench_scalar_math(10, 20, 30.5f, 40.5, true);
         double iMath = Interoptopus.interop_bench_scalar_math(10, 20, 30.5f, 40.5, true);
-        Debug.Assert(Math.Abs(uMath - dMath) < 1e-6 && Math.Abs(uMath - bMath) < 1e-6 && Math.Abs(uMath - cMath) < 1e-6 && Math.Abs(uMath - iMath) < 1e-6, $"ScalarMath mismatch");
+        Require(Math.Abs(uMath - dMath) < 1e-6 && Math.Abs(uMath - bMath) < 1e-6 && Math.Abs(uMath - cMath) < 1e-6 && Math.Abs(uMath - iMath) < 1e-6, "ScalarMath mismatch");
         Console.WriteLine($"[✓] ScalarMath: UniFFISharp (UniFFI)={uMath}, UniFFISharp (BoltFFI)={bMath}, Diplomat={dMath}, CsBindgen={cMath}, Interoptopus={iMath}");
 
         // 4. String Length
@@ -87,7 +108,7 @@ public static class Program
         }
         using var iUtf8 = InteroptopusBench.Utf8String.From(testStr);
         ulong iLen = Interoptopus.interop_bench_string_length(iUtf8);
-        Debug.Assert(uLen == dLen && uLen == bLen && uLen == cLen && uLen == iLen, $"StringLength mismatch: {uLen} vs {bLen} vs {dLen} vs {cLen} vs {iLen}");
+        Require(uLen == dLen && uLen == bLen && uLen == cLen && uLen == iLen, $"StringLength mismatch: {uLen} vs {bLen} vs {dLen} vs {cLen} vs {iLen}");
         Console.WriteLine($"[✓] StringLength: UniFFISharp (UniFFI)={uLen}, UniFFISharp (BoltFFI)={bLen}, Diplomat={dLen}, CsBindgen={cLen}, Interoptopus={iLen}");
 
         // 5. String Greeting
@@ -105,7 +126,7 @@ public static class Program
         using var iWorld = InteroptopusBench.Utf8String.From("World");
         using var iGreetingUtf8 = Interoptopus.interop_bench_string_greeting(iWorld);
         string iGreeting = iGreetingUtf8.String;
-        Debug.Assert(uGreeting == dGreeting && uGreeting == bGreeting && uGreeting == cGreeting && uGreeting == iGreeting, $"Greeting mismatch: {uGreeting} vs {bGreeting} vs {cGreeting} vs {iGreeting}");
+        Require(uGreeting == dGreeting && uGreeting == bGreeting && uGreeting == cGreeting && uGreeting == iGreeting, $"Greeting mismatch: {uGreeting} vs {bGreeting} vs {cGreeting} vs {iGreeting}");
         Console.WriteLine($"[✓] StringGreeting: UniFFISharp (UniFFI)={uGreeting}, UniFFISharp (BoltFFI)={bGreeting}, Diplomat={dGreeting}, CsBindgen={cGreeting}, Interoptopus={iGreeting}");
 
         // 6. String Roundtrip
@@ -123,7 +144,7 @@ public static class Program
         using var iEchoUtf8 = InteroptopusBench.Utf8String.From("UniFFI-Diplomat");
         using var iEchoRes = Interoptopus.interop_bench_string_roundtrip(iEchoUtf8);
         string iEcho = iEchoRes.String;
-        Debug.Assert(uEcho == dEcho && uEcho == bEcho && uEcho == cEcho && iEcho.Contains("UniFFI-Diplomat"), $"Echo mismatch");
+        Require(uEcho == dEcho && uEcho == bEcho && uEcho == cEcho && iEcho.Contains("UniFFI-Diplomat"), "Echo mismatch");
         Console.WriteLine($"[✓] StringRoundtrip: UniFFISharp (UniFFI)={uEcho}, UniFFISharp (BoltFFI)={bEcho}, Diplomat={dEcho}, CsBindgen={cEcho}, Interoptopus={iEcho}");
 
         // 7. Sum Bytes
@@ -138,17 +159,17 @@ public static class Program
         }
         using var iSlice = InteroptopusBench.SliceByte.From(bytes);
         ulong iSum = Interoptopus.interop_bench_sum_bytes(iSlice);
-        Debug.Assert(uSum == dSum && uSum == bSum && uSum == cSum && uSum == iSum, $"SumBytes mismatch: {uSum} vs {bSum} vs {cSum} vs {iSum}");
+        Require(uSum == dSum && uSum == bSum && uSum == cSum && uSum == iSum, $"SumBytes mismatch: {uSum} vs {bSum} vs {cSum} vs {iSum}");
         Console.WriteLine($"[✓] SumBytes: UniFFISharp (UniFFI)={uSum}, UniFFISharp (BoltFFI)={bSum}, Diplomat={dSum}, CsBindgen={cSum}, Interoptopus={iSum}");
 
         // 8. Generate Bytes
         byte[] uGen = UniFfiBench.BenchGenerateBytes(32);
         byte[] bGen = BoltBench.BenchGenerateBytes(32);
         using var dGen = DiplomatOps.BenchGenerateBytes(32);
-        var cBuf = CsBindgen.cs_bench_generate_bytes(32);
         using var iVec = Interoptopus.interop_bench_generate_bytes(32);
-        Debug.Assert(uGen.Length == 32 && bGen.Length == 32 && dGen.Length == 32 && cBuf.len == 32 && iVec.Count == 32, "GenerateBytes length mismatch");
+        var cBuf = CsBindgen.cs_bench_generate_bytes(32);
         CsBindgen.cs_bench_free_byte_buffer(cBuf);
+        Require(uGen.Length == 32 && bGen.Length == 32 && dGen.Length == 32 && cBuf.len == 32 && iVec.Count == 32, "GenerateBytes length mismatch");
         Console.WriteLine($"[✓] GenerateBytes: UniFFISharp (UniFFI)={uGen.Length}, UniFFISharp (BoltFFI)={bGen.Length}, Diplomat={dGen.Length}, CsBindgen={cBuf.len}, Interoptopus={iVec.Count}");
 
         // 9. Pass Point3D
@@ -162,7 +183,7 @@ public static class Program
         double dDist = DiplomatOps.BenchPassPoint(dPoint);
         double cDist = CsBindgen.cs_bench_pass_point(cPoint);
         double iDist = Interoptopus.interop_bench_pass_point(iPoint);
-        Debug.Assert(Math.Abs(uDist - dDist) < 1e-6 && Math.Abs(uDist - bDist) < 1e-6 && Math.Abs(uDist - cDist) < 1e-6 && Math.Abs(uDist - iDist) < 1e-6, $"PassPoint mismatch");
+        Require(Math.Abs(uDist - dDist) < 1e-6 && Math.Abs(uDist - bDist) < 1e-6 && Math.Abs(uDist - cDist) < 1e-6 && Math.Abs(uDist - iDist) < 1e-6, "PassPoint mismatch");
         Console.WriteLine($"[✓] PassPoint: UniFFISharp (UniFFI)={uDist}, UniFFISharp (BoltFFI)={bDist}, Diplomat={dDist}, CsBindgen={cDist}, Interoptopus={iDist}");
 
         // 10. Roundtrip Point3D
@@ -171,10 +192,10 @@ public static class Program
         var dRtPoint = DiplomatOps.BenchRoundtripPoint(dPoint, 10.0, 20.0, 30.0);
         var cRtPoint = CsBindgen.cs_bench_roundtrip_point(cPoint, 10.0, 20.0, 30.0);
         var iRtPoint = Interoptopus.interop_bench_roundtrip_point(iPoint, 10.0, 20.0, 30.0);
-        Debug.Assert(uRtPoint.X == dRtPoint.X && uRtPoint.Y == dRtPoint.Y && uRtPoint.Z == dRtPoint.Z, "RoundtripPoint mismatch");
-        Debug.Assert(uRtPoint.X == bRtPoint.X && uRtPoint.Y == bRtPoint.Y && uRtPoint.Z == bRtPoint.Z, "RoundtripPoint BoltFFI mismatch");
-        Debug.Assert(uRtPoint.X == cRtPoint.x && uRtPoint.Y == cRtPoint.y && uRtPoint.Z == cRtPoint.z, "RoundtripPoint csbindgen mismatch");
-        Debug.Assert(uRtPoint.X == iRtPoint.x && uRtPoint.Y == iRtPoint.y && uRtPoint.Z == iRtPoint.z, "RoundtripPoint interoptopus mismatch");
+        Require(uRtPoint.X == dRtPoint.X && uRtPoint.Y == dRtPoint.Y && uRtPoint.Z == dRtPoint.Z, "RoundtripPoint mismatch");
+        Require(uRtPoint.X == bRtPoint.X && uRtPoint.Y == bRtPoint.Y && uRtPoint.Z == bRtPoint.Z, "RoundtripPoint BoltFFI mismatch");
+        Require(uRtPoint.X == cRtPoint.x && uRtPoint.Y == cRtPoint.y && uRtPoint.Z == cRtPoint.z, "RoundtripPoint csbindgen mismatch");
+        Require(uRtPoint.X == iRtPoint.x && uRtPoint.Y == iRtPoint.y && uRtPoint.Z == iRtPoint.z, "RoundtripPoint interoptopus mismatch");
         Console.WriteLine($"[✓] RoundtripPoint: UniFFISharp (UniFFI)=({uRtPoint.X},{uRtPoint.Y},{uRtPoint.Z}), UniFFISharp (BoltFFI)=({bRtPoint.X},{bRtPoint.Y},{bRtPoint.Z}), Diplomat=({dRtPoint.X},{dRtPoint.Y},{dRtPoint.Z}), CsBindgen=({cRtPoint.x},{cRtPoint.y},{cRtPoint.z}), Interoptopus=({iRtPoint.x},{iRtPoint.y},{iRtPoint.z})");
 
         // 11. Pass UserInfo
@@ -188,7 +209,7 @@ public static class Program
         ulong dUserRes = DiplomatOps.BenchPassUserInfo(dUser);
         ulong cUserRes = CsBindgen.cs_bench_pass_user_info(cUser);
         ulong iUserRes = Interoptopus.interop_bench_pass_user_info(iUser);
-        Debug.Assert(uUserRes == dUserRes && uUserRes == bUserRes && uUserRes == cUserRes && uUserRes == iUserRes, $"PassUserInfo mismatch");
+        Require(uUserRes == dUserRes && uUserRes == bUserRes && uUserRes == cUserRes && uUserRes == iUserRes, "PassUserInfo mismatch");
         Console.WriteLine($"[✓] PassUserInfo: UniFFISharp (UniFFI)={uUserRes}, UniFFISharp (BoltFFI)={bUserRes}, Diplomat={dUserRes}, CsBindgen={cUserRes}, Interoptopus={iUserRes}");
 
         // 12. Counter Object
@@ -213,7 +234,7 @@ public static class Program
         iCounter.Increment(50);
         ulong iCounterVal = iCounter.Get();
 
-        Debug.Assert(uCounterVal == 150 && bCounterVal == 150 && dCounterVal == 150 && cCounterVal == 150 && iCounterVal == 150, $"Counter mismatch");
+        Require(uCounterVal == 150 && bCounterVal == 150 && dCounterVal == 150 && cCounterVal == 150 && iCounterVal == 150, "Counter mismatch");
         Console.WriteLine($"[✓] Counter: UniFFISharp (UniFFI)={uCounterVal}, UniFFISharp (BoltFFI)={bCounterVal}, Diplomat={dCounterVal}, CsBindgen={cCounterVal}, Interoptopus={iCounterVal}");
 
         // 13. Result Success
@@ -222,7 +243,7 @@ public static class Program
         long dSucc = DiplomatOps.BenchParsePositive(42);
         var cSucc = CsBindgen.cs_bench_parse_positive(42);
         var iSucc = Interoptopus.interop_bench_parse_positive(42);
-        Debug.Assert(uSucc == 84 && bSucc == 84 && dSucc == 84 && cSucc.is_ok && cSucc.ok == 84 && iSucc.IsOk && iSucc.AsOk() == 84, $"Result success mismatch");
+        Require(uSucc == 84 && bSucc == 84 && dSucc == 84 && cSucc.is_ok && cSucc.ok == 84 && iSucc.IsOk && iSucc.AsOk() == 84, "Result success mismatch");
         Console.WriteLine($"[✓] ResultSuccess: UniFFISharp (UniFFI)={uSucc}, UniFFISharp (BoltFFI)={bSucc}, Diplomat={dSucc}, CsBindgen={cSucc.ok}, Interoptopus={iSucc.AsOk()}");
 
         // 14. Result Failure
@@ -232,7 +253,7 @@ public static class Program
 
         bool bThrew = false;
         try { BoltBench.BoltBenchParsePositive(-5); }
-        catch { bThrew = true; }
+        catch (UniFFISharp.Exceptions.UniffiException ex) when (ex.Message.Contains("Invalid value")) { bThrew = true; }
 
         bool dThrew = false;
         try { DiplomatOps.BenchParsePositive(-5); }
@@ -244,20 +265,21 @@ public static class Program
         var iFail = Interoptopus.interop_bench_parse_positive(-5);
         bool iThrew = iFail.IsErr;
 
-        Debug.Assert(uThrew && dThrew && cThrew && iThrew, $"Result error mismatch");
+        Require(uThrew && bThrew && dThrew && cThrew && iThrew, "Result error mismatch");
         Console.WriteLine($"[✓] ResultFailure: UniFFISharp (UniFFI)={uThrew}, UniFFISharp (BoltFFI)={bThrew}, Diplomat={dThrew}, CsBindgen={cThrew}, Interoptopus={iThrew}");
 
         // 15. Callback
         long uCbVal = UniFfiBench.BenchInvokeCallback(new UniVerifySimpleCb(), 10);
         long bCbVal = BoltBench.BoltBenchInvokeCallback(new BoltVerifySimpleCb(), 10);
         long iCbVal = Interoptopus.interop_bench_invoke_callback(val => val * 3, 10);
-        Debug.Assert(uCbVal == 30 && bCbVal == 30 && iCbVal == 30, $"Callback mismatch: UniFFISharp (UniFFI)={uCbVal}, UniFFISharp (BoltFFI)={bCbVal}, Interoptopus={iCbVal}");
+        Require(uCbVal == 30 && bCbVal == 30 && iCbVal == 30, $"Callback mismatch: UniFFISharp (UniFFI)={uCbVal}, UniFFISharp (BoltFFI)={bCbVal}, Interoptopus={iCbVal}");
         Console.WriteLine($"[✓] Callback: UniFFISharp (UniFFI)={uCbVal}, UniFFISharp (BoltFFI)={bCbVal}, Interoptopus={iCbVal}");
 
         // 16. Async Service (Tokio native async)
+        VerifyUniFFIAsync().WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
         using var iAsync = InteroptopusBench.BenchAsyncService.Create();
         ulong iAsyncRes = iAsync.Compute(21, 10).GetAwaiter().GetResult();
-        Debug.Assert(iAsyncRes == 42, $"Async mismatch: {iAsyncRes}");
+        Require(iAsyncRes == 42, $"Async mismatch: {iAsyncRes}");
         Console.WriteLine($"[✓] AsyncService (Tokio): Interoptopus={iAsyncRes}");
 
         Console.WriteLine("\n ALL FIVE IMPLEMENTATIONS (UniFFISharp (UniFFI), UniFFISharp (BoltFFI), Diplomat, CsBindgen, Interoptopus) PASSED FUNCTIONAL VERIFICATION!");

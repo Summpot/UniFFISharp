@@ -16,19 +16,25 @@ param(
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
+# PowerShell's Stop preference alone does not fail on a native nonzero exit.
+function Invoke-BenchmarkTool([scriptblock] $Command) {
+    & $Command
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
 Set-Location $ScriptDir
 
 if ($Clean) {
     Write-Host "[1/5] Cleaning previous build artifacts..." -ForegroundColor Cyan
-    cargo clean
-    dotnet clean -c Release
+    Invoke-BenchmarkTool { cargo clean }
+    Invoke-BenchmarkTool { dotnet clean -c Release }
 }
 
 Write-Host "[1/4] Building Rust Workspace (crates/*)..." -ForegroundColor Cyan
-cargo build --release
+Invoke-BenchmarkTool { cargo build --release }
 
 Write-Host "[2/4] Generating Interoptopus C# bindings..." -ForegroundColor Cyan
-cargo run --release --bin generate_interoptopus
+Invoke-BenchmarkTool { cargo run --release --bin generate_interoptopus }
 
 Write-Host "[3/4] Generating Diplomat C# bindings..." -ForegroundColor Cyan
 $DiplomatOut = "UniFFISharp.Benchmark/Generated/Diplomat"
@@ -39,7 +45,7 @@ if (-not (Get-Command "diplomat-tool" -ErrorAction SilentlyContinue)) {
         Write-Error "diplomat-tool CLI not found in PATH. Please run 'cargo install diplomat-tool'."
     }
 } else {
-    diplomat-tool dotnet $DiplomatOut -e crates/diplomat_bench/src/lib.rs
+    Invoke-BenchmarkTool { diplomat-tool dotnet $DiplomatOut -e crates/diplomat_bench/src/lib.rs }
 }
 
 # Ensure BenchCounter.Manual.cs exists for deterministic IDisposable
@@ -62,11 +68,11 @@ public partial class BenchCounter : IDisposable
 }
 
 Write-Host "[4/4] Building .NET Benchmark Project..." -ForegroundColor Cyan
-dotnet build UniFFISharp.Benchmark/UniFFISharp.Benchmark.csproj -c Release
+Invoke-BenchmarkTool { dotnet build UniFFISharp.Benchmark/UniFFISharp.Benchmark.csproj -c Release }
 
 if ($Verify) {
     Write-Host "`n=== Running Functional Verification Tests ===" -ForegroundColor Green
-    dotnet run -c Release --project UniFFISharp.Benchmark --no-build -- --verify
+    Invoke-BenchmarkTool { dotnet run -c Release --project UniFFISharp.Benchmark --no-build -- --verify }
     exit 0
 }
 
@@ -82,7 +88,7 @@ if ($Short) {
 
 if ($BenchArgs.Count -gt 0) {
     Write-Host "`n=== Launching BenchmarkDotNet with args: $BenchArgs ===" -ForegroundColor Green
-    dotnet run -c Release --project UniFFISharp.Benchmark --no-build -- $BenchArgs
+    Invoke-BenchmarkTool { dotnet run -c Release --project UniFFISharp.Benchmark --no-build -- $BenchArgs }
 } else {
     Write-Host "`nBuild complete. To run benchmarks:" -ForegroundColor Green
     Write-Host "  pwsh ./build.ps1 -Verify                (Run functional verification for all 5 frameworks)"
