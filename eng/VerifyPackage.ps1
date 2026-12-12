@@ -43,6 +43,27 @@ foreach ($tfm in 'net8.0', 'net10.0') {
     Invoke-PackageCheck { dotnet "$dir/App/bin/Release/$tfm/App.dll" }
 }
 
+# Inspect the package's build and clean arguments without running Cargo clean.
+$probe = New-Item -ItemType Directory -Path "$work/cargo-probe"
+$manifest = Join-Path $probe.FullName 'Cargo.toml'
+Set-Content -LiteralPath $manifest -Value '[workspace]'
+$cargoProps = $props + @("-p:UniFFICargoManifestPath=$manifest", '-p:UniFFIPackageName=probe-crate',
+                        '-p:UniFFICargoClean=true', '-p:_CargoExecutable=echo')
+$bindings = Join-Path $dir 'Bindings/Bindings.csproj'
+foreach ($specified in 'true', 'false') {
+    $output = Invoke-PackageCheck {
+        dotnet msbuild $bindings -nologo @cargoProps "-p:UniFFICargoPackageSpecified=$specified" `
+            '-t:_UniFFIRunCargoCore,UniFFICleanCargo' '-getProperty:_CargoCommand,_CargoCleanCommand'
+    }
+    $commands = ($output | ConvertFrom-Json).Properties
+    foreach ($command in $commands._CargoCommand, $commands._CargoCleanCommand) {
+        if (!$command.Contains("--manifest-path ""$manifest""") -or
+            $command.Contains(' --package "probe-crate"') -ne ($specified -eq 'true')) {
+            throw "Unexpected Cargo arguments in $command"
+        }
+    }
+}
+
 # Query MSBuild directly without requiring the NativeAOT toolchain.
 foreach ($project in 'Bindings', 'Bridge', 'App') {
     $path = Join-Path $dir "$project/$project.csproj"
