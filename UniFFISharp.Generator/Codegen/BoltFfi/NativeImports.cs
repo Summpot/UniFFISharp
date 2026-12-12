@@ -34,6 +34,27 @@ internal sealed partial class BoltFfiEmitter
             : $"{directType} {Name}";
     }
 
+    // A fallible export returns an encoded error and writes its success value
+    // through an out pointer. The native class handle carrier is a u64, even
+    // when the managed wrapper stores the underlying pointer as nint.
+    private readonly struct NativeResult
+    {
+        internal readonly string ValueType;
+        internal readonly bool Fallible;
+        internal bool HasOutValue => Fallible && ValueType != "void";
+        internal string ReturnType => Fallible ? "FfiBuf" : ValueType;
+
+        internal NativeResult(BoltFfiEmitter emitter, BoltFfiFunctionDecl call, CallKind kind)
+        {
+            Fallible = call.HasError;
+            ValueType = kind == CallKind.Initializer || call.ReturnType.Kind == BoltFfiTypeKind.Class
+                ? Fallible ? "ulong" : "nint"
+                : emitter.MapNativeType(call.ReturnType);
+        }
+
+        internal string Handle(string value) => Fallible ? $"unchecked((nint)checked((nuint){value}))" : value;
+    }
+
     private static (string Poll, string Complete, string Cancel, string Free) AsyncSymbols(BoltFfiFunctionDecl func, CallKind kind)
     {
         // A class member can use the historical implicit suffixes. Free functions
@@ -78,20 +99,13 @@ internal sealed partial class BoltFfiEmitter
             foreach (var p in call.Parameters)
                 parameters.Add(new NativeParameter(this, p).Declaration);
 
-            // Initializers return an owned handle. A fallible function or method
-            // returns an error buffer and writes a non-void result through an out pointer.
-            bool initializer = kind == CallKind.Initializer;
-            bool fallible = !initializer && call.HasError;
-            string valueType = initializer ? "nint" : MapNativeType(call.ReturnType);
-            string result = fallible ? "FfiBuf" : valueType;
-            bool hasOutValue = fallible && call.ReturnType.Kind != BoltFfiTypeKind.Void;
-
+            var result = new NativeResult(this, call, kind);
             if (!call.IsAsync)
             {
-                if (hasOutValue) parameters.Add($"out {valueType} out_val");
+                if (result.HasOutValue) parameters.Add($"out {result.ValueType} out_val");
                 bool suppress = Arbitration.MethodEmissionConfig.ShouldSuppressGCTransition(
                     methodConfigs, owner, call.Name.ToPascalCase(), call.Name.ToSnakeCase(), call.IsAsync);
-                Import(call.Symbol, result, string.Join(", ", parameters), suppress);
+                Import(call.Symbol, result.ReturnType, string.Join(", ", parameters), suppress);
                 return;
             }
 
@@ -99,8 +113,8 @@ internal sealed partial class BoltFfiEmitter
             var symbols = AsyncSymbols(call, kind);
             Import(call.Symbol, "nint", string.Join(", ", parameters));
             Import(symbols.Poll, "sbyte", "nint future, ulong callbackData, nint callback");
-            string output = hasOutValue ? $", out {valueType} outValue" : "";
-            Import(symbols.Complete, result, $"nint future, out FfiStatus status{output}");
+            string output = result.HasOutValue ? $", out {result.ValueType} outValue" : "";
+            Import(symbols.Complete, result.ReturnType, $"nint future, out FfiStatus status{output}");
             Import(symbols.Cancel, "void", "nint future");
             Import(symbols.Free, "void", "nint future");
         }

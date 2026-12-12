@@ -1,5 +1,7 @@
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
+using UniFFISharp.BoltFfi;
 using UniFFISharp.Generator.Codegen;
 using UniFFISharp.Generator.Metadata.BoltFfi;
 using Xunit;
@@ -47,5 +49,48 @@ public class BoltFfiInitializerTests
         Assert.NotNull(type.GetConstructor([typeof(string)]));
         Assert.Equal(type, type.GetMethod("WithConfig")!.ReturnType);
         Assert.Equal(typeof(Task<>).MakeGenericType(type), type.GetMethod("LoadAsync")!.ReturnType);
+    }
+
+    [Theory]
+    [InlineData("String")]
+    [InlineData("I64")]
+    public void FallibleConstructorsAndFactoriesWriteHandlesAndReturnErrors(string parameter)
+    {
+        var library = Library();
+        var cls = library.Bindings.Native!.Decls.Single().Class!;
+        cls.Initializers[0].Parameters[0].Type = BoltFfiType.ParsePrimitive(parameter);
+        foreach (var init in cls.Initializers)
+        {
+            init.HasError = true;
+            init.ErrorType = BoltFfiType.ParsePrimitive("String");
+            init.ReturnType = BoltFfiType.Class("Session");
+        }
+
+        library.Bindings.Native.Decls.Add(new()
+        {
+            Kind = BoltFfiDeclKind.Function,
+            Function = new()
+            {
+                Name = new() { Parts = { "lookup" } }, Symbol = "lookup_session",
+                ReturnType = BoltFfiType.Class("Session"), HasError = true,
+                ErrorType = BoltFfiType.ParsePrimitive("String")
+            }
+        });
+        string source = BoltFfiCodeGenerator.Generate(library, "sessions.dll", "Sessions");
+        var assembly = GeneratedBindings.Compile(source);
+        var type = assembly.GetType("Sessions.Session", true)!;
+        Assert.NotNull(type.GetConstructor([parameter == "String" ? typeof(string) : typeof(long)]));
+        Assert.Equal(type, type.GetMethod("WithConfig")!.ReturnType);
+        Assert.Equal(typeof(Task<>).MakeGenericType(type), type.GetMethod("LoadAsync")!.ReturnType);
+
+        var imports = assembly.GetType("Sessions.NativeMethods", true)!;
+        foreach (string symbol in new[] { "new_session", "create_session", "boltffi_async_load_session_complete", "lookup_session" })
+        {
+            var method = imports.GetMethod(symbol, BindingFlags.Static | BindingFlags.NonPublic)!;
+            Assert.Equal(typeof(FfiBuf), method.ReturnType);
+            var handle = method.GetParameters().Last();
+            Assert.True(handle.IsOut);
+            Assert.Equal(typeof(ulong).MakeByRefType(), handle.ParameterType);
+        }
     }
 }

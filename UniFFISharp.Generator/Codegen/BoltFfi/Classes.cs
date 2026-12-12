@@ -68,7 +68,7 @@ internal sealed partial class BoltFfiEmitter
 
             AppendMethodDocumentation(sb, init, false);
             string call;
-            if (init.Parameters.Any(p => NeedsWireBuffer(p.Type)))
+            if (init.HasError || init.Parameters.Any(p => NeedsWireBuffer(p.Type)))
             {
                 string helperName = $"__Create_{init.Symbol}";
                 EmitMethod(sb, init, CallKind.Initializer, helperName);

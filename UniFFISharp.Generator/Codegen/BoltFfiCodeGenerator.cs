@@ -289,9 +289,9 @@ internal sealed partial class BoltFfiEmitter(
             }
         }
 
-        string nativeRet = MapNativeType(returnType);
-        bool hasNonVoidErrorReturn = func.HasError && !isAsync && returnType.Kind != BoltFfiTypeKind.Void;
-        if (hasNonVoidErrorReturn)
+        var result = new NativeResult(this, func, kind);
+        string nativeRet = result.ValueType;
+        if (!isAsync && result.HasOutValue)
         {
             if (nativeRet != retType)
             {
@@ -353,7 +353,7 @@ internal sealed partial class BoltFfiEmitter(
         {
             sb.AppendLine($"{curIndent}asyncFutureHandle = {callExpr};");
         }
-        else if (func.HasError)
+        else if (result.Fallible)
         {
             sb.AppendLine($"{curIndent}var errBuf = {callExpr};");
             sb.AppendLine($"{curIndent}if (errBuf.ptr != 0 && errBuf.len > 0)");
@@ -378,7 +378,9 @@ internal sealed partial class BoltFfiEmitter(
             sb.AppendLine($"{curIndent}        if (errBuf.ptr != 0) NativeMethods.boltffi_free_buf(errBuf);");
             sb.AppendLine($"{curIndent}    }}");
             sb.AppendLine($"{curIndent}}}");
-            if (retType != "void")
+            if (rawHandle)
+                sb.AppendLine($"{curIndent}return {result.Handle("outNativeVal")};");
+            else if (retType != "void")
             {
                 if (nativeRet != retType)
                 {
@@ -393,7 +395,7 @@ internal sealed partial class BoltFfiEmitter(
                     else if (returnType.Kind == BoltFfiTypeKind.Class)
                     {
                         string targetCls = !string.IsNullOrEmpty(returnType.CustomTypeName) ? ToPascal(returnType.CustomTypeName) : retType;
-                        sb.AppendLine($"{curIndent}return new {targetCls}(outNativeVal, true);");
+                        sb.AppendLine($"{curIndent}return new {targetCls}({result.Handle("outNativeVal")}, true);");
                     }
                     else if (returnType.Kind == BoltFfiTypeKind.Bool)
                     {
@@ -514,7 +516,7 @@ internal sealed partial class BoltFfiEmitter(
             sb.AppendLine($"{ai}    static (future, cbData, cb) => NativeMethods.{symbols.Poll}(future, cbData, cb),");
             sb.AppendLine($"{ai}    static (future, cancellationToken) =>");
             sb.AppendLine($"{ai}    {{");
-            if (func.HasError)
+            if (result.Fallible)
             {
                 string outValue = isVoid ? "" : $", out {nativeRet} retVal";
                 sb.AppendLine($"{ai}        var errBuf = NativeMethods.{symbols.Complete}(future, out FfiStatus status{outValue});");
@@ -544,7 +546,7 @@ internal sealed partial class BoltFfiEmitter(
                 if (NeedsWireBuffer(returnType))
                     sb.AppendLine($"{ai}        try {{ var reader = new WireReader(retVal); return {WireReadExpr(returnType)}; }} finally {{ if (retVal.ptr != 0) NativeMethods.boltffi_free_buf(retVal); }}");
                 else if (returnType.Kind == BoltFfiTypeKind.Class)
-                    sb.AppendLine($"{ai}        return new {retType}(retVal, true);");
+                    sb.AppendLine($"{ai}        return new {retType}({result.Handle("retVal")}, true);");
                 else if (returnType.Kind == BoltFfiTypeKind.Bool)
                     sb.AppendLine($"{ai}        return retVal != 0;");
                 else sb.AppendLine($"{ai}        return retVal;");
