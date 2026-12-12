@@ -66,12 +66,7 @@ public class BoltFfiCodegenAndArbitrationTests
         var env = GeometryFixture.Bolt();
         string source = BoltFfiCodeGenerator.Generate(env, "geometry_core.dll", "Geometry.Core");
 
-        var syntaxTree = CSharpSyntaxTree.ParseText(source);
-        var errors = syntaxTree.GetDiagnostics()
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .ToList();
-
-        Assert.Empty(errors);
+        GeneratedBindings.AssertCompiles(source);
     }
 
     [Fact]
@@ -292,12 +287,7 @@ public class BoltFfiCodegenAndArbitrationTests
         Assert.Contains("internal static extern void boltffi_database_session_close(nint handle);", source);
         Assert.Contains("internal static extern void boltffi_release_database_session(nint handle);", source);
 
-        // Verify syntax validity
-        var syntaxTree = CSharpSyntaxTree.ParseText(source);
-        var errors = syntaxTree.GetDiagnostics()
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .ToList();
-        Assert.Empty(errors);
+        GeneratedBindings.AssertCompiles(source);
     }
 
     [Fact]
@@ -378,12 +368,7 @@ public class BoltFfiCodegenAndArbitrationTests
         Assert.Contains("writer.WriteF64(Radius);", source);
         Assert.Contains("writer.WriteU32(2);", source);
 
-        // Verify syntax validity
-        var syntaxTree = CSharpSyntaxTree.ParseText(source);
-        var errors = syntaxTree.GetDiagnostics()
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .ToList();
-        Assert.Empty(errors);
+        GeneratedBindings.AssertCompiles(source);
     }
 
     [Fact]
@@ -676,12 +661,7 @@ public class BoltFfiCodegenAndArbitrationTests
         Assert.Contains("internal static BoltFFICallbackHandle Create(IEventListener? callback)", source);
         Assert.Contains("EventListenerProxy : IEventListener", source);
 
-        // Verify syntax validity
-        var syntaxTree = CSharpSyntaxTree.ParseText(source);
-        var errors = syntaxTree.GetDiagnostics()
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .ToList();
-        Assert.Empty(errors);
+        GeneratedBindings.AssertCompiles(source);
     }
 
     [Fact]
@@ -801,12 +781,7 @@ public class BoltFfiCodegenAndArbitrationTests
         Assert.Contains("/// Port number.", source);
         Assert.Contains("public static void Connect(string host, int port = 5432)", source);
 
-        // Verify syntax validity
-        var syntaxTree = CSharpSyntaxTree.ParseText(source);
-        var errors = syntaxTree.GetDiagnostics()
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .ToList();
-        Assert.Empty(errors);
+        GeneratedBindings.AssertCompiles(source);
     }
 
     [Fact]
@@ -896,12 +871,7 @@ public class BoltFfiCodegenAndArbitrationTests
         Assert.DoesNotContain("@event_span", source);
         Assert.DoesNotContain("@params_span", source);
 
-        // Verify syntax validity
-        var syntaxTree = CSharpSyntaxTree.ParseText(source);
-        var errors = syntaxTree.GetDiagnostics()
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .ToList();
-        Assert.Empty(errors);
+        GeneratedBindings.AssertCompiles(source);
     }
 
     [Fact]
@@ -964,12 +934,7 @@ public class BoltFfiCodegenAndArbitrationTests
         Assert.Contains("yield break;", source);
         Assert.Contains("yield return item;", source);
 
-        // Verify syntax validity
-        var syntaxTree = CSharpSyntaxTree.ParseText(source);
-        var errors = syntaxTree.GetDiagnostics()
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .ToList();
-        Assert.Empty(errors);
+        GeneratedBindings.AssertCompiles(source);
     }
 
     [Fact]
@@ -1086,12 +1051,7 @@ public class BoltFfiCodegenAndArbitrationTests
         Assert.Contains("unsafe", source);
         Assert.Contains("fixed (byte* query_ptr = query_span)", source);
 
-        // Verify syntax validity
-        var syntaxTree = CSharpSyntaxTree.ParseText(source);
-        var errors = syntaxTree.GetDiagnostics()
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .ToList();
-        Assert.Empty(errors);
+        GeneratedBindings.AssertCompiles(source);
     }
 
     [Fact]
@@ -1195,12 +1155,7 @@ public class BoltFfiCodegenAndArbitrationTests
         Assert.Contains("var errObj = global::Parity.Errors.StorageError.Decode(ref errReader);", source);
         Assert.Contains("if (errObj is global::System.Exception ex) throw ex;", source);
 
-        // Verify syntax validity
-        var syntaxTree = CSharpSyntaxTree.ParseText(source);
-        var errors = syntaxTree.GetDiagnostics()
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .ToList();
-        Assert.Empty(errors);
+        GeneratedBindings.AssertCompiles(source);
     }
 
     [Fact]
@@ -1259,11 +1214,7 @@ public class BoltFfiCodegenAndArbitrationTests
         Assert.Contains("out outNativeVal", source);
         Assert.Contains("try { return outNativeVal.ReadString(); } finally { NativeMethods.boltffi_free_buf(outNativeVal); }", source);
 
-        var syntaxTree = CSharpSyntaxTree.ParseText(source);
-        var errors = syntaxTree.GetDiagnostics()
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .ToList();
-        Assert.Empty(errors);
+        GeneratedBindings.AssertCompiles(source);
     }
 
     [Fact]
@@ -1317,11 +1268,7 @@ public class BoltFfiCodegenAndArbitrationTests
         Assert.Contains("out outNativeVal", source);
         Assert.Contains("try { return outNativeVal.ToArray(); } finally { NativeMethods.boltffi_free_buf(outNativeVal); }", source);
 
-        var syntaxTree = CSharpSyntaxTree.ParseText(source);
-        var errors = syntaxTree.GetDiagnostics()
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .ToList();
-        Assert.Empty(errors);
+        GeneratedBindings.AssertCompiles(source);
     }
 
     [Fact]
@@ -1364,11 +1311,7 @@ public class BoltFfiCodegenAndArbitrationTests
         Assert.DoesNotContain("stream.WriteInt32((int)value)", source);
         Assert.DoesNotContain("(ImageFormat)tag", source);
 
-        var syntaxTree = CSharpSyntaxTree.ParseText(source);
-        var errors = syntaxTree.GetDiagnostics()
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .ToList();
-        Assert.Empty(errors);
+        GeneratedBindings.AssertCompiles(source);
     }
 
     [Fact]
