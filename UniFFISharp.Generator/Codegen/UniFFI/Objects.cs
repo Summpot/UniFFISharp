@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using UniFFISharp.Generator.Metadata;
 
 namespace UniFFISharp.Generator.Codegen;
@@ -208,26 +207,6 @@ public static partial class CodeGenerator
             {
                 AppendCallDocs(cb, m.Docstring, m.Inputs);
                 var (methodName, rawRetType, declaration) = calls.Signature(m.Name, m.Inputs, m.ReturnType, m.IsAsync);
-                bool hasEmbeddedHandles = false;
-                var lowered = new List<(string Type, string Name, string Lower, string? Release)>();
-                var callArgs = new List<string>();
-                foreach (var p in m.Inputs)
-                {
-                    string pEscaped = TypeHelper.ToCamelCase(p.Name);
-                    if (TypeHelper.IsFfiPrimitive(p.Type))
-                    {
-                        callArgs.Add(pEscaped);
-                    }
-                    else
-                    {
-                        string loweredVar = $"{TypeHelper.SanitizeIdentifier(pEscaped)}_lowered";
-                        var plan = new Lowering(p.Type, crateNorm, namespaceResolver);
-                        hasEmbeddedHandles |= plan.TracksHandles;
-                        lowered.Add((plan.NativeType, loweredVar, plan.Lower(pEscaped), plan.Release(loweredVar)));
-                        callArgs.Add(loweredVar);
-                    }
-                }
-
                 string entryPoint = symbols.Method(obj.Name, m.Name);
                 bool isPartialMethod = false;
                 if (options.MethodConfigs != null)
@@ -242,42 +221,7 @@ public static partial class CodeGenerator
                 }
                 string partialMod = isPartialMethod ? "partial " : "";
                 string errorHandler = calls.ErrorHandler(m.Throws);
-                string argsPrefix = callArgs.Count > 0 ? ", " + string.Join(", ", callArgs) : "";
                 bool isStreamNext = streamDesc != null && ReferenceEquals(streamDesc.NextMethod, m);
-
-                void EmitObjectCall(string assignment, string statusArgument)
-                {
-                    string call = $"{assignment}_UniFFILib.{entryPoint}(selfPtr{argsPrefix}{statusArgument});";
-                    if (lowered.Count == 0)
-                    {
-                        cb.AppendLine("var selfPtr = CloneRustArcPtr();");
-                        cb.AppendLine(call);
-                        return;
-                    }
-
-                    if (hasEmbeddedHandles) cb.AppendLine("var __pendingHandles = new LoweredHandles();");
-                    foreach (var value in lowered) cb.AppendLine($"{value.Type} {value.Name} = default;");
-                    cb.AppendLine("IntPtr selfPtr = default;");
-                    using (cb.Block("try"))
-                    {
-                        foreach (var value in lowered) cb.AppendLine($"{value.Name} = {value.Lower};");
-                        cb.AppendLine("selfPtr = CloneRustArcPtr();");
-                        cb.AppendLine(call);
-                    }
-                    // A normal return (including an FFI error status) transfers ownership to Rust.
-                    using (cb.Block("catch"))
-                    {
-                        var releases = new List<string> { $"if (selfPtr != IntPtr.Zero) FfiConverterType{objName}.ReleasePointer(selfPtr);" };
-                        for (int i = lowered.Count - 1; i >= 0; i--)
-                        {
-                            var value = lowered[i];
-                            if (value.Release != null) releases.Add(value.Release);
-                        }
-                        if (hasEmbeddedHandles) releases.Add("__pendingHandles.Release();");
-                        EmitReleases(cb, releases);
-                        cb.AppendLine("throw;");
-                    }
-                }
 
                 if (m.IsAsync)
                 {
@@ -291,7 +235,7 @@ public static partial class CodeGenerator
                         cb.AppendLine("ulong futureHandle;");
                         using (cb.Block("try"))
                         {
-                            EmitObjectCall("futureHandle = ", "");
+                            calls.EmitObjectCall(cb, objName, entryPoint, m);
                         }
                         using (cb.Block("finally"))
                         {
@@ -317,7 +261,7 @@ public static partial class CodeGenerator
                         {
                             cb.AppendLine("var status = new UniffiRustCallStatus();");
                             if (m.ReturnType != null) cb.AppendLine($"{TypeHelper.ToFfiType(m.ReturnType)} res;");
-                            EmitObjectCall(m.ReturnType == null ? "" : "res = ", ", ref status");
+                            calls.EmitObjectCall(cb, objName, entryPoint, m);
                             calls.EmitResult(cb, m.ReturnType, errorHandler);
                         }
                         using (cb.Block("finally"))

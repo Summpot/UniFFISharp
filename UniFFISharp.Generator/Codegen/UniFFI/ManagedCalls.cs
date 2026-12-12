@@ -6,7 +6,7 @@ namespace UniFFISharp.Generator.Codegen;
 
 public static partial class CodeGenerator
 {
-    private readonly struct ManagedCalls(string crate, Func<string, string>? resolve)
+    private readonly partial struct ManagedCalls(string crate, Func<string, string>? resolve)
     {
         internal string Parameters(IReadOnlyList<FnParamMetadata> inputs, bool cancellation)
         {
