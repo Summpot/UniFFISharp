@@ -25,7 +25,7 @@ public static partial class Program
         using var iUtf8 = InteroptopusBench.Utf8String.From(testStr);
         ulong iLen = Interoptopus.interop_bench_string_length(iUtf8);
         Require(uLen == (ulong)testStrBytes.Length && uLen == dLen && uLen == bLen && uLen == cLen && uLen == iLen, $"StringLength mismatch: {uLen} vs {bLen} vs {dLen} vs {cLen} vs {iLen}");
-        Console.WriteLine($"[✓] StringLength: UniFFISharp (UniFFI)={uLen}, UniFFISharp (BoltFFI)={bLen}, Diplomat={dLen}, CsBindgen={cLen}, Interoptopus={iLen}");
+        Report("StringLength", uLen, bLen, dLen, cLen, iLen);
 
         // String Greeting
         string uGreeting = UniFfiBench.BenchStringGreeting("World");
@@ -41,7 +41,7 @@ public static partial class Program
         using var iGreetingUtf8 = Interoptopus.interop_bench_string_greeting(iWorld);
         string iGreeting = iGreetingUtf8.String;
         Require(uGreeting == "Hello, World!" && uGreeting == dGreeting && uGreeting == bGreeting && uGreeting == cGreeting && uGreeting == iGreeting, $"Greeting mismatch: {uGreeting} vs {bGreeting} vs {cGreeting} vs {iGreeting}");
-        Console.WriteLine($"[✓] StringGreeting: UniFFISharp (UniFFI)={uGreeting}, UniFFISharp (BoltFFI)={bGreeting}, Diplomat={dGreeting}, CsBindgen={cGreeting}, Interoptopus={iGreeting}");
+        Report("StringGreeting", uGreeting, bGreeting, dGreeting, cGreeting, iGreeting);
 
         // String Roundtrip
         string uEcho = UniFfiBench.BenchStringRoundtrip("UniFFI-Diplomat");
@@ -57,7 +57,7 @@ public static partial class Program
         using var iEchoRes = Interoptopus.interop_bench_string_roundtrip(iEchoUtf8);
         string iEcho = iEchoRes.String;
         Require(uEcho == "echo: UniFFI-Diplomat" && uEcho == dEcho && uEcho == bEcho && uEcho == cEcho && uEcho == iEcho, "Echo mismatch");
-        Console.WriteLine($"[✓] StringRoundtrip: UniFFISharp (UniFFI)={uEcho}, UniFFISharp (BoltFFI)={bEcho}, Diplomat={dEcho}, CsBindgen={cEcho}, Interoptopus={iEcho}");
+        Report("StringRoundtrip", uEcho, bEcho, dEcho, cEcho, iEcho);
 
         // Sum Bytes
         byte[] bytes = new byte[] { 1, 2, 3, 4, 5, 10, 20, 30 };
@@ -72,7 +72,7 @@ public static partial class Program
         using var iSlice = InteroptopusBench.SliceByte.From(bytes);
         ulong iSum = Interoptopus.interop_bench_sum_bytes(iSlice);
         Require(uSum == 75 && uSum == dSum && uSum == bSum && uSum == cSum && uSum == iSum, $"SumBytes mismatch: {uSum} vs {bSum} vs {cSum} vs {iSum}");
-        Console.WriteLine($"[✓] SumBytes: UniFFISharp (UniFFI)={uSum}, UniFFISharp (BoltFFI)={bSum}, Diplomat={dSum}, CsBindgen={cSum}, Interoptopus={iSum}");
+        Report("SumBytes", uSum, bSum, dSum, cSum, iSum);
 
         // Generate Bytes
         const int size = 32;
@@ -92,7 +92,7 @@ public static partial class Program
                 Require(uGen[i] == expected && bGen[i] == expected && diplomatBytes[i] == expected &&
                     cBuf.ptr[i] == expected && iVec[i] == expected, $"GenerateBytes content mismatch at index {i}");
             }
-            Console.WriteLine($"[✓] GenerateBytes: UniFFISharp (UniFFI)={uGen.Length}, UniFFISharp (BoltFFI)={bGen.Length}, Diplomat={dGen.Length}, CsBindgen={cBuf.len}, Interoptopus={iVec.Count}");
+            Report("GenerateBytes", uGen.Length, bGen.Length, dGen.Length, cBuf.len, iVec.Count);
         }
         finally
         {

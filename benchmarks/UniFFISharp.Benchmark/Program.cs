@@ -35,7 +35,14 @@ public static partial class Program
         if (!condition) throw new InvalidOperationException(message);
     }
 
-    public static unsafe void RunVerification()
+    private static void Report(
+        string scenario, object uniffi, object bolt, object diplomat, object csBindgen, object interoptopus)
+    {
+        Console.WriteLine($"[✓] {scenario}: UniFFISharp (UniFFI)={uniffi}, UniFFISharp (BoltFFI)={bolt}, " +
+            $"Diplomat={diplomat}, CsBindgen={csBindgen}, Interoptopus={interoptopus}");
+    }
+
+    public static void RunVerification()
     {
         Console.WriteLine("=== Verifying UniFFISharp (UniFFI), UniFFISharp (BoltFFI), Diplomat, CsBindgen & Interoptopus ===");
 

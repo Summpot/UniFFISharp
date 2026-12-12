@@ -40,7 +40,7 @@ public static partial class Program
         ulong iCounterVal = iCounter.Get();
 
         Require(uCounterVal == 150 && bCounterVal == 150 && dCounterVal == 150 && cCounterVal == 150 && iCounterVal == 150, "Counter mismatch");
-        Console.WriteLine($"[✓] Counter: UniFFISharp (UniFFI)={uCounterVal}, UniFFISharp (BoltFFI)={bCounterVal}, Diplomat={dCounterVal}, CsBindgen={cCounterVal}, Interoptopus={iCounterVal}");
+        Report("Counter", uCounterVal, bCounterVal, dCounterVal, cCounterVal, iCounterVal);
 
         // Result Success
         long uSucc = UniFfiBench.BenchParsePositive(42);
@@ -49,7 +49,7 @@ public static partial class Program
         var cSucc = CsBindgen.cs_bench_parse_positive(42);
         var iSucc = Interoptopus.interop_bench_parse_positive(42);
         Require(uSucc == 84 && bSucc == 84 && dSucc == 84 && cSucc.is_ok && cSucc.ok == 84 && iSucc.IsOk && iSucc.AsOk() == 84, "Result success mismatch");
-        Console.WriteLine($"[✓] ResultSuccess: UniFFISharp (UniFFI)={uSucc}, UniFFISharp (BoltFFI)={bSucc}, Diplomat={dSucc}, CsBindgen={cSucc.ok}, Interoptopus={iSucc.AsOk()}");
+        Report("ResultSuccess", uSucc, bSucc, dSucc, cSucc.ok, iSucc.AsOk());
 
         // Result Failure
         bool uThrew = false;
@@ -71,6 +71,6 @@ public static partial class Program
         bool iThrew = iFail.IsErr;
 
         Require(uThrew && bThrew && dThrew && cThrew && iThrew, "Result error mismatch");
-        Console.WriteLine($"[✓] ResultFailure: UniFFISharp (UniFFI)={uThrew}, UniFFISharp (BoltFFI)={bThrew}, Diplomat={dThrew}, CsBindgen={cThrew}, Interoptopus={iThrew}");
+        Report("ResultFailure", uThrew, bThrew, dThrew, cThrew, iThrew);
     }
 }
