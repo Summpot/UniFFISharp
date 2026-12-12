@@ -1,0 +1,48 @@
+<Project>
+
+  <PropertyGroup>
+    <_UniFFIWindowsLibraries>ws2_32.lib;iphlpapi.lib;userenv.lib;bcrypt.lib</_UniFFIWindowsLibraries>
+  </PropertyGroup>
+
+  <Target Name="_UniFFICollectLocalNativeDependency"
+          Condition="'$(_UniFFIImported)' == 'true'"
+          DependsOnTargets="UniFFIBuildCargo;UniFFIEmitInput">
+    <PropertyGroup>
+      <_ResolvedStaticLibPath Condition="'$(UniFFIRustStaticLibrary)' != '' and Exists('$(UniFFIRustStaticLibrary)')">$([System.IO.Path]::GetFullPath('$(UniFFIRustStaticLibrary)'))</_ResolvedStaticLibPath>
+      <_ResolvedStaticLibPath Condition="'$(_ResolvedStaticLibPath)' == '' and '$(UniFFIInputLibrary)' != '' and Exists('$(UniFFIInputLibrary)') and '$(_UniFFIRustLibraryIsArchive)' == 'true'">$([System.IO.Path]::GetFullPath('$(UniFFIInputLibrary)'))</_ResolvedStaticLibPath>
+    </PropertyGroup>
+
+    <ItemGroup Condition="'$(_ResolvedStaticLibPath)' != ''">
+      <UniFFINativeDependency Include="$(_ResolvedStaticLibPath)">
+        <CrateLibName>$([System.IO.Path]::GetFileNameWithoutExtension('$(_ResolvedStaticLibPath)'))</CrateLibName>
+        <TargetOS>$(_UniFFITargetOS)</TargetOS>
+      </UniFFINativeDependency>
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_UniFFICollectChildNativeDependencies">
+    <!-- Query all referenced projects for their UniFFI native static libraries -->
+    <MSBuild Projects="@(ProjectReference)"
+             Targets="GetUniFFINativeDependencies"
+             Properties="UniFFILinkKind=Static;RuntimeIdentifier=$(RuntimeIdentifier)"
+             SkipNonexistentTargets="true"
+             SkipNonexistentProjects="true"
+             Condition="'@(ProjectReference)' != ''">
+      <Output TaskParameter="TargetOutputs" ItemName="_UniFFIChildOutputs" />
+    </MSBuild>
+
+    <!-- SDK project references can expose the same child both directly and via a bridge. -->
+    <ItemGroup>
+      <_CollectedUniFFINativeLibs Include="@(_UniFFIChildOutputs->DistinctWithCase())" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="GetUniFFINativeDependencies"
+          DependsOnTargets="_UniFFICollectLocalNativeDependency;_UniFFICollectChildNativeDependencies"
+          Returns="@(UniFFINativeDependency)">
+    <ItemGroup>
+      <UniFFINativeDependency Include="@(_CollectedUniFFINativeLibs)" />
+    </ItemGroup>
+  </Target>
+
+</Project>

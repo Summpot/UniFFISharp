@@ -8,6 +8,8 @@
     <_BoltFFINamespaceEncoded Condition="'$(BoltFFINamespace)' != ''">$([System.Uri]::EscapeDataString('$(BoltFFINamespace)'))</_BoltFFINamespaceEncoded>
   </PropertyGroup>
 
+  <Import Project="$(MSBuildThisFileDirectory)NativeDependencies.targets" />
+
   <!-- ===================================================================== -->
   <!-- Cargo manifest                                                        -->
   <!-- ===================================================================== -->
@@ -168,10 +170,7 @@
   </PropertyGroup>
 
   <ItemGroup Condition="'$(UniFFILinkKind)' == 'Static' and '$(_UniFFITargetOS)' == 'Windows'">
-    <NativeLibrary Include="ws2_32.lib" />
-    <NativeLibrary Include="iphlpapi.lib" />
-    <NativeLibrary Include="userenv.lib" />
-    <NativeLibrary Include="bcrypt.lib" />
+    <NativeLibrary Include="$(_UniFFIWindowsLibraries)" />
   </ItemGroup>
 
   <!-- Stamp text is "path|utcTicks". The generator reads this instead of the native binary. -->
@@ -308,40 +307,6 @@
     <Exec Command="$(_CargoCleanCommand)"
           WorkingDirectory="$(UniFFICargoManifestDir)"
           ContinueOnError="true" />
-  </Target>
-
-  <!-- ===================================================================== -->
-  <!-- Target for downstream projects to query native static dependencies    -->
-  <!-- ===================================================================== -->
-  <Target Name="GetUniFFINativeDependencies"
-          DependsOnTargets="UniFFIBuildCargo;UniFFIEmitInput"
-          Returns="@(UniFFINativeDependency)">
-
-    <PropertyGroup>
-      <_ResolvedStaticLibPath Condition="'$(UniFFIRustStaticLibrary)' != '' and Exists('$(UniFFIRustStaticLibrary)')">$([System.IO.Path]::GetFullPath('$(UniFFIRustStaticLibrary)'))</_ResolvedStaticLibPath>
-      <_ResolvedStaticLibPath Condition="'$(_ResolvedStaticLibPath)' == '' and '$(UniFFIInputLibrary)' != '' and Exists('$(UniFFIInputLibrary)') and '$(_UniFFIRustLibraryIsArchive)' == 'true'">$([System.IO.Path]::GetFullPath('$(UniFFIInputLibrary)'))</_ResolvedStaticLibPath>
-    </PropertyGroup>
-
-    <ItemGroup Condition="'$(_ResolvedStaticLibPath)' != ''">
-      <UniFFINativeDependency Include="$(_ResolvedStaticLibPath)">
-        <CrateLibName>$([System.IO.Path]::GetFileNameWithoutExtension('$(_ResolvedStaticLibPath)'))</CrateLibName>
-        <TargetOS>$(_UniFFITargetOS)</TargetOS>
-      </UniFFINativeDependency>
-    </ItemGroup>
-
-    <!-- Support transitive project references (A -> B -> C) -->
-    <MSBuild Projects="@(ProjectReference)"
-             Targets="GetUniFFINativeDependencies"
-             Properties="UniFFILinkKind=Static;RuntimeIdentifier=$(RuntimeIdentifier)"
-             SkipNonexistentTargets="true"
-             SkipNonexistentProjects="true"
-             Condition="'@(ProjectReference)' != ''">
-      <Output TaskParameter="TargetOutputs" ItemName="_TransitiveChildNativeDeps" />
-    </MSBuild>
-
-    <ItemGroup>
-      <UniFFINativeDependency Include="@(_TransitiveChildNativeDeps)" />
-    </ItemGroup>
   </Target>
 
 </Project>

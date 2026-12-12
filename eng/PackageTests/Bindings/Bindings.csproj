@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <UniFFIRustLibrary>$(DynamicLibrary)</UniFFIRustLibrary>
+    <UniFFIRustStaticLibrary>$(StaticLibrary)</UniFFIRustStaticLibrary>
+    <UniFFINamespace>UniffiBench</UniFFINamespace>
+    <BoltFFINamespace>UniffiBench.Bolt</BoltFFINamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="UniFFISharp" Version="$(TestPackageVersion)" />
+  </ItemGroup>
+</Project>

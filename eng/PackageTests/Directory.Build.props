@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>$(TestFramework)</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UniFFIAutoBuildCargo>false</UniFFIAutoBuildCargo>
+  </PropertyGroup>
+</Project>

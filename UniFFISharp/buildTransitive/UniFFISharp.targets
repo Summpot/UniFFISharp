@@ -4,22 +4,16 @@
   <Import Project="$(MSBuildThisFileDirectory)..\build\UniFFISharp.targets"
           Condition="'$(_UniFFIImported)' != 'true' and ('$(UniFFIIsDirectReference)' == 'true' or '$(UniFFICrateName)' != '' or '$(UniFFICargoProject)' != '' or '$(UniFFICargoManifestPath)' != '' or Exists('$(MSBuildProjectDirectory)\Cargo.toml'))" />
 
+  <!-- An intermediate project forwards queries without opting into Cargo or generation. -->
+  <Import Project="$(MSBuildThisFileDirectory)..\build\NativeDependencies.targets" Condition="'$(_UniFFIImported)' != 'true'" />
+
   <!-- ===================================================================== -->
   <!-- Transitive native static library resolution for NativeAOT publish     -->
   <!-- ===================================================================== -->
   <Target Name="ResolveTransitiveUniFFINativeLibraries"
+          DependsOnTargets="_UniFFICollectChildNativeDependencies"
           BeforeTargets="SetupOSSpecificProps;WriteIlcRspFileForCompilation;IlcCompile;LinkNative"
           Condition="'$(PublishAot)' == 'true'">
-
-    <!-- Query all referenced projects for their UniFFI native static libraries -->
-    <MSBuild Projects="@(ProjectReference)"
-             Targets="GetUniFFINativeDependencies"
-             Properties="UniFFILinkKind=Static;RuntimeIdentifier=$(RuntimeIdentifier)"
-             SkipNonexistentTargets="true"
-             SkipNonexistentProjects="true"
-             Condition="'@(ProjectReference)' != ''">
-      <Output TaskParameter="TargetOutputs" ItemName="_CollectedUniFFINativeLibs" />
-    </MSBuild>
 
     <!-- Inject resolved static libraries and DirectPInvoke into NativeAOT linker context -->
     <ItemGroup Condition="'@(_CollectedUniFFINativeLibs)' != ''">
@@ -27,7 +21,7 @@
       <DirectPInvoke Include="@(_CollectedUniFFINativeLibs->'%(CrateLibName)')" />
 
       <!-- Required Windows system libraries for Rust static linking -->
-      <NativeLibrary Include="ws2_32.lib;iphlpapi.lib;userenv.lib;bcrypt.lib"
+      <NativeLibrary Include="$(_UniFFIWindowsLibraries)" Exclude="@(NativeLibrary)"
                      Condition="'$(_targetOS)' == 'win' or '$(_UniFFITargetOS)' == 'Windows' or $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win')) or ('$(_targetOS)' == '' and '$(_UniFFITargetOS)' == '' and '$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows')))" />
     </ItemGroup>
 

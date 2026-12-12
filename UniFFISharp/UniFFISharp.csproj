@@ -27,6 +27,7 @@
     <None Include="..\README.md" Pack="true" PackagePath="\" />
     <None Include="build\UniFFISharp.props" Pack="true" PackagePath="build/UniFFISharp.props" />
     <None Include="build\UniFFISharp.targets" Pack="true" PackagePath="build/UniFFISharp.targets" />
+    <None Include="build\NativeDependencies.targets" Pack="true" PackagePath="build/NativeDependencies.targets" />
     <None Include="buildTransitive\UniFFISharp.targets" Pack="true" PackagePath="buildTransitive/UniFFISharp.targets" />
     <None Include="..\UniFFISharp.Generator\bin\$(Configuration)\netstandard2.0\UniFFISharp.Generator.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     <None Include="..\UniFFISharp.Generator\bin\$(Configuration)\netstandard2.0\AsmResolver*.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
