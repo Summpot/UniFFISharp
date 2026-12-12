@@ -7,7 +7,7 @@ namespace UniFFISharp.Generator.Codegen;
 public static partial class CodeGenerator
 {
     private sealed partial class CallbackEmitter(CSharpCodeBuilder cb, string callback, string crate,
-        Func<string, string>? resolve, string[] implementations)
+        Func<string, string>? resolve, CallbackDispatch.Target[] implementations)
     {
         private string ManagedType(UniFFIType type) => TypeHelper.ToCSharpType(type, crate, resolve);
         private string Converter(UniFFIType type) => TypeHelper.ConverterInstance(type, crate, resolve);
@@ -47,8 +47,8 @@ public static partial class CodeGenerator
             for (int i = 0; i < implementations.Length; i++)
             {
                 string keyword = i == 0 ? "if" : "else if";
-                string condition = $"{keyword} (obj is {implementations[i]} direct{i})";
-                string invoke = Invoke($"direct{i}");
+                string condition = $"{keyword} ({implementations[i].Condition("obj")})";
+                string invoke = Invoke(implementations[i].Local);
                 if (method.IsAsync)
                 {
                     cb.AppendLine(condition);

@@ -243,7 +243,7 @@ internal sealed partial class BoltFfiEmitter
             sb.AppendLine();
         }
 
-        internal void EmitBridge(StringBuilder sb, string ifaceName, string[] implementations)
+        internal void EmitBridge(StringBuilder sb, string ifaceName, CallbackDispatch.Target[] implementations)
         {
             var native = new List<string> { "ulong handle" };
             var args = new List<string>();
@@ -287,7 +287,7 @@ internal sealed partial class BoltFfiEmitter
             sb.AppendLine();
         }
 
-        private void EmitDispatch(StringBuilder sb, string[] implementations, List<string> args, bool returns)
+        private void EmitDispatch(StringBuilder sb, CallbackDispatch.Target[] implementations, List<string> args, bool returns)
         {
             string AsNative(string value) => method.ReturnType.Kind == BoltFfiTypeKind.Bool
                 ? $"(byte)({value} ? 1 : 0)" : value;
@@ -309,12 +309,11 @@ internal sealed partial class BoltFfiEmitter
                 ? $"                    if (handled) return {AsNative("result")};"
                 : "                    if (handled) return;");
 
-            for (int i = 0; i < implementations.Length; i++)
+            foreach (var target in implementations)
             {
-                string target = $"direct{i}";
-                sb.AppendLine($"                    if (cb is {implementations[i]} {target})");
+                sb.AppendLine($"                    if ({target.Condition("cb")})");
                 sb.AppendLine("                    {");
-                sb.AppendLine($"                        {Call(target)}");
+                sb.AppendLine($"                        {Call(target.Local)}");
                 if (!returns) sb.AppendLine("                        return;");
                 sb.AppendLine("                    }");
             }

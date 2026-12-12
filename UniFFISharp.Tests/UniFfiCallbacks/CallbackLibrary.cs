@@ -12,7 +12,7 @@ namespace UniFFISharp.Tests;
 internal static class CallbackLibrary
 {
     internal static Type Compile(TraitMethodMetadata[] methods, string fixture, bool specialize = false,
-        bool managedEntries = false)
+        bool managedEntries = false, bool sealedImplementation = true)
     {
         var ci = new ComponentInterface { CrateName = "probe", Namespace = "Probe" };
         ci.CallbackInterfaces.Add(new CallbackInterfaceMetadata { Name = "observer", Methods = [.. methods] });
@@ -21,7 +21,7 @@ internal static class CallbackLibrary
             {
                 Name = "Problem", Shape = EnumShape.ErrorFlat, Variants = [new() { Name = "Failed" }]
             });
-        var candidate = new CallbackImplementationInfo("global::Probe.Sink", "Sink", true, ["IObserver"]);
+        var candidate = new CallbackImplementationInfo("global::Probe.Sink", "Sink", sealedImplementation, ["IObserver"]);
         string source = CodeGenerator.Generate(ci, "probe.dll", null, null, specialize ? [candidate] : null);
         Assert.Equal(specialize, source.Contains("obj is global::Probe.Sink direct0"));
 

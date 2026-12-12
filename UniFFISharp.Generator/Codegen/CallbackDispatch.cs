@@ -8,15 +8,33 @@ namespace UniFFISharp.Generator.Codegen;
 // Keep direct dispatch candidates in declaration order for both callback ABIs.
 internal readonly struct CallbackDispatch(IReadOnlyList<CallbackImplementationInfo>? candidates, string targetNamespace)
 {
-    internal string[] Implementations(string contract)
+    internal readonly struct Target(string typeName, bool isSealed, int index)
     {
-        if (candidates == null || candidates.Count == 0) return Array.Empty<string>();
+        internal string TypeName { get; } = typeName;
+        internal string Local { get; } = $"direct{index}";
+
+        internal string Condition(string receiver)
+        {
+            string pattern = $"{receiver} is {TypeName} {Local}";
+            // A derived type may reimplement the interface without overriding
+            // the candidate method. Let it match its own branch or the fallback.
+            return isSealed ? pattern : $"{pattern} && ((object){receiver}).GetType() == typeof({TypeName})";
+        }
+    }
+
+    internal Target[] Implementations(string contract)
+    {
+        if (candidates == null || candidates.Count == 0) return Array.Empty<Target>();
         string qualified = $"{targetNamespace}.{contract}";
         string global = $"global::{qualified}";
-        return candidates
-            .Where(c => c.ImplementedInterfaces.Any(i => i == contract || i == qualified || i == global))
-            .Select(c => c.FullyQualifiedTypeName)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var targets = new List<Target>();
+        foreach (var candidate in candidates)
+        {
+            if (candidate.ImplementedInterfaces.Any(i => i == contract || i == qualified || i == global) &&
+                seen.Add(candidate.FullyQualifiedTypeName))
+                targets.Add(new Target(candidate.FullyQualifiedTypeName, candidate.IsSealed, targets.Count));
+        }
+        return targets.ToArray();
     }
 }
