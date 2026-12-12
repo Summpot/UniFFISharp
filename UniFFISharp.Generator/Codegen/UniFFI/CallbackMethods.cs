@@ -40,7 +40,7 @@ public static partial class CodeGenerator
 
         private void Dispatch(TraitMethodMetadata method, List<string> arguments, string assignment)
         {
-            string name = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(method.Name), method.IsAsync);
+            string name = ManagedCalls.MethodName(method.Name, method.IsAsync);
             string args = string.Join(", ", arguments);
             string Invoke(string target) => $"{assignment}{target}.{name}({args});";
 

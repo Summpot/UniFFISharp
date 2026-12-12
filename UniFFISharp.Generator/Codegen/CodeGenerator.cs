@@ -86,7 +86,7 @@ public static partial class CodeGenerator
         foreach (var obj in ci.Objects)
         {
             if (IsTypeSuppressed(options, obj.Name, TypeHelper.ToPascalCase(obj.Name))) continue;
-            GenerateObject(cb, obj, crateNorm, ci, namespaceResolver, options);
+            GenerateObject(cb, obj, crateNorm, namespaceResolver, options);
         }
 
         // 4. Callback Interfaces

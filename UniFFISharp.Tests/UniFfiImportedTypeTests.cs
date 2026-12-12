@@ -71,17 +71,7 @@ public class UniFfiImportedTypeTests
     [InlineData(true)]
     public void NullableEnumUsesTheImportedRepresentation(bool importedIsFlat)
     {
-        static EnumMetadata State(bool flat)
-        {
-            var variant = new VariantMetadata { Name = "ready" };
-            if (!flat) variant.Fields.Add(new() { Name = "code", Type = UniFFIType.Primitive(TypeKind.UInt8) });
-            return new EnumMetadata { Name = "state", Variants = { variant } };
-        }
-
-        local.Enums.Add(State(!importedIsFlat));
-        imported.Enums.Add(State(importedIsFlat));
-        var state = new UniFFIType { Kind = TypeKind.Enum, Name = "state", ModulePath = "data_model::api" };
-        var maybe = new UniFFIType { Kind = TypeKind.Option, InnerType = state };
+        var maybe = OptionalState(importedIsFlat);
         local.Records.Add(new() { Name = "wrapper", Fields = { new() { Name = "status", Type = maybe } } });
 
         string present = importedIsFlat ? "Data.State.Ready" : "new Data.State.Ready(3)";
@@ -108,5 +98,46 @@ public class UniFfiImportedTypeTests
             """);
         int expected = importedIsFlat ? 6 : 7;
         Assert.Equal((expected, (long)expected, true), result);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AsyncEnumeratorAndRenamedNextMethodShareTheImportedItemType(bool importedIsFlat)
+    {
+        var stream = new ObjectMetadata
+        {
+            Name = "events",
+            Methods =
+            {
+                new() { Name = "poll", OrigName = "NEXT", IsAsync = true, ReturnType = OptionalState(importedIsFlat) }
+            }
+        };
+        local.Objects.Add(stream);
+        var result = Run("""
+            using System.Collections.Generic;
+            using System.Threading.Tasks;
+            public static class Probe
+            {
+                public static Task<Data.State?> Poll(Client.IEvents stream) => stream.PollAsync();
+                public static bool Run() => typeof(IAsyncEnumerable<Data.State>).IsAssignableFrom(typeof(Client.IEvents));
+            }
+            """);
+        Assert.True(Assert.IsType<bool>(result));
+    }
+
+    private UniFFIType OptionalState(bool importedIsFlat)
+    {
+        static EnumMetadata State(bool flat)
+        {
+            var variant = new VariantMetadata { Name = "ready" };
+            if (!flat) variant.Fields.Add(new() { Name = "code", Type = UniFFIType.Primitive(TypeKind.UInt8) });
+            return new EnumMetadata { Name = "state", Variants = { variant } };
+        }
+
+        local.Enums.Add(State(!importedIsFlat));
+        imported.Enums.Add(State(importedIsFlat));
+        var state = new UniFFIType { Kind = TypeKind.Enum, Name = "state", ModulePath = "data_model::api" };
+        return new UniFFIType { Kind = TypeKind.Option, InnerType = state };
     }
 }

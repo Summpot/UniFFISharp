@@ -5,21 +5,20 @@ namespace UniFFISharp.Generator.Codegen;
 
 public static partial class CodeGenerator
 {
-    private static void GenerateObject(CSharpCodeBuilder cb, ObjectMetadata obj, string crateNorm, ComponentInterface ci, Func<string, string>? namespaceResolver = null, CodeGeneratorOptions? options = null)
+    private static void GenerateObject(CSharpCodeBuilder cb, ObjectMetadata obj, string crateNorm,
+        Func<string, string>? namespaceResolver, CodeGeneratorOptions options)
     {
-        options ??= new CodeGeneratorOptions();
         string objName = TypeHelper.ToPascalCase(obj.Name);
         string ifaceName = "I" + objName;
         var symbols = new NativeSymbols(crateNorm);
         var calls = new ManagedCalls(crateNorm, namespaceResolver);
 
-        var streamDesc = AsyncStreamHeuristic.Detect(obj, ci, options.EffectiveUseNativeUnions);
+        var stream = AsyncStreamHeuristic.FindNext(obj);
+        string? itemType = stream is { } source ? TypeHelper.ToCSharpType(source.Item, crateNorm, namespaceResolver) : null;
 
         // Interface
         AppendDocComment(cb, obj.Docstring);
-        string ifaceInheritance = streamDesc != null
-            ? $": IDisposable, IAsyncEnumerable<{streamDesc.CSharpItemType}>"
-            : ": IDisposable";
+        string ifaceInheritance = itemType != null ? $": IDisposable, IAsyncEnumerable<{itemType}>" : ": IDisposable";
         using (cb.Block($"public partial interface {ifaceName} {ifaceInheritance}"))
         {
             foreach (var m in obj.Methods)
@@ -222,7 +221,7 @@ public static partial class CodeGenerator
                 }
                 string partialMod = isPartialMethod ? "partial " : "";
                 string errorHandler = calls.ErrorHandler(m.Throws);
-                bool isStreamNext = streamDesc != null && ReferenceEquals(streamDesc.NextMethod, m);
+                bool isStreamNext = ReferenceEquals(stream?.Method, m);
 
                 if (m.IsAsync)
                 {
@@ -270,42 +269,8 @@ public static partial class CodeGenerator
                 cb.AppendLine();
             }
 
-            if (streamDesc != null)
-            {
-                string nextMethodName = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(streamDesc.NextMethod.Name), streamDesc.NextMethod.IsAsync);
-
-                cb.AppendLine("/// <summary>");
-                cb.AppendLine($"/// Returns an async enumerator that iterates through the {streamDesc.CSharpItemType} stream.");
-                cb.AppendLine("/// </summary>");
-                cb.AppendLine("/// <param name=\"cancellationToken\">A token that may be used to cancel the read operation.</param>");
-                cb.AppendLine("[SkipLocalsInit]");
-                using (cb.Block($"public async IAsyncEnumerator<{streamDesc.CSharpItemType}> GetAsyncEnumerator(CancellationToken cancellationToken = default)"))
-                {
-                    using (cb.Block("while (!cancellationToken.IsCancellationRequested)"))
-                    {
-                        cb.AppendLine($"var item = await {nextMethodName}ValueTask(cancellationToken).ConfigureAwait(false);");
-                        if (streamDesc.IsValueType)
-                        {
-                            using (cb.Block("if (!item.HasValue)"))
-                            {
-                                cb.AppendLine("yield break;");
-                            }
-                            cb.AppendLine("yield return item.Value;");
-                        }
-                        else
-                        {
-                            using (cb.Block("if (item is null)"))
-                            {
-                                cb.AppendLine("yield break;");
-                            }
-                            cb.AppendLine("yield return item;");
-                        }
-                    }
-                    cb.AppendLine();
-                    cb.AppendLine("cancellationToken.ThrowIfCancellationRequested();");
-                }
-                cb.AppendLine();
-            }
+            if (stream is { } descriptor)
+                EmitAsyncEnumerator(cb, itemType!, ManagedCalls.MethodName(descriptor.Method.Name, isAsync: true));
 
             // Finalizer & IDisposable
             cb.AppendLine($"~{objName}() => Destroy();");

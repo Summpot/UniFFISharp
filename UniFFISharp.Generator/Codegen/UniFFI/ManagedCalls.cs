@@ -20,10 +20,13 @@ public static partial class CodeGenerator
             return string.Join(", ", declarations);
         }
 
+        internal static string MethodName(string name, bool isAsync) =>
+            BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(name), isAsync);
+
         internal (string Name, string RawResult, string Declaration) Signature(string name,
             IReadOnlyList<FnParamMetadata> inputs, UniFFIType? result, bool isAsync, bool callback = false)
         {
-            string managed = BindingNames.WithAsyncSuffix(TypeHelper.ToPascalCase(name), isAsync);
+            string managed = MethodName(name, isAsync);
             string raw = result == null ? "void" : TypeHelper.ToCSharpType(result, crate, resolve);
             string type = isAsync ? (result == null ? "Task" : $"Task<{raw}>") : raw;
             // Foreign callbacks receive no managed cancellation token.

@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using UniFFISharp.Generator.Metadata;
 
 namespace UniFFISharp.Generator.Codegen;
@@ -24,27 +23,21 @@ public static class AsyncStreamHeuristic
 {
     public static AsyncStreamDescriptor? Detect(ObjectMetadata obj, ComponentInterface ci, bool useNativeUnions = false)
     {
-        // 1. Must be an Object (guaranteed by ObjectMetadata)
-        // 2. Contains a method whose name matches "next" (case-insensitive or OrigName)
-        // 3. Inputs.Count == 0 (no parameters other than self)
-        // 4. IsAsync == true
-        // 5. ReturnType != null && ReturnType.Kind == TypeKind.Option && ReturnType.InnerType != null
-        var nextMethod = obj.Methods.FirstOrDefault(m =>
-            (string.Equals(m.Name, "next", StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(m.OrigName, "next", StringComparison.OrdinalIgnoreCase)) &&
-            m.Inputs.Count == 0 &&
-            m.IsAsync &&
-            m.ReturnType != null &&
-            m.ReturnType.Kind == TypeKind.Option &&
-            m.ReturnType.InnerType != null
-        );
+        if (FindNext(obj) is not { } stream) return null;
+        return new AsyncStreamDescriptor(stream.Method, stream.Item, TypeHelper.ToCSharpType(stream.Item),
+            TypeHelper.IsCSharpValueType(stream.Item, ci, useNativeUnions));
+    }
 
-        if (nextMethod == null) return null;
-
-        var itemType = nextMethod.ReturnType!.InnerType!;
-        string csItemType = TypeHelper.ToCSharpType(itemType);
-        bool isValueType = TypeHelper.IsCSharpValueType(itemType, ci, useNativeUnions);
-
-        return new AsyncStreamDescriptor(nextMethod, itemType, csItemType, isValueType);
+    internal static (MethodMetadata Method, UniFFIType Item)? FindNext(ObjectMetadata obj)
+    {
+        foreach (var method in obj.Methods)
+        {
+            if (method.IsAsync && method.Inputs.Count == 0 &&
+                method.ReturnType is { Kind: TypeKind.Option, InnerType: { } item } &&
+                (string.Equals(method.Name, "next", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(method.OrigName, "next", StringComparison.OrdinalIgnoreCase)))
+                return (method, item);
+        }
+        return null;
     }
 }
