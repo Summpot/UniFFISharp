@@ -10,6 +10,22 @@ internal sealed partial class BoltFfiEmitter
     private static string ManagedName(BoltFfiFunctionDecl function) =>
         BindingNames.WithAsyncSuffix(ToPascal(function.Name), function.IsAsync);
 
+    // Qualified keys take priority for instance members. Free and instance methods
+    // both accept the managed name, the unsuffixed name and the original snake case.
+    private static Arbitration.MethodEmissionConfig? ManagedConfig(
+        IReadOnlyDictionary<string, Arbitration.MethodEmissionConfig>? configs,
+        BoltFfiFunctionDecl method, string? owner = null)
+    {
+        if (configs == null) return null;
+        string pascal = ToPascal(method.Name);
+        string name = ManagedName(method);
+        if (owner != null && (configs.TryGetValue($"{owner}.{name}", out var cfg) ||
+                              configs.TryGetValue($"{owner}.{pascal}", out cfg)))
+            return cfg;
+        return configs.TryGetValue(name, out cfg) || configs.TryGetValue(pascal, out cfg) ||
+               configs.TryGetValue(method.Name.ToSnakeCase(), out cfg) ? cfg : null;
+    }
+
     private static string ManagedParameters(BoltFfiFunctionDecl function, bool includeDefaults = true)
     {
         var parameters = new List<string>();
