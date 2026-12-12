@@ -39,7 +39,10 @@ and CodeGenerator changed 24, 17 and 16 times.
 | Done | Incremental inputs, method ownership, crate routing and output (`3ffba18` through `2d5e891`). 214 tests passed. A local Roslyn probe compared 160 sources and 64 diagnostic logs byte for byte across 64 settings. The matrix checks generation, with separate compilation tests for representative outputs. |
 | Done | UniFFI imports, futures, signatures, numeric bindings and converters (`d33b1f9` through `716fa4e`). A compiled fixture exposed four swapped-field decoders. The constructor order and wire order are now tested separately. |
 | Done | BoltFFI encoding, payload bounds and future lifetime (`85f30fc` through `77e95bb`). 276 tests passed. Two cancellation-count tests failed before the fix. Concurrent handle and lifetime tests also passed five repeated runs. |
-| Next | Review file selection, archive bounds, BoltFFI metadata and remaining emitter responsibilities. Verify build integration and package consumers. |
+| Done | Bounded binary parsing and symbol registration (`a248b23` through `0aa0430`). Real Rust/LLVM fixtures for seven targets produced identical metadata names on 19 files. Synthetic tests cover byte order, malformed bounds, index variants and padding. |
+| Done | Cache and build invalidation (`9c86ed2`, `75fb966`). A local consumer regenerated after adding, rewriting and removing adjacent archives. Its original stamp was unchanged and a repeated build skipped compilation. |
+| Done | Package integration (`f56590f` through `6c9a210`). 319 tests passed. The packaged benchmark bindings ran on net8.0, net10.0 and win-x64 NativeAOT. The static test originally failed to link the Windows address-wait APIs. |
+| Next | Review the Cargo invocation, BoltFFI binding plans, emitter ownership, tests and final risks. |
 
 ### Decisions
 
@@ -65,6 +68,14 @@ namespace to paired object-method keys would affect existing source selection.
 Both decisions require a separate compatibility review. The current behavior
 is retained without a fallback path to remove.
 
+The cache tracks path, time and length for the full UniFFI search order
+(`.lib`, `.a`, then the original file). BoltFFI reads only the requested
+file. MSBuild exposes optional `UniFFISidecars` metadata while retaining
+the old stamp. Changing content without changing timestamps or length
+can still evade invalidation. NativeDependencies.targets owns native
+dependency traversal and the Windows system library list. A project
+that only forwards dependencies does not opt in to Cargo.
+
 ### Verification loop
 
 For each change run the affected test class with
@@ -72,3 +83,9 @@ For each change run the affected test class with
 then the full suite. Rebuild the benchmark and compare generated sources for
 emitter changes. Recheck both runtime targets, pack and verify a real consumer
 at integration points. Each local commit is a rollback boundary.
+
+Run `pwsh ./eng/VerifyPackage.ps1` to build the Rust fixture and test the
+local package through an app, an unconfigured bridge and a bindings project.
+Add `-NativeAot` with the host toolchain and .NET 10 native packs available
+in the local NuGet cache. The static check links and runs under `obj/`.
+Neither path uploads the package.
