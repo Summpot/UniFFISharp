@@ -88,20 +88,16 @@ public unsafe ref struct BigEndianStream
     private static void ThrowNegativeBytesToRead() => throw new ArgumentOutOfRangeException("bytesToRead", "Bytes to read cannot be negative.");
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public BigEndianStream(IntPtr data, long length)
-    {
-        if (length < 0) ThrowNegativeLength();
-        if (length > 0 && data == IntPtr.Zero) ThrowNullPointer(nameof(data));
-        _ptr = (byte*)data.ToPointer();
-        _len = length;
-        _pos = 0;
-    }
+    public BigEndianStream(IntPtr data, long length) : this((byte*)data, length, nameof(data)) { }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public BigEndianStream(byte* ptr, long length)
+    public BigEndianStream(byte* ptr, long length) : this(ptr, length, nameof(ptr)) { }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private BigEndianStream(byte* ptr, long length, string parameter)
     {
         if (length < 0) ThrowNegativeLength();
-        if (length > 0 && ptr == null) ThrowNullPointer(nameof(ptr));
+        if (length > 0 && ptr == null) ThrowNullPointer(parameter);
         _ptr = ptr;
         _len = length;
         _pos = 0;
@@ -142,91 +138,55 @@ public unsafe ref struct BigEndianStream
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteUInt8(byte value)
+    private Span<byte> Take(int count)
     {
-        if ((ulong)(_len - _pos) < 1) ThrowUnderflow();
-        _ptr[_pos++] = value;
+        CheckRemaining(count);
+        var slice = new Span<byte>(_ptr + _pos, count);
+        _pos += count;
+        return slice;
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void WriteUInt8(byte value) => Take(1)[0] = value;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteInt8(sbyte value) => WriteUInt8((byte)value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteUInt16(ushort value)
-    {
-        if ((ulong)(_len - _pos) < 2) ThrowUnderflow();
-        BinaryPrimitives.WriteUInt16BigEndian(new Span<byte>(_ptr + _pos, 2), value);
-        _pos += 2;
-    }
+    public void WriteUInt16(ushort value) => BinaryPrimitives.WriteUInt16BigEndian(Take(sizeof(ushort)), value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteInt16(short value)
-    {
-        if ((ulong)(_len - _pos) < 2) ThrowUnderflow();
-        BinaryPrimitives.WriteInt16BigEndian(new Span<byte>(_ptr + _pos, 2), value);
-        _pos += 2;
-    }
+    public void WriteInt16(short value) => BinaryPrimitives.WriteInt16BigEndian(Take(sizeof(short)), value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteUInt32(uint value)
-    {
-        if ((ulong)(_len - _pos) < 4) ThrowUnderflow();
-        BinaryPrimitives.WriteUInt32BigEndian(new Span<byte>(_ptr + _pos, 4), value);
-        _pos += 4;
-    }
+    public void WriteUInt32(uint value) => BinaryPrimitives.WriteUInt32BigEndian(Take(sizeof(uint)), value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteInt32(int value)
-    {
-        if ((ulong)(_len - _pos) < 4) ThrowUnderflow();
-        BinaryPrimitives.WriteInt32BigEndian(new Span<byte>(_ptr + _pos, 4), value);
-        _pos += 4;
-    }
+    public void WriteInt32(int value) => BinaryPrimitives.WriteInt32BigEndian(Take(sizeof(int)), value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteUInt64(ulong value)
-    {
-        if ((ulong)(_len - _pos) < 8) ThrowUnderflow();
-        BinaryPrimitives.WriteUInt64BigEndian(new Span<byte>(_ptr + _pos, 8), value);
-        _pos += 8;
-    }
+    public void WriteUInt64(ulong value) => BinaryPrimitives.WriteUInt64BigEndian(Take(sizeof(ulong)), value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteInt64(long value)
-    {
-        if ((ulong)(_len - _pos) < 8) ThrowUnderflow();
-        BinaryPrimitives.WriteInt64BigEndian(new Span<byte>(_ptr + _pos, 8), value);
-        _pos += 8;
-    }
+    public void WriteInt64(long value) => BinaryPrimitives.WriteInt64BigEndian(Take(sizeof(long)), value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteFloat32(float value)
-    {
-        if ((ulong)(_len - _pos) < 4) ThrowUnderflow();
-        BinaryPrimitives.WriteSingleBigEndian(new Span<byte>(_ptr + _pos, 4), value);
-        _pos += 4;
-    }
+    public void WriteFloat32(float value) => BinaryPrimitives.WriteSingleBigEndian(Take(sizeof(float)), value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteFloat64(double value)
-    {
-        if ((ulong)(_len - _pos) < 8) ThrowUnderflow();
-        BinaryPrimitives.WriteDoubleBigEndian(new Span<byte>(_ptr + _pos, 8), value);
-        _pos += 8;
-    }
+    public void WriteFloat64(double value) => BinaryPrimitives.WriteDoubleBigEndian(Take(sizeof(double)), value);
 
     public void WriteString(string value)
     {
         value ??= string.Empty;
-        if ((ulong)(_len - _pos) < 4) ThrowUnderflow();
+        CheckRemaining(sizeof(int));
         if (value.Length == 0)
         {
             WriteInt32(0);
             return;
         }
 
-        long remaining = _len - (_pos + 4);
-        if (remaining < 0) ThrowUnderflow();
+        long remaining = Remaining - sizeof(int);
         int available = remaining > int.MaxValue ? int.MaxValue : (int)remaining;
 
         if (!Encoding.UTF8.TryGetBytes(value.AsSpan(), new Span<byte>(_ptr + _pos + 4, available), out int bytesWritten))
@@ -235,122 +195,56 @@ public unsafe ref struct BigEndianStream
         }
 
         BinaryPrimitives.WriteInt32BigEndian(new Span<byte>(_ptr + _pos, 4), bytesWritten);
-        _pos += 4 + bytesWritten;
+        _pos += 4L + bytesWritten;
     }
 
-    public void WriteBytes(byte[] bytes)
-    {
-        if (bytes == null || bytes.Length == 0) return;
-        WriteBytes(bytes, 0, bytes.Length);
-    }
+    public void WriteBytes(byte[] bytes) => WriteBytes(bytes.AsSpan());
 
     public void WriteBytes(byte[] bytes, int offset, int count)
     {
-        if (bytes == null) throw new ArgumentNullException(nameof(bytes));
-        if (offset < 0 || count < 0 || offset + count > bytes.Length) throw new ArgumentOutOfRangeException();
-        if (count == 0) return;
-
-        if ((ulong)(_len - _pos) < (ulong)count) ThrowUnderflow();
-        new ReadOnlySpan<byte>(bytes, offset, count).CopyTo(new Span<byte>(_ptr + _pos, count));
-        _pos += count;
+        ArgumentNullException.ThrowIfNull(bytes);
+        if (offset < 0 || count < 0 || offset > bytes.Length - count) throw new ArgumentOutOfRangeException();
+        WriteBytes(bytes.AsSpan(offset, count));
     }
 
-    public void WriteBytes(ReadOnlySpan<byte> bytes)
-    {
-        if (bytes.Length == 0) return;
-        if ((ulong)(_len - _pos) < (ulong)bytes.Length) ThrowUnderflow();
-        bytes.CopyTo(new Span<byte>(_ptr + _pos, bytes.Length));
-        _pos += bytes.Length;
-    }
+    public void WriteBytes(ReadOnlySpan<byte> bytes) => bytes.CopyTo(Take(bytes.Length));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public byte ReadUInt8()
-    {
-        if ((ulong)(_len - _pos) < 1) ThrowUnderflow();
-        return _ptr[_pos++];
-    }
+    public byte ReadUInt8() => Take(1)[0];
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public sbyte ReadInt8() => (sbyte)ReadUInt8();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ushort ReadUInt16()
-    {
-        if ((ulong)(_len - _pos) < 2) ThrowUnderflow();
-        ushort val = BinaryPrimitives.ReadUInt16BigEndian(new ReadOnlySpan<byte>(_ptr + _pos, 2));
-        _pos += 2;
-        return val;
-    }
+    public ushort ReadUInt16() => BinaryPrimitives.ReadUInt16BigEndian(Take(sizeof(ushort)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public short ReadInt16()
-    {
-        if ((ulong)(_len - _pos) < 2) ThrowUnderflow();
-        short val = BinaryPrimitives.ReadInt16BigEndian(new ReadOnlySpan<byte>(_ptr + _pos, 2));
-        _pos += 2;
-        return val;
-    }
+    public short ReadInt16() => BinaryPrimitives.ReadInt16BigEndian(Take(sizeof(short)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public uint ReadUInt32()
-    {
-        if ((ulong)(_len - _pos) < 4) ThrowUnderflow();
-        uint val = BinaryPrimitives.ReadUInt32BigEndian(new ReadOnlySpan<byte>(_ptr + _pos, 4));
-        _pos += 4;
-        return val;
-    }
+    public uint ReadUInt32() => BinaryPrimitives.ReadUInt32BigEndian(Take(sizeof(uint)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int ReadInt32()
-    {
-        if ((ulong)(_len - _pos) < 4) ThrowUnderflow();
-        int val = BinaryPrimitives.ReadInt32BigEndian(new ReadOnlySpan<byte>(_ptr + _pos, 4));
-        _pos += 4;
-        return val;
-    }
+    public int ReadInt32() => BinaryPrimitives.ReadInt32BigEndian(Take(sizeof(int)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ulong ReadUInt64()
-    {
-        if ((ulong)(_len - _pos) < 8) ThrowUnderflow();
-        ulong val = BinaryPrimitives.ReadUInt64BigEndian(new ReadOnlySpan<byte>(_ptr + _pos, 8));
-        _pos += 8;
-        return val;
-    }
+    public ulong ReadUInt64() => BinaryPrimitives.ReadUInt64BigEndian(Take(sizeof(ulong)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public long ReadInt64()
-    {
-        if ((ulong)(_len - _pos) < 8) ThrowUnderflow();
-        long val = BinaryPrimitives.ReadInt64BigEndian(new ReadOnlySpan<byte>(_ptr + _pos, 8));
-        _pos += 8;
-        return val;
-    }
+    public long ReadInt64() => BinaryPrimitives.ReadInt64BigEndian(Take(sizeof(long)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public float ReadFloat32()
-    {
-        if ((ulong)(_len - _pos) < 4) ThrowUnderflow();
-        float val = BinaryPrimitives.ReadSingleBigEndian(new ReadOnlySpan<byte>(_ptr + _pos, 4));
-        _pos += 4;
-        return val;
-    }
+    public float ReadFloat32() => BinaryPrimitives.ReadSingleBigEndian(Take(sizeof(float)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public double ReadFloat64()
-    {
-        if ((ulong)(_len - _pos) < 8) ThrowUnderflow();
-        double val = BinaryPrimitives.ReadDoubleBigEndian(new ReadOnlySpan<byte>(_ptr + _pos, 8));
-        _pos += 8;
-        return val;
-    }
+    public double ReadFloat64() => BinaryPrimitives.ReadDoubleBigEndian(Take(sizeof(double)));
 
     public string ReadString()
     {
         int length = ReadInt32();
         if (length < 0) ThrowUnderflow("Negative string length prefix encountered.");
         if (length == 0) return string.Empty;
-        if ((ulong)(_len - _pos) < (ulong)length) ThrowUnderflow();
+        CheckRemaining(length);
         string str = Encoding.UTF8.GetString(new ReadOnlySpan<byte>(_ptr + _pos, length));
         _pos += length;
         return str;
@@ -360,7 +254,7 @@ public unsafe ref struct BigEndianStream
     {
         if (length < 0) throw new ArgumentOutOfRangeException(nameof(length), "Read length cannot be negative.");
         if (length == 0) return Array.Empty<byte>();
-        if ((ulong)(_len - _pos) < (ulong)length) ThrowUnderflow();
+        CheckRemaining(length);
         byte[] result = new byte[length];
         new ReadOnlySpan<byte>(_ptr + _pos, length).CopyTo(result);
         _pos += length;

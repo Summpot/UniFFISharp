@@ -14,18 +14,7 @@ public struct RustBuffer
     public IntPtr data;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static BigEndianStream MemoryStream(IntPtr data, long length)
-    {
-        if (length < 0)
-        {
-            ThrowNegativeStreamLength();
-        }
-        if (length > 0 && data == IntPtr.Zero)
-        {
-            ThrowNullDataPointer(nameof(data));
-        }
-        return new BigEndianStream(data, length);
-    }
+    public static BigEndianStream MemoryStream(IntPtr data, long length) => new(data, length);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public BigEndianStream AsStream()
@@ -58,16 +47,6 @@ public struct RustBuffer
         }
         return new BigEndianStream(data, (long)capacity);
     }
-
-    [DoesNotReturn]
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ThrowNegativeStreamLength() =>
-        throw new ArgumentOutOfRangeException("length", "Stream length cannot be negative.");
-
-    [DoesNotReturn]
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ThrowNullDataPointer(string paramName) =>
-        throw new ArgumentException("Data pointer cannot be null when length is greater than zero.", paramName);
 
     [DoesNotReturn]
     [MethodImpl(MethodImplOptions.NoInlining)]
