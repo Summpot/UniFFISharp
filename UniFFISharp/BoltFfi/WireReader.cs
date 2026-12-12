@@ -17,10 +17,7 @@ public unsafe ref struct WireReader
     private int position;
 
     public WireReader(FfiBuf buf)
-    {
-        span = buf.ptr != 0 ? new ReadOnlySpan<byte>((byte*)buf.ptr, checked((int)buf.len)) : ReadOnlySpan<byte>.Empty;
-        position = 0;
-    }
+        : this(buf.ptr == 0 ? default : new ReadOnlySpan<byte>((void*)buf.ptr, checked((int)buf.len))) { }
 
     public WireReader(ReadOnlySpan<byte> span)
     {
@@ -40,7 +37,7 @@ public unsafe ref struct WireReader
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void Require(int count, string typeName)
     {
-        if (position + count > span.Length)
+        if ((uint)count > (uint)(span.Length - position))
         {
             ThrowCorruptWireBuffer(count, typeName);
         }
@@ -142,25 +139,23 @@ public unsafe ref struct WireReader
     public nuint ReadNUInt() => checked((nuint)ReadU64());
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public string ReadString()
-    {
-        int strLen = checked((int)ReadU32());
-        if (strLen == 0) return string.Empty;
-        Require(strLen, "string payload");
-        string val = Encoding.UTF8.GetString(span.Slice(position, strLen));
-        position += strLen;
-        return val;
-    }
+    public string ReadString() => Encoding.UTF8.GetString(ReadPayload("string payload"));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public byte[] ReadBytes()
+    public byte[] ReadBytes() => ReadPayload("bytes payload").ToArray();
+
+    // FfiBuf historically accepts short, unframed returns. Nested values always require a prefix.
+    internal ReadOnlySpan<byte> ReadBufferPayload(string name) =>
+        span.Length < sizeof(uint) ? span : ReadPayload(name);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ReadOnlySpan<byte> ReadPayload(string name)
     {
         int count = checked((int)ReadU32());
-        if (count == 0) return Array.Empty<byte>();
-        Require(count, "bytes payload");
-        byte[] bytes = span.Slice(position, count).ToArray();
+        Require(count, name);
+        var payload = span.Slice(position, count);
         position += count;
-        return bytes;
+        return payload;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -195,14 +190,19 @@ public unsafe ref struct WireReader
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Uri ReadUri() => new Uri(ReadString());
 
-    public T[] ReadArray<T>(WireReaderFunc<T> elementReader)
+    private int ReadCount(string kind, int minimumBytes)
     {
         int count = checked((int)ReadU32());
+        int remaining = span.Length - position;
+        if ((long)count * minimumBytes > remaining)
+            ThrowCorruptWireBuffer($"Corrupt wire buffer: {kind} count {count} exceeds remaining buffer bytes {remaining}");
+        return count;
+    }
+
+    public T[] ReadArray<T>(WireReaderFunc<T> elementReader)
+    {
+        int count = ReadCount("array", 1);
         if (count == 0) return Array.Empty<T>();
-        if (count > span.Length - position)
-        {
-            throw new EndOfStreamException($"Corrupt wire buffer: array count {count} exceeds remaining buffer bytes {span.Length - position}");
-        }
         var items = new T[count];
         for (int i = 0; i < count; i++)
         {
@@ -213,12 +213,8 @@ public unsafe ref struct WireReader
 
     public List<T> ReadList<T>(WireReaderFunc<T> elementReader)
     {
-        int count = checked((int)ReadU32());
+        int count = ReadCount("list", 1);
         if (count == 0) return new List<T>(0);
-        if (count > span.Length - position)
-        {
-            ThrowCorruptWireBuffer($"Corrupt wire buffer: list count {count} exceeds remaining buffer bytes {span.Length - position}");
-        }
         var list = new List<T>(count);
         CollectionsMarshal.SetCount(list, count);
         var dest = CollectionsMarshal.AsSpan(list);
@@ -231,12 +227,8 @@ public unsafe ref struct WireReader
 
     public List<string> ReadStringList()
     {
-        int count = checked((int)ReadU32());
+        int count = ReadCount("string list", 4);
         if (count == 0) return new List<string>(0);
-        if ((long)count * 4 > span.Length - position)
-        {
-            ThrowCorruptWireBuffer($"Corrupt wire buffer: string list count {count} exceeds remaining buffer bytes {span.Length - position}");
-        }
         var list = new List<string>(count);
         CollectionsMarshal.SetCount(list, count);
         var dest = CollectionsMarshal.AsSpan(list);
@@ -249,12 +241,8 @@ public unsafe ref struct WireReader
 
     public string[] ReadStringArray()
     {
-        int count = checked((int)ReadU32());
+        int count = ReadCount("string array", 4);
         if (count == 0) return Array.Empty<string>();
-        if ((long)count * 4 > span.Length - position)
-        {
-            ThrowCorruptWireBuffer($"Corrupt wire buffer: string array count {count} exceeds remaining buffer bytes {span.Length - position}");
-        }
         var items = new string[count];
         for (int i = 0; i < items.Length; i++)
         {
@@ -265,17 +253,12 @@ public unsafe ref struct WireReader
 
     public T[] ReadUnmanagedArray<T>() where T : unmanaged
     {
-        int count = checked((int)ReadU32());
+        int count = ReadCount("array", Unsafe.SizeOf<T>());
         if (count == 0) return Array.Empty<T>();
-        int elemSize = Unsafe.SizeOf<T>();
-        long bytesNeeded = (long)count * elemSize;
-        if (bytesNeeded > span.Length - position)
-        {
-            ThrowCorruptWireBuffer($"Corrupt wire buffer: array count {count} exceeds remaining buffer bytes {span.Length - position}");
-        }
+        int bytesNeeded = count * Unsafe.SizeOf<T>();
         var items = new T[count];
-        span.Slice(position, (int)bytesNeeded).CopyTo(MemoryMarshal.AsBytes(items.AsSpan()));
-        position += (int)bytesNeeded;
+        span.Slice(position, bytesNeeded).CopyTo(MemoryMarshal.AsBytes(items.AsSpan()));
+        position += bytesNeeded;
         return items;
     }
 
@@ -305,31 +288,22 @@ public unsafe ref struct WireReader
 
     public List<T> ReadUnmanagedList<T>() where T : unmanaged
     {
-        int count = checked((int)ReadU32());
+        int count = ReadCount("list", Unsafe.SizeOf<T>());
         if (count == 0) return new List<T>(0);
-        int elemSize = Unsafe.SizeOf<T>();
-        long bytesNeeded = (long)count * elemSize;
-        if (bytesNeeded > span.Length - position)
-        {
-            ThrowCorruptWireBuffer($"Corrupt wire buffer: list count {count} exceeds remaining buffer bytes {span.Length - position}");
-        }
+        int bytesNeeded = count * Unsafe.SizeOf<T>();
         var list = new List<T>(count);
         CollectionsMarshal.SetCount(list, count);
         var dest = MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(list));
-        span.Slice(position, (int)bytesNeeded).CopyTo(dest);
-        position += (int)bytesNeeded;
+        span.Slice(position, bytesNeeded).CopyTo(dest);
+        position += bytesNeeded;
         return list;
     }
 
     public Dictionary<TKey, TValue> ReadMap<TKey, TValue>(WireReaderFunc<TKey> keyReader, WireReaderFunc<TValue> valueReader)
         where TKey : notnull
     {
-        int count = checked((int)ReadU32());
+        int count = ReadCount("map", 2);
         if (count == 0) return new Dictionary<TKey, TValue>(0);
-        if ((long)count * 2 > span.Length - position)
-        {
-            throw new EndOfStreamException($"Corrupt wire buffer: map count {count} exceeds remaining buffer bytes {span.Length - position}");
-        }
         var map = new Dictionary<TKey, TValue>(count);
         for (int i = 0; i < count; i++)
         {
@@ -344,7 +318,9 @@ public unsafe ref struct WireReader
         where T : notnull
     {
         int count = checked((int)ReadU32());
-        var set = new HashSet<T>(count);
+        // Custom set elements may be zero-width. Limit the initial allocation while
+        // letting the element reader determine how many bytes each item consumes.
+        var set = new HashSet<T>(Math.Min(count, span.Length - position));
         for (int i = 0; i < count; i++)
         {
             set.Add(elementReader(ref this));

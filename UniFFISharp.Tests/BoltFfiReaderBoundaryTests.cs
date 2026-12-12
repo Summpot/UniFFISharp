@@ -1,0 +1,92 @@
+using System;
+using System.IO;
+using System.Text;
+using UniFFISharp.BoltFfi;
+using Xunit;
+
+namespace UniFFISharp.Tests;
+
+public class BoltFfiReaderBoundaryTests
+{
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("λ𐐷")]
+    public void OwnedBuffersUseTheSamePrefixAsWireReaders(string? text)
+    {
+        var bytes = text == null ? null : Encoding.UTF8.GetBytes(text);
+        var buffer = FfiBuf.FromBytes(bytes);
+        try
+        {
+            Assert.Equal((nuint)(4 + (bytes?.Length ?? 0)), buffer.len);
+            Assert.Equal(buffer.len, buffer.cap);
+            Assert.Equal((nuint)1, buffer.align);
+            Assert.Equal(bytes ?? [], buffer.ToArray());
+            Assert.Equal(text ?? "", buffer.ReadString());
+            var reader = new WireReader(buffer);
+            Assert.Equal(text ?? "", reader.ReadString());
+            Assert.Equal(reader.Length, reader.Position);
+        }
+        finally
+        {
+            FfiBuf.Free(ref buffer);
+        }
+        Assert.Equal((nint)0, buffer.ptr);
+        Assert.Equal((nuint)0, buffer.len);
+        Assert.Empty(buffer.ToArray());
+        Assert.Equal("", buffer.ReadString());
+        FfiBuf.Free(ref buffer);
+    }
+
+    [Fact]
+    public unsafe void ShortUnframedBuffersKeepTheLegacyRawFallback()
+    {
+        byte* bytes = stackalloc byte[3] { 65, 66, 67 };
+        var buffer = new FfiBuf { ptr = (nint)bytes, len = 3, cap = 3, align = 1 };
+        Assert.Equal("ABC", buffer.ReadString());
+        Assert.Equal(new byte[] { 65, 66, 67 }, buffer.ToArray());
+    }
+
+    [Fact]
+    public void PayloadIsLimitedByDeclaredLengthEvenWhenTheAllocationIsLarger()
+    {
+        var buffer = FfiBuf.FromBytes([65, 66, 67, 68]);
+        try
+        {
+            buffer.len = 5;
+            Assert.Throws<EndOfStreamException>(() => buffer.ReadString());
+            Assert.Throws<EndOfStreamException>(() => buffer.ToArray());
+        }
+        finally
+        {
+            FfiBuf.Free(ref buffer);
+        }
+    }
+
+    [Fact]
+    public void PayloadLengthIsCheckedAgainstRemainingBytes()
+    {
+        byte[] truncated = [0xff, 0xff, 0xff, 0x7f];
+        Assert.Throws<EndOfStreamException>(() => new WireReader(truncated).ReadString());
+        Assert.Throws<EndOfStreamException>(() => new WireReader(truncated).ReadBytes());
+        Assert.Throws<OverflowException>(() => new WireReader(new byte[] { 255, 255, 255, 255 }).ReadBytes());
+    }
+
+    [Fact]
+    public void CollectionChecksUseTheMinimumWidthBeforeReadingElements()
+    {
+        byte[] header = [2, 0, 0, 0, 1];
+        static int Unexpected(ref WireReader reader) => throw new InvalidOperationException();
+        Assert.Throws<EndOfStreamException>(() => new WireReader(header).ReadList<int>(Unexpected));
+        Assert.Throws<EndOfStreamException>(() => new WireReader(header).ReadArray<int>(Unexpected));
+        Assert.Throws<EndOfStreamException>(() => new WireReader(header).ReadMap<int, int>(Unexpected, Unexpected));
+        Assert.Throws<EndOfStreamException>(() => new WireReader(header).ReadUnmanagedList<ushort>());
+        Assert.Throws<EndOfStreamException>(() => new WireReader(header).ReadUnmanagedArray<ushort>());
+        Assert.Throws<EndOfStreamException>(() => new WireReader(header).ReadStringList());
+        Assert.Throws<EndOfStreamException>(() => new WireReader(header).ReadStringArray());
+        Assert.Throws<EndOfStreamException>(() => new WireReader(header).ReadSet(static (ref WireReader r) => r.ReadU8()));
+        // A custom set codec may consume no bytes. Its capacity must not depend on unchecked input.
+        var emptyElements = new WireReader(new byte[] { 1, 0, 0, 0 });
+        Assert.Contains(7, emptyElements.ReadSet(static (ref WireReader _) => 7));
+    }
+}

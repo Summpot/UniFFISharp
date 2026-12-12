@@ -15,18 +15,20 @@ public struct FfiBuf
 
     public static FfiBuf Empty => default;
 
-    public static FfiBuf FromBytes(byte[]? bytes)
+    public static unsafe FfiBuf FromBytes(byte[]? bytes)
     {
-        if (bytes == null || bytes.Length == 0)
+        int length = checked(sizeof(uint) + (bytes?.Length ?? 0));
+        nint memory = Marshal.AllocHGlobal(length);
+        try
         {
-            nint emptyMem = Marshal.AllocHGlobal(4);
-            Marshal.WriteInt32(emptyMem, 0);
-            return new FfiBuf { ptr = emptyMem, len = 4, cap = 4, align = 1 };
+            WireEncoding.WriteBytes(new Span<byte>((void*)memory, length), bytes);
+            return new FfiBuf { ptr = memory, len = (nuint)length, cap = (nuint)length, align = 1 };
         }
-        nint mem = Marshal.AllocHGlobal(4 + bytes.Length);
-        Marshal.WriteInt32(mem, bytes.Length);
-        Marshal.Copy(bytes, 0, mem + 4, bytes.Length);
-        return new FfiBuf { ptr = mem, len = (nuint)(4 + bytes.Length), cap = (nuint)(4 + bytes.Length), align = 1 };
+        catch
+        {
+            Marshal.FreeHGlobal(memory);
+            throw;
+        }
     }
 
     public static void Free(ref FfiBuf buf)
@@ -39,34 +41,8 @@ public struct FfiBuf
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public byte[] ToArray()
-    {
-        if (ptr == 0 || len == 0) return Array.Empty<byte>();
-        unsafe
-        {
-            if (len >= 4)
-            {
-                uint byteLen = *(uint*)ptr;
-                if (byteLen == 0) return Array.Empty<byte>();
-                return new ReadOnlySpan<byte>((byte*)ptr + 4, (int)byteLen).ToArray();
-            }
-            return new ReadOnlySpan<byte>((byte*)ptr, checked((int)len)).ToArray();
-        }
-    }
+    public byte[] ToArray() => new WireReader(this).ReadBufferPayload("bytes payload").ToArray();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public string ReadString()
-    {
-        if (ptr == 0 || len == 0) return string.Empty;
-        unsafe
-        {
-            if (len >= 4)
-            {
-                uint strLen = *(uint*)ptr;
-                if (strLen == 0) return string.Empty;
-                return Encoding.UTF8.GetString((byte*)ptr + 4, (int)strLen);
-            }
-            return Encoding.UTF8.GetString((byte*)ptr, checked((int)len));
-        }
-    }
+    public string ReadString() => Encoding.UTF8.GetString(new WireReader(this).ReadBufferPayload("string payload"));
 }
