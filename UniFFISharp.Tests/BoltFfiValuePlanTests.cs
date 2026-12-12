@@ -45,6 +45,22 @@ public class BoltFfiValuePlanTests
         }
     }
 
+    [Theory]
+    [InlineData("""{"Handle":{"target":{"Class":9},"receive":"ByValue"}}""", true)]
+    [InlineData("""{"Handle":{"target":{"Class":9},"receive":"ByRef"}}""", false)]
+    [InlineData("""{"Handle":{"target":{"Class":9},"receive":"ByMutRef"}}""", false)]
+    [InlineData("""{"Handle":{"target":{"Class":9},"receive":"Unknown"}}""", false)]
+    [InlineData("""{"Handle":{"target":{"Class":9}}}""", false)]
+    [InlineData("""{"Handle":{"target":{"Callback":9},"receive":"ByValue"}}""", false)]
+    [InlineData("""{"Direct":"I32","Handle":{"target":{"Class":9},"receive":"ByValue"}}""", true)]
+    [InlineData("""{"Value":{"Direct":"I32","Handle":{"target":{"Class":9},"receive":"ByValue"}}}""", false)]
+    public void OnlyTheSelectedByValueClassTransfersOwnership(string payload, bool transfers)
+    {
+        var json = """{"callable":{"params":[{"payload":""" + payload + "}]}}";
+        var parameter = Assert.Single(BoltFfiFunctionDecl.FromJson(JsonNode.Parse(json)).Parameters);
+        Assert.Equal(transfers, parameter.TransfersClass);
+    }
+
     [Fact]
     public void AmbiguousTagsKeepLegacyPrecedenceAndFallbacks()
     {

@@ -33,7 +33,7 @@ internal sealed partial class BoltFfiEmitter
         internal IEnumerable<NativeParameter> NativeParameters(BoltFfiEmitter owner)
         {
             for (int i = 0; i < function.Parameters.Count; i++)
-                yield return new NativeParameter(owner, function.Parameters[i].Type, Names[i]);
+                yield return new NativeParameter(owner, function.Parameters[i], Names[i]);
         }
 
         internal string Parameters(bool includeDefaults = true)

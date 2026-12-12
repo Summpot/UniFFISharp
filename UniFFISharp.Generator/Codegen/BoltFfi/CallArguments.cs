@@ -15,7 +15,7 @@ internal sealed partial class BoltFfiEmitter
             var declarations = new List<string>();
             var setup = new List<string>();
             var cleanup = new List<string>();
-            List<(string Bridge, string Handle)>? callbacks = null;
+            List<(string Rollback, string? Commit)>? transfers = null;
             var pins = new List<(string ptrType, string ptrName, string targetExpr)>();
             var arguments = new List<string>();
             if (kind == CallKind.Method) arguments.Add("GetHandle()");
@@ -74,7 +74,17 @@ internal sealed partial class BoltFfiEmitter
                     string handle = $"__callback_{local}";
                     declarations.Add($"BoltFFICallbackHandle {handle} = default;");
                     arguments.Add($"{handle} = {bridge}.Create({value})");
-                    (callbacks ??= new()).Add((bridge, handle));
+                    // Proxies can wrap a foreign vtable. Its free slot owns the clone.
+                    string rollback = $"if (!{handle}.IsNull) (({bridge}.VTable*){handle}.vtable)->free({handle}.handle);";
+                    (transfers ??= new()).Add((rollback, null));
+                }
+                else if (p.TransfersClass)
+                {
+                    string handle = $"__transfer_{local}";
+                    declarations.Add($"nint {handle} = 0;");
+                    arguments.Add($"{handle} = {value}.__BeginTransfer()");
+                    (transfers ??= new()).Add(($"if ({handle} != 0) {value}.__EndTransfer(false);",
+                        $"{value}.__EndTransfer(true);"));
                 }
                 else
                 {
@@ -87,7 +97,7 @@ internal sealed partial class BoltFfiEmitter
             if (!IsAsync && result.HasOutValue)
             {
                 string variable = OutputName;
-                if (result.ValueType != retType || callbacks != null)
+                if (result.ValueType != retType || transfers != null)
                 {
                     setup.Add($"{result.ValueType} {variable} = default;");
                     arguments.Add($"out {variable}");
@@ -120,10 +130,10 @@ internal sealed partial class BoltFfiEmitter
             }
 
             string call = $"NativeMethods.{func.Symbol}({string.Join(", ", arguments)})";
-            if (callbacks == null) Invoke(indent, call);
+            if (transfers == null) Invoke(indent, call);
             else
             {
-                // A successful start transfers callbacks, even when lifting its return
+                // The native call takes ownership even when lifting its return
                 // value or reporting a Rust error will throw. Guard just the invocation.
                 bool returns = result.InitialReturnType != "void";
                 if (returns) sb.AppendLine($"{indent}{result.InitialReturnType} __nativeResult;");
@@ -133,15 +143,13 @@ internal sealed partial class BoltFfiEmitter
                 Close();
                 Open("catch");
                 Open("unsafe");
-                for (int i = callbacks.Count - 1; i >= 0; i--)
-                {
-                    // Proxies can wrap a foreign vtable. Its free slot owns the clone.
-                    var (bridge, handle) = callbacks[i];
-                    sb.AppendLine($"{indent}if (!{handle}.IsNull) (({bridge}.VTable*){handle}.vtable)->free({handle}.handle);");
-                }
+                for (int i = transfers.Count - 1; i >= 0; i--)
+                    sb.AppendLine($"{indent}{transfers[i].Rollback}");
                 Close();
                 sb.AppendLine($"{indent}throw;");
                 Close();
+                foreach (var transfer in transfers)
+                    if (transfer.Commit != null) sb.AppendLine($"{indent}{transfer.Commit}");
                 if (returns) Invoke(indent, "__nativeResult");
             }
 

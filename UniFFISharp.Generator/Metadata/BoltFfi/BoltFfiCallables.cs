@@ -46,7 +46,8 @@ public sealed class BoltFfiFunctionDecl
                 func.Parameters.Add(new BoltFfiParamDecl
                 {
                     Name = BoltFfiCanonicalName.FromJson(p["name"]).ToCamelCase(),
-                    Type = BoltFfiType.FromParamPayload(p["payload"] ?? p["plan"] ?? p["ty"]),
+                    Type = BoltFfiType.ReadParamPayload(p["payload"] ?? p["plan"] ?? p["ty"], out bool transfersClass),
+                    TransfersClass = transfersClass,
                     DefaultValue = DeclarationText.DefaultValue(p),
                     DocComment = DeclarationText.Documentation(p)
                 });
@@ -95,6 +96,7 @@ internal static class ProtocolSymbol
 
 public sealed class BoltFfiParamDecl
 {
+    internal bool TransfersClass { get; set; }
     public string Name { get; set; } = string.Empty;
     public BoltFfiType Type { get; set; } = new();
     public string? DefaultValue { get; set; }

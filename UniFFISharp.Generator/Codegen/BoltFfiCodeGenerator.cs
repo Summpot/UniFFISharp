@@ -55,7 +55,7 @@ internal sealed partial class BoltFfiEmitter(
     IReadOnlyList<BoltFfiDecl> decls,
     IReadOnlyList<BoltFfiDecl> definitions)
 {
-    private readonly HashSet<string> classInputs = FindClassInputs(decls, definitions);
+    private readonly Dictionary<string, ClassUse> classInputs = FindClassInputs(decls, definitions);
     private readonly HashSet<string> returnedErrors = FindReturnedErrors(decls);
     private readonly HashSet<string> declaredErrors = new(
         decls.Where(d => d.Kind == BoltFfiDeclKind.Enum && d.Enum is { } en &&

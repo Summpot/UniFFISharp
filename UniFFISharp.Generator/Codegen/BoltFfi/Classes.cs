@@ -35,19 +35,8 @@ internal sealed partial class BoltFfiEmitter
         AppendDocComment(sb, classDecl.DocComment, "    ");
         sb.AppendLine($"    public partial class {className} : {ifaceName}, {inheritance}");
         sb.AppendLine("    {");
-        sb.AppendLine("        private nint handle;");
-        sb.AppendLine();
-        sb.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
-        sb.AppendLine("        internal nint GetHandle()");
-        sb.AppendLine("        {");
-        sb.AppendLine("            nint h = handle;");
-        sb.AppendLine("            if (h == 0 || global::System.Threading.Volatile.Read(ref __active) < 0) ThrowDisposed();");
-        sb.AppendLine("            return h;");
-        sb.AppendLine("        }");
-        sb.AppendLine();
-        sb.AppendLine("        [MethodImpl(MethodImplOptions.NoInlining)]");
-        sb.AppendLine($"        private static void ThrowDisposed() => throw new global::System.ObjectDisposedException(nameof({className}));");
-        sb.AppendLine();
+        var usage = classInputs[className];
+        EmitClassHandle(sb, className, usage);
         sb.AppendLine($"        internal {className}(nint handle, bool isHandle)");
         sb.AppendLine("        {");
         sb.AppendLine("            if (handle == 0) throw new global::System.ArgumentException(\"handle must not be zero\", nameof(handle));");
@@ -102,7 +91,7 @@ internal sealed partial class BoltFfiEmitter
         string release = string.IsNullOrEmpty(classDecl.ReleaseSymbol)
             ? "handle = 0;"
             : $"NativeMethods.{classDecl.ReleaseSymbol}(global::System.Threading.Interlocked.Exchange(ref handle, 0));";
-        EmitHandleLifetime(sb, className, "handle == 0", release, classInputs.Contains(className));
+        EmitHandleLifetime(sb, className, "handle == 0", release, usage);
         sb.AppendLine("    }");
         sb.AppendLine();
     }

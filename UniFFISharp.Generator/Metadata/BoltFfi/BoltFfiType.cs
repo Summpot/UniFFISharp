@@ -105,22 +105,29 @@ public sealed class BoltFfiType
 
     public static BoltFfiType FromParamPlan(JsonNode? node) => FromParamPayload(node);
 
-    public static BoltFfiType FromParamPayload(JsonNode? node)
+    public static BoltFfiType FromParamPayload(JsonNode? node) => ReadParamPayload(node, out _);
+
+    internal static BoltFfiType ReadParamPayload(JsonNode? node, out bool transfersClass)
     {
+        transfersClass = false;
         if (node == null) return Primitive(BoltFfiTypeKind.Bytes);
 
         // Top-level handles win. Inside Value, ordinary payloads take priority.
-        if (node["Value"] is { } value && (Payload(value) ?? Handle(value)) is { } nested)
+        // Only the selected handle can transfer ownership.
+        if (node["Value"] is { } value && (Payload(value) ?? Handle(value, out transfersClass)) is { } nested)
             return nested;
-        return Handle(node) ?? Payload(node) ?? FromJson(node);
+        return Handle(node, out transfersClass) ?? Payload(node) ?? FromJson(node);
     }
 
-    private static BoltFfiType? Handle(JsonNode node)
+    private static BoltFfiType? Handle(JsonNode node, out bool transfersClass)
     {
-        var target = node["Handle"]?["target"];
+        transfersClass = false;
+        var handle = node["Handle"];
+        var target = handle?["target"];
         if (target?["Callback"] is { } callback) return Named(BoltFfiTypeKind.Callback, callback);
-        if (target?["Class"] is { } cls) return Named(BoltFfiTypeKind.Class, cls);
-        return null;
+        if (target?["Class"] is not { } cls) return null;
+        transfersClass = handle?["receive"]?.AsString() == "ByValue";
+        return Named(BoltFfiTypeKind.Class, cls);
     }
 
     private static BoltFfiType? Payload(JsonNode node)

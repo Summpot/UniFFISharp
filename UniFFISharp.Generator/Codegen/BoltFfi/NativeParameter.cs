@@ -12,18 +12,20 @@ internal sealed partial class BoltFfiEmitter
         internal readonly string Name;
         internal readonly string Local;
         internal readonly string? ClassInput;
+        internal readonly bool TransfersClass;
         private readonly string? directType;
         private readonly string? vectorElement;
 
-        internal NativeParameter(BoltFfiEmitter emitter, BoltFfiType type, string name)
+        internal NativeParameter(BoltFfiEmitter emitter, BoltFfiParamDecl parameter, string name)
         {
-            Type = type;
+            Type = parameter.Type;
             Name = name;
             Local = Name.TrimStart('@');
-            string? className = type.Kind == BoltFfiTypeKind.Class ? MapType(type) : null;
-            ClassInput = className != null && emitter.classInputs.Contains(className) ? className : null;
+            string? className = Type.Kind == BoltFfiTypeKind.Class ? MapType(Type) : null;
+            ClassInput = className != null && emitter.classInputs.ContainsKey(className) ? className : null;
+            TransfersClass = ClassInput != null && parameter.TransfersClass;
             directType = emitter.NeedsWireBuffer(Type) ? null : emitter.MapNativeType(Type);
-            vectorElement = type.IsDirectVec ? emitter.DirectElement(type) : null;
+            vectorElement = Type.IsDirectVec ? emitter.DirectElement(Type) : null;
         }
 
         internal bool IsSlice => directType == null;
