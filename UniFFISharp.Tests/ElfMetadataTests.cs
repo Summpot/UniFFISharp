@@ -110,4 +110,17 @@ public class ElfMetadataTests
         Array.Clear(bytes, wide ? 64 + 64 + 32 : 52 + 40 + 20, wide ? 8 : 4);
         Assert.Empty(ElfMetadataExtractor.ExtractAll(bytes));
     }
+
+    [Theory]
+    [InlineData(40)]
+    [InlineData(64 + 64 + 24)]
+    [InlineData(64 + 3 * 64 + 24)]
+    public void BoltIgnoresOverflowingTableNameAndSectionOffsets(int offset)
+    {
+        byte[] valid = Elf(true, true, false, BoltTestLibrary.Frame("""{"magic":"boltffi.bindings"}"""));
+        byte[] invalid = (byte[])valid.Clone();
+        BinaryPrimitives.WriteUInt64LittleEndian(invalid.AsSpan(offset), ulong.MaxValue);
+        Assert.Empty(BoltFfiMetadataExtractor.ExtractAll(invalid));
+        Assert.Single(BoltFfiMetadataExtractor.ExtractAll(Archive(("bad.o", invalid), ("good.o", valid))));
+    }
 }

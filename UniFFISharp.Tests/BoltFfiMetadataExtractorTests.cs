@@ -202,4 +202,29 @@ public class BoltFfiMetadataExtractorTests
             a => { Assert.Equal("a", a.Package.PackageName); Assert.Equal(first, a.RawJson); },
             b => { Assert.Equal("b", b.Package.PackageName); Assert.Equal(last, b.RawJson); });
     }
+
+    [Fact]
+    public void TruncatedOrOverflowingCoffSectionsDoNotReadAdjacentObjects()
+    {
+        byte[] valid = NativeObjectFixture.Coff(BoltTestLibrary.Frame("""{"magic":"boltffi.bindings"}"""));
+        foreach (uint offset in new uint[] { (uint)valid.Length - 1, uint.MaxValue })
+        {
+            byte[] invalid = (byte[])valid.Clone();
+            BinaryPrimitives.WriteUInt32LittleEndian(invalid.AsSpan(40), offset);
+            Assert.Empty(BoltFfiMetadataExtractor.ExtractAll(invalid));
+            var archive = NativeObjectFixture.Archive(("bad.obj", invalid), ("good.obj", valid));
+            Assert.Single(BoltFfiMetadataExtractor.ExtractAll(archive));
+        }
+    }
+
+    [Fact]
+    public void CoffStringTableNamesWorkInMemoryAndInArchives()
+    {
+        byte[] data = NativeObjectFixture.Coff(BoltTestLibrary.Frame("""{"magic":"boltffi.bindings"}"""));
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(8), (uint)data.Length);
+        "/4\0\0\0\0\0\0"u8.CopyTo(data.AsSpan(20));
+        byte[] coff = [.. data, 13, 0, 0, 0, .. ".BOLTFFI\0"u8];
+        Assert.Single(BoltFfiMetadataExtractor.ExtractAll(coff));
+        Assert.Single(BoltFfiMetadataExtractor.ExtractAll(NativeObjectFixture.Archive(("obj", coff))));
+    }
 }
