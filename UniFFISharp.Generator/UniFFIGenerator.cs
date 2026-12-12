@@ -1,9 +1,7 @@
-using System;
 using System.IO;
 using System.Linq;
-using System.Reflection;
-using System.Text;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
@@ -15,61 +13,7 @@ namespace UniFFISharp.Generator;
 [Generator]
 public class UniFFIGenerator : IIncrementalGenerator
 {
-    static UniFFIGenerator()
-    {
-        try
-        {
-            var assembly = typeof(UniFFIGenerator).Assembly;
-            var alcType = Type.GetType("System.Runtime.Loader.AssemblyLoadContext, System.Runtime.Loader")
-                       ?? Type.GetType("System.Runtime.Loader.AssemblyLoadContext");
-            if (alcType != null)
-            {
-                var getLoadContext = alcType.GetMethod("GetLoadContext", new[] { typeof(Assembly) });
-                var alc = getLoadContext?.Invoke(null, new object[] { assembly });
-                if (alc != null)
-                {
-                    var loadFromStreamMethod = alcType.GetMethod("LoadFromStream", new[] { typeof(Stream) });
-                    var preloadOrder = new[] { "AsmResolver.dll", "AsmResolver.PE.File.dll", "AsmResolver.PE.dll" };
-                    foreach (var name in preloadOrder)
-                    {
-                        var resName = assembly.GetManifestResourceNames()
-                            .FirstOrDefault(n => n.EndsWith(name, StringComparison.OrdinalIgnoreCase));
-                        if (resName != null)
-                        {
-                            using var stream = assembly.GetManifestResourceStream(resName);
-                            if (stream != null)
-                            {
-                                loadFromStreamMethod?.Invoke(alc, new object[] { stream });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        catch
-        {
-        }
-
-        AppDomain.CurrentDomain.AssemblyResolve += (sender, args) =>
-        {
-            var requestedName = new AssemblyName(args.Name).Name;
-            var assembly = typeof(UniFFIGenerator).Assembly;
-            var resourceName = assembly.GetManifestResourceNames()
-                .FirstOrDefault(n => n.EndsWith($"{requestedName}.dll", StringComparison.OrdinalIgnoreCase));
-
-            if (resourceName != null)
-            {
-                using var stream = assembly.GetManifestResourceStream(resourceName);
-                if (stream != null)
-                {
-                    byte[] data = new byte[stream.Length];
-                    stream.Read(data, 0, data.Length);
-                    return Assembly.Load(data);
-                }
-            }
-            return null;
-        };
-    }
+    static UniFFIGenerator() => AnalyzerDependencies.Initialize();
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
