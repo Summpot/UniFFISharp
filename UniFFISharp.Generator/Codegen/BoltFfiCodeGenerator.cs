@@ -826,35 +826,8 @@ internal sealed class BoltFfiEmitter(
         sb.AppendLine("    {");
         foreach (var m in classDecl.Methods)
         {
-            string methodName = ToPascal(m.Name);
-            if (m.IsAsync && !methodName.EndsWith("Async")) methodName += "Async";
-            string retType = MapType(m.ReturnType);
-            if (m.IsAsync)
-            {
-                retType = retType == "void" ? "Task" : $"Task<{retType}>";
-            }
-            var ifaceParams = new List<string>();
-            foreach (var p in m.Parameters)
-            {
-                string def = "";
-                string? formattedDef = FormatDefaultValue(p.DefaultValue, p.Type);
-                if (formattedDef != null) def = $" = {formattedDef}";
-                ifaceParams.Add($"{MapType(p.Type)} {ToCamel(p.Name)}{def}");
-            }
-            if (m.IsAsync)
-            {
-                ifaceParams.Add("CancellationToken cancellationToken = default");
-            }
-            AppendDocComment(sb, m.DocComment, "        ");
-            foreach (var p in m.Parameters)
-            {
-                AppendParamComment(sb, ToCamel(p.Name), p.DocComment, "        ");
-            }
-            if (m.IsAsync)
-            {
-                AppendParamComment(sb, "cancellationToken", "A token to monitor for cancellation requests.", "        ");
-            }
-            sb.AppendLine($"        {retType} {methodName}({string.Join(", ", ifaceParams)});");
+            AppendMethodDocumentation(sb, m, m.IsAsync);
+            sb.AppendLine($"        {ManagedSignature(m, ManagedName(m), MapType(m.ReturnType))};");
         }
         sb.AppendLine("    }");
         sb.AppendLine();
@@ -889,110 +862,39 @@ internal sealed class BoltFfiEmitter(
         // 1. Initializers (Constructors & Static Factories)
         foreach (var init in classDecl.Initializers)
         {
-            var initParams = new List<string>();
-            var callArgs = new List<string>();
-            bool hasComplexParam = false;
-            foreach (var p in init.Parameters)
+            string name = ToPascal(init.Name);
+            bool isNew = string.Equals(name, "new", StringComparison.OrdinalIgnoreCase);
+            if (init.IsAsync || !isNew)
             {
-                string pName = ToCamel(p.Name);
-                string def = "";
-                string? formattedDef = FormatDefaultValue(p.DefaultValue, p.Type);
-                if (formattedDef != null) def = $" = {formattedDef}";
-                initParams.Add($"{MapType(p.Type)} {pName}{def}");
-                if (NeedsWireBuffer(p.Type))
-                {
-                    hasComplexParam = true;
-                }
-                else if (p.Type.Kind == BoltFfiTypeKind.Class)
-                {
-                    callArgs.Add($"{pName}.GetHandle()");
-                }
-                else if (p.Type.Kind == BoltFfiTypeKind.Callback && !string.IsNullOrEmpty(p.Type.CustomTypeName))
-                {
-                    callArgs.Add($"{ToPascal(p.Type.CustomTypeName)}Bridge.Create({pName})");
-                }
-                else if (p.Type.Kind == BoltFfiTypeKind.Bool)
-                {
-                    callArgs.Add($"({pName} ? (byte)1 : (byte)0)");
-                }
-                else
-                {
-                    callArgs.Add(pName);
-                }
+                string factory = isNew ? $"{className}Async" : ManagedName(init);
+                EmitMethod(sb, init, CallKind.Initializer, factory, factoryType: className);
+                continue;
             }
 
-            string ctorName = ToPascal(init.Name);
-            bool isNew = string.Equals(init.Name.ToString(), "new", StringComparison.OrdinalIgnoreCase);
-
-            if (init.IsAsync)
+            AppendMethodDocumentation(sb, init, false);
+            string call;
+            if (init.Parameters.Any(p => NeedsWireBuffer(p.Type)))
             {
-                string asyncCtorName = isNew ? $"{className}Async" : (ctorName.EndsWith("Async") ? ctorName : $"{ctorName}Async");
-                init.ReturnType = BoltFfiType.Class(classDecl.Name.ToString());
-                init.AsyncPollSymbol ??= $"{init.Symbol}_poll";
-                init.AsyncCompleteSymbol ??= $"{init.Symbol}_complete";
-                init.AsyncCancelSymbol ??= $"{init.Symbol}_cancel";
-                init.AsyncFreeSymbol ??= $"{init.Symbol}_free";
-
-                EmitMethod(sb, "        ", init, initParams, new List<string>(), asyncCtorName, className, isStatic: true, isAsync: true);
-            }
-            else if (!isNew)
-            {
-                init.ReturnType = BoltFfiType.Class(classDecl.Name.ToString());
-                EmitMethod(sb, "        ", init, initParams, new List<string>(), ctorName, className, isStatic: true, isAsync: false);
+                string helperName = $"__Create_{init.Symbol}";
+                EmitMethod(sb, init, CallKind.Initializer, helperName);
+                call = $"{helperName}({string.Join(", ", init.Parameters.Select(p => ToCamel(p.Name)))})";
             }
             else
             {
-                AppendDocComment(sb, init.DocComment, "        ");
-                foreach (var p in init.Parameters)
-                {
-                    AppendParamComment(sb, ToCamel(p.Name), p.DocComment, "        ");
-                }
-
-                if (!hasComplexParam)
-                {
-                    sb.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
-                    sb.AppendLine($"        public {className}({string.Join(", ", initParams)})");
-                    sb.AppendLine($"            : this(NativeMethods.{init.Symbol}({string.Join(", ", callArgs)}), true)");
-                    sb.AppendLine("        {");
-                    sb.AppendLine("        }");
-                    sb.AppendLine();
-                }
-                else
-                {
-                    string helperName = $"__Create_{init.Symbol}";
-                    var helperArgs = new List<string>();
-                    var helperParamDecls = new List<string>();
-                    foreach (var p in init.Parameters)
-                    {
-                        helperArgs.Add(ToCamel(p.Name));
-                        helperParamDecls.Add($"{MapType(p.Type)} {ToCamel(p.Name)}");
-                    }
-                    EmitMethod(sb, "        ", init, helperParamDecls, new List<string>(), helperName, "nint", isStatic: true, isAsync: false, accessibility: "private");
-                    sb.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
-                    sb.AppendLine($"        public {className}({string.Join(", ", initParams)})");
-                    sb.AppendLine($"            : this({helperName}({string.Join(", ", helperArgs)}), true)");
-                    sb.AppendLine("        {");
-                    sb.AppendLine("        }");
-                    sb.AppendLine();
-                }
+                call = $"NativeMethods.{init.Symbol}({string.Join(", ", init.Parameters.Select(DirectArgument))})";
             }
+            sb.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+            sb.AppendLine($"        public {className}({ManagedParameters(init)})");
+            sb.AppendLine($"            : this({call}, true)");
+            sb.AppendLine("        {");
+            sb.AppendLine("        }");
+            sb.AppendLine();
         }
 
         // 2. Instance Methods
         foreach (var m in classDecl.Methods)
         {
-            string methodName = ToPascal(m.Name);
-            if (m.IsAsync && !methodName.EndsWith("Async")) methodName += "Async";
-            string retType = MapType(m.ReturnType);
-            var publicParams = new List<string>();
-            foreach (var p in m.Parameters)
-            {
-                string def = "";
-                string? formattedDef = FormatDefaultValue(p.DefaultValue, p.Type);
-                if (formattedDef != null) def = $" = {formattedDef}";
-                publicParams.Add($"{MapType(p.Type)} {ToCamel(p.Name)}{def}");
-            }
-
+            string methodName = ManagedName(m);
             bool isPartial = false;
             if (methodConfigs != null)
             {
@@ -1007,14 +909,13 @@ internal sealed class BoltFfiEmitter(
                 }
             }
 
-            EmitMethod(sb, "        ", m, publicParams, new List<string> { "GetHandle()" }, methodName, retType, isStatic: false, isAsync: m.IsAsync, isPartial: isPartial);
+            EmitMethod(sb, m, CallKind.Method, methodName, isPartial: isPartial);
         }
 
         // 3. Class Async Stream Enumerator
         if (streamItemCSharpType != null)
         {
-            string nextMethodName = ToPascal(nextMethod!.Name);
-            if (nextMethod.IsAsync && !nextMethodName.EndsWith("Async")) nextMethodName += "Async";
+            string nextMethodName = ManagedName(nextMethod!);
 
             sb.AppendLine("        /// <summary>");
             sb.AppendLine($"        /// Returns an async enumerator that iterates through the {streamItemCSharpType} stream.");
@@ -1084,20 +985,8 @@ internal sealed class BoltFfiEmitter(
         {
             string mName = ToPascal(m.Name);
             string retType = MapType(m.ReturnType);
-            var mParams = new List<string>();
-            foreach (var p in m.Parameters)
-            {
-                string def = "";
-                string? formattedDef = FormatDefaultValue(p.DefaultValue, p.Type);
-                if (formattedDef != null) def = $" = {formattedDef}";
-                mParams.Add($"{MapType(p.Type)} {ToCamel(p.Name)}{def}");
-            }
-            AppendDocComment(sb, m.DocComment, "        ");
-            foreach (var p in m.Parameters)
-            {
-                AppendParamComment(sb, ToCamel(p.Name), p.DocComment, "        ");
-            }
-            sb.AppendLine($"        {retType} {mName}({string.Join(", ", mParams)});");
+            AppendMethodDocumentation(sb, m, false);
+            sb.AppendLine($"        {retType} {mName}({ManagedParameters(m)});");
         }
         sb.AppendLine("    }");
         sb.AppendLine();
@@ -1855,23 +1744,90 @@ internal sealed class BoltFfiEmitter(
         sb.AppendLine();
     }
 
+    private enum CallKind { Function, Method, Initializer }
+
+    private static (string Poll, string Complete, string Cancel, string Free) AsyncSymbols(BoltFfiFunctionDecl func, CallKind kind)
+    {
+        // A class member can use the historical implicit suffixes. Free functions
+        // only import symbols supplied by the metadata reader.
+        if (kind == CallKind.Function)
+            return (func.AsyncPollSymbol, func.AsyncCompleteSymbol, func.AsyncCancelSymbol, func.AsyncFreeSymbol);
+        return (func.AsyncPollSymbol ?? $"{func.Symbol}_poll", func.AsyncCompleteSymbol ?? $"{func.Symbol}_complete",
+                func.AsyncCancelSymbol ?? $"{func.Symbol}_cancel", func.AsyncFreeSymbol ?? $"{func.Symbol}_free");
+    }
+
+    private static string ManagedName(BoltFfiFunctionDecl function)
+    {
+        string name = ToPascal(function.Name);
+        return function.IsAsync && !name.EndsWith("Async") ? name + "Async" : name;
+    }
+
+    private static string ManagedParameters(BoltFfiFunctionDecl function, bool includeDefaults = true)
+    {
+        var parameters = new List<string>();
+        foreach (var p in function.Parameters)
+        {
+            string? value = includeDefaults ? FormatDefaultValue(p.DefaultValue, p.Type) : null;
+            string suffix = value == null ? "" : $" = {value}";
+            parameters.Add($"{MapType(p.Type)} {ToCamel(p.Name)}{suffix}");
+        }
+        return string.Join(", ", parameters);
+    }
+
+    private static string ManagedSignature(BoltFfiFunctionDecl function, string name, string result, bool includeDefaults = true)
+    {
+        string parameters = ManagedParameters(function, includeDefaults);
+        if (function.IsAsync)
+        {
+            result = result == "void" ? "Task" : $"Task<{result}>";
+            if (parameters.Length > 0) parameters += ", ";
+            parameters += "CancellationToken cancellationToken = default";
+        }
+        return $"{result} {name}({parameters})";
+    }
+
+    private static void AppendMethodDocumentation(StringBuilder sb, BoltFfiFunctionDecl function, bool hasCancellation)
+    {
+        AppendDocComment(sb, function.DocComment, "        ");
+        foreach (var p in function.Parameters)
+            AppendParamComment(sb, ToCamel(p.Name), p.DocComment, "        ");
+        if (hasCancellation)
+            AppendParamComment(sb, "cancellationToken", "A token to monitor for cancellation requests.", "        ");
+    }
+
+    private static string DirectArgument(BoltFfiParamDecl parameter)
+    {
+        string name = ToCamel(parameter.Name);
+        var type = parameter.Type;
+        return type.Kind switch
+        {
+            BoltFfiTypeKind.Class => $"{name}.GetHandle()",
+            BoltFfiTypeKind.Callback when !string.IsNullOrEmpty(type.CustomTypeName) => $"{ToPascal(type.CustomTypeName)}Bridge.Create({name})",
+            BoltFfiTypeKind.Bool => $"({name} ? (byte)1 : (byte)0)",
+            _ => name
+        };
+    }
+
     private void EmitMethod(
         StringBuilder sb,
-        string indent,
         BoltFfiFunctionDecl func,
-        List<string> publicParams,
-        List<string> leadingCallArgs,
+        CallKind kind,
         string methodName,
-        string retType,
-        bool isStatic,
-        bool isAsync,
-        bool isPartial = false,
-        string accessibility = "public")
+        string? factoryType = null,
+        bool isPartial = false)
     {
+        const string indent = "        ";
+        bool isAsync = func.IsAsync;
+        // The private helper passes ownership to the public constructor.
+        // Named factories wrap the same native handle themselves.
+        bool rawHandle = kind == CallKind.Initializer && factoryType == null;
+        var returnType = factoryType == null ? func.ReturnType : BoltFfiType.Class(factoryType);
+        string retType = rawHandle ? "nint" : factoryType ?? MapType(returnType);
         var preStmts = new List<string>();
         var postStmts = new List<string>();
         var fixedVars = new List<(string ptrType, string ptrName, string targetExpr)>();
-        var callArgs = new List<string>(leadingCallArgs);
+        var callArgs = new List<string>();
+        if (kind == CallKind.Method) callArgs.Add("GetHandle()");
         if (isAsync)
         {
             preStmts.Add("nint asyncFutureHandle = 0;");
@@ -1938,26 +1894,14 @@ internal sealed class BoltFfiEmitter(
                 callArgs.Add($"{cleanParam}_ptr_nint");
                 callArgs.Add($"(nuint){cleanParam}_writer.Length");
             }
-            else if (p.Type.Kind == BoltFfiTypeKind.Class)
-            {
-                callArgs.Add($"{pName}.GetHandle()");
-            }
-            else if (p.Type.Kind == BoltFfiTypeKind.Callback && !string.IsNullOrEmpty(p.Type.CustomTypeName))
-            {
-                callArgs.Add($"{ToPascal(p.Type.CustomTypeName)}Bridge.Create({pName})");
-            }
-            else if (p.Type.Kind == BoltFfiTypeKind.Bool)
-            {
-                callArgs.Add($"({pName} ? (byte)1 : (byte)0)");
-            }
             else
             {
-                callArgs.Add(pName);
+                callArgs.Add(DirectArgument(p));
             }
         }
 
-        string nativeRet = MapNativeType(func.ReturnType);
-        bool hasNonVoidErrorReturn = func.HasError && !isAsync && func.ReturnType.Kind != BoltFfiTypeKind.Void;
+        string nativeRet = MapNativeType(returnType);
+        bool hasNonVoidErrorReturn = func.HasError && !isAsync && returnType.Kind != BoltFfiTypeKind.Void;
         if (hasNonVoidErrorReturn)
         {
             if (nativeRet != retType)
@@ -1971,36 +1915,15 @@ internal sealed class BoltFfiEmitter(
             }
         }
 
-        if (accessibility == "public")
-        {
-            AppendDocComment(sb, func.DocComment, indent);
-            foreach (var p in func.Parameters)
-            {
-                AppendParamComment(sb, ToCamel(p.Name), p.DocComment, indent);
-            }
-            if (isAsync)
-            {
-                AppendParamComment(sb, "cancellationToken", "A token to monitor for cancellation requests.", indent);
-            }
-        }
-
-        string staticMod = isStatic ? "static " : "";
+        if (!rawHandle) AppendMethodDocumentation(sb, func, isAsync);
+        string accessibility = rawHandle ? "private" : "public";
+        string staticMod = kind == CallKind.Method ? "" : "static ";
         string partialMod = isPartial ? "partial " : "";
         string curIndent = indent;
-
-        if (isAsync)
-        {
-            var asyncParams = new List<string>(publicParams) { "CancellationToken cancellationToken = default" };
-            string taskRet = (retType == "void") ? "Task" : $"Task<{retType}>";
-            sb.AppendLine($"{curIndent}[global::System.Runtime.CompilerServices.SkipLocalsInit]");
-            sb.AppendLine($"{curIndent}{accessibility} {staticMod}{partialMod}{taskRet} {methodName}({string.Join(", ", asyncParams)})");
-        }
-        else
-        {
-            sb.AppendLine($"{curIndent}[MethodImpl(MethodImplOptions.AggressiveInlining)]");
-            sb.AppendLine($"{curIndent}[global::System.Runtime.CompilerServices.SkipLocalsInit]");
-            sb.AppendLine($"{curIndent}{accessibility} {staticMod}{partialMod}{retType} {methodName}({string.Join(", ", publicParams)})");
-        }
+        string signature = ManagedSignature(func, methodName, retType, includeDefaults: !rawHandle);
+        if (!isAsync) sb.AppendLine($"{indent}[MethodImpl(MethodImplOptions.AggressiveInlining)]");
+        sb.AppendLine($"{indent}[global::System.Runtime.CompilerServices.SkipLocalsInit]");
+        sb.AppendLine($"{indent}{accessibility} {staticMod}{partialMod}{signature}");
         sb.AppendLine($"{curIndent}{{");
         curIndent += "    ";
 
@@ -2070,26 +1993,26 @@ internal sealed class BoltFfiEmitter(
             {
                 if (nativeRet != retType)
                 {
-                    if (func.ReturnType.Kind == BoltFfiTypeKind.String)
+                    if (returnType.Kind == BoltFfiTypeKind.String)
                     {
                         sb.AppendLine($"{curIndent}try {{ return outNativeVal.ReadString(); }} finally {{ NativeMethods.boltffi_free_buf(outNativeVal); }}");
                     }
-                    else if (func.ReturnType.Kind == BoltFfiTypeKind.Bytes)
+                    else if (returnType.Kind == BoltFfiTypeKind.Bytes)
                     {
                         sb.AppendLine($"{curIndent}try {{ return outNativeVal.ToArray(); }} finally {{ NativeMethods.boltffi_free_buf(outNativeVal); }}");
                     }
-                    else if (func.ReturnType.Kind == BoltFfiTypeKind.Class)
+                    else if (returnType.Kind == BoltFfiTypeKind.Class)
                     {
-                        string targetCls = !string.IsNullOrEmpty(func.ReturnType.CustomTypeName) ? ToPascal(func.ReturnType.CustomTypeName) : retType;
+                        string targetCls = !string.IsNullOrEmpty(returnType.CustomTypeName) ? ToPascal(returnType.CustomTypeName) : retType;
                         sb.AppendLine($"{curIndent}return new {targetCls}(outNativeVal, true);");
                     }
-                    else if (func.ReturnType.Kind == BoltFfiTypeKind.Bool)
+                    else if (returnType.Kind == BoltFfiTypeKind.Bool)
                     {
                         sb.AppendLine($"{curIndent}return outNativeVal != 0;");
                     }
-                    else if (NeedsWireBuffer(func.ReturnType))
+                    else if (NeedsWireBuffer(returnType))
                     {
-                        sb.AppendLine($"{curIndent}try {{ var outReader = new WireReader(outNativeVal); return {WireReadExpr(func.ReturnType, "outReader")}; }} finally {{ if (outNativeVal.ptr != 0) NativeMethods.boltffi_free_buf(outNativeVal); }}");
+                        sb.AppendLine($"{curIndent}try {{ var outReader = new WireReader(outNativeVal); return {WireReadExpr(returnType, "outReader")}; }} finally {{ if (outNativeVal.ptr != 0) NativeMethods.boltffi_free_buf(outNativeVal); }}");
                     }
                     else
                     {
@@ -2102,11 +2025,15 @@ internal sealed class BoltFfiEmitter(
                 }
             }
         }
-        else if (func.ReturnType.Kind == BoltFfiTypeKind.Void)
+        else if (rawHandle)
+        {
+            sb.AppendLine($"{curIndent}return {callExpr};");
+        }
+        else if (returnType.Kind == BoltFfiTypeKind.Void)
         {
             sb.AppendLine($"{curIndent}{callExpr};");
         }
-        else if (func.ReturnType.Kind == BoltFfiTypeKind.String)
+        else if (returnType.Kind == BoltFfiTypeKind.String)
         {
             sb.AppendLine($"{curIndent}var retBuf = {callExpr};");
             sb.AppendLine($"{curIndent}try");
@@ -2118,7 +2045,7 @@ internal sealed class BoltFfiEmitter(
             sb.AppendLine($"{curIndent}    if (retBuf.ptr != 0) NativeMethods.boltffi_free_buf(retBuf);");
             sb.AppendLine($"{curIndent}}}");
         }
-        else if (func.ReturnType.Kind == BoltFfiTypeKind.Bytes)
+        else if (returnType.Kind == BoltFfiTypeKind.Bytes)
         {
             sb.AppendLine($"{curIndent}var retBuf = {callExpr};");
             sb.AppendLine($"{curIndent}try");
@@ -2130,25 +2057,25 @@ internal sealed class BoltFfiEmitter(
             sb.AppendLine($"{curIndent}    if (retBuf.ptr != 0) NativeMethods.boltffi_free_buf(retBuf);");
             sb.AppendLine($"{curIndent}}}");
         }
-        else if (func.ReturnType.Kind == BoltFfiTypeKind.Class)
+        else if (returnType.Kind == BoltFfiTypeKind.Class)
         {
-            string clsName = !string.IsNullOrEmpty(func.ReturnType.CustomTypeName)
-                ? ToPascal(func.ReturnType.CustomTypeName)
+            string clsName = !string.IsNullOrEmpty(returnType.CustomTypeName)
+                ? ToPascal(returnType.CustomTypeName)
                 : "object";
             sb.AppendLine($"{curIndent}nint handle = {callExpr};");
             sb.AppendLine($"{curIndent}return new {clsName}(handle, true);");
         }
-        else if (func.ReturnType.Kind == BoltFfiTypeKind.Bool)
+        else if (returnType.Kind == BoltFfiTypeKind.Bool)
         {
             sb.AppendLine($"{curIndent}return {callExpr} != 0;");
         }
-        else if (NeedsWireBuffer(func.ReturnType))
+        else if (NeedsWireBuffer(returnType))
         {
             sb.AppendLine($"{curIndent}var retBuf = {callExpr};");
             sb.AppendLine($"{curIndent}try");
             sb.AppendLine($"{curIndent}{{");
             sb.AppendLine($"{curIndent}    var reader = new WireReader(retBuf);");
-            sb.AppendLine($"{curIndent}    return {WireReadExpr(func.ReturnType)};");
+            sb.AppendLine($"{curIndent}    return {WireReadExpr(returnType)};");
             sb.AppendLine($"{curIndent}}}");
             sb.AppendLine($"{curIndent}finally");
             sb.AppendLine($"{curIndent}{{");
@@ -2189,18 +2116,19 @@ internal sealed class BoltFfiEmitter(
 
         if (isAsync)
         {
+            var symbols = AsyncSymbols(func, kind);
             string ai = indent + "    ";
             bool isVoid = retType == "void";
             string callMethod = isVoid ? "CallAsyncVoid" : $"CallAsync<{retType}>";
             sb.AppendLine($"{ai}return BoltFfiAsync.{callMethod}(");
             sb.AppendLine($"{ai}    asyncFutureHandle,");
-            sb.AppendLine($"{ai}    static (future, cbData, cb) => NativeMethods.{func.AsyncPollSymbol}(future, cbData, cb),");
+            sb.AppendLine($"{ai}    static (future, cbData, cb) => NativeMethods.{symbols.Poll}(future, cbData, cb),");
             sb.AppendLine($"{ai}    static (future, cancellationToken) =>");
             sb.AppendLine($"{ai}    {{");
             if (func.HasError)
             {
                 string outValue = isVoid ? "" : $", out {nativeRet} retVal";
-                sb.AppendLine($"{ai}        var errBuf = NativeMethods.{func.AsyncCompleteSymbol}(future, out FfiStatus status{outValue});");
+                sb.AppendLine($"{ai}        var errBuf = NativeMethods.{symbols.Complete}(future, out FfiStatus status{outValue});");
                 sb.AppendLine($"{ai}        try");
                 sb.AppendLine($"{ai}        {{");
                 sb.AppendLine($"{ai}            BoltFfiAsync.ThrowIfStatus(status, cancellationToken);");
@@ -2219,22 +2147,22 @@ internal sealed class BoltFfiEmitter(
             else
             {
                 string assign = isVoid ? "" : "var retVal = ";
-                sb.AppendLine($"{ai}        {assign}NativeMethods.{func.AsyncCompleteSymbol}(future, out FfiStatus status);");
+                sb.AppendLine($"{ai}        {assign}NativeMethods.{symbols.Complete}(future, out FfiStatus status);");
                 sb.AppendLine($"{ai}        BoltFfiAsync.ThrowIfStatus(status, cancellationToken);");
             }
             if (!isVoid)
             {
-                if (NeedsWireBuffer(func.ReturnType))
-                    sb.AppendLine($"{ai}        try {{ var reader = new WireReader(retVal); return {WireReadExpr(func.ReturnType)}; }} finally {{ if (retVal.ptr != 0) NativeMethods.boltffi_free_buf(retVal); }}");
-                else if (func.ReturnType.Kind == BoltFfiTypeKind.Class)
+                if (NeedsWireBuffer(returnType))
+                    sb.AppendLine($"{ai}        try {{ var reader = new WireReader(retVal); return {WireReadExpr(returnType)}; }} finally {{ if (retVal.ptr != 0) NativeMethods.boltffi_free_buf(retVal); }}");
+                else if (returnType.Kind == BoltFfiTypeKind.Class)
                     sb.AppendLine($"{ai}        return new {retType}(retVal, true);");
-                else if (func.ReturnType.Kind == BoltFfiTypeKind.Bool)
+                else if (returnType.Kind == BoltFfiTypeKind.Bool)
                     sb.AppendLine($"{ai}        return retVal != 0;");
                 else sb.AppendLine($"{ai}        return retVal;");
             }
             sb.AppendLine($"{ai}    }},");
-            sb.AppendLine($"{ai}    static (future) => NativeMethods.{func.AsyncCancelSymbol}(future),");
-            sb.AppendLine($"{ai}    static (future) => NativeMethods.{func.AsyncFreeSymbol}(future),");
+            sb.AppendLine($"{ai}    static (future) => NativeMethods.{symbols.Cancel}(future),");
+            sb.AppendLine($"{ai}    static (future) => NativeMethods.{symbols.Free}(future),");
             sb.AppendLine($"{ai}    cancellationToken);");
         }
 
@@ -2258,7 +2186,7 @@ internal sealed class BoltFfiEmitter(
             {
                 var func = decl.Function;
                 string pascal = func.Name.ToPascalCase();
-                string pascalAsync = (func.IsAsync && !pascal.EndsWith("Async")) ? pascal + "Async" : pascal;
+                string pascalAsync = ManagedName(func);
                 bool emit = true;
                 bool isPartial = false;
                 if (methodConfigs != null)
@@ -2304,19 +2232,7 @@ internal sealed class BoltFfiEmitter(
         // Emit Functions
         foreach (var (func, isPartial) in funcsToEmit)
         {
-            string methodName = func.Name.ToPascalCase();
-            if (func.IsAsync && !methodName.EndsWith("Async")) methodName += "Async";
-            string retType = MapType(func.ReturnType);
-            var publicParams = new List<string>();
-            foreach (var p in func.Parameters)
-            {
-                string def = "";
-                string? formattedDef = FormatDefaultValue(p.DefaultValue, p.Type);
-                if (formattedDef != null) def = $" = {formattedDef}";
-                publicParams.Add($"{MapType(p.Type)} {ToCamel(p.Name)}{def}");
-            }
-
-            EmitMethod(sb, "        ", func, publicParams, new List<string>(), methodName, retType, isStatic: true, isAsync: func.IsAsync, isPartial: isPartial);
+            EmitMethod(sb, func, CallKind.Function, ManagedName(func), isPartial: isPartial);
         }
 
         // Emit Streams

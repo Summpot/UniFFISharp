@@ -1,10 +1,6 @@
 using System;
-using System.IO;
-using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using UniFFISharp.BoltFfi;
 using UniFFISharp.Generator.Codegen;
 using UniFFISharp.Generator.Metadata.BoltFfi;
@@ -57,15 +53,7 @@ public class BoltFfiCallbackAbiTests
         envelope.Bindings.Native.Decls.Add(new BoltFfiDecl { Kind = BoltFfiDeclKind.Callback, Callback = callback });
         envelope.Bindings.Native.Decls.Add(new BoltFfiDecl { Kind = BoltFfiDeclKind.Class, Class = engine });
         var source = BoltFfiCodeGenerator.Generate(envelope, "callbacks_native", "Callbacks");
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Append(typeof(FfiBuf).Assembly.Location).Distinct().Select(path => MetadataReference.CreateFromFile(path));
-        var compilation = CSharpCompilation.Create("CallbackAbi_" + Guid.NewGuid().ToString("N"),
-            [CSharpSyntaxTree.ParseText(source)], references,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
-        using var stream = new MemoryStream();
-        var result = compilation.Emit(stream);
-        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
-        var assembly = Assembly.Load(stream.ToArray());
+        var assembly = GeneratedBindings.Compile(source);
         var native = assembly.GetType("Callbacks.NativeMethods")!;
         var release = native.GetMethod("release_engine", BindingFlags.Static | BindingFlags.NonPublic)!;
         Assert.Null(release.GetCustomAttribute<SuppressGCTransitionAttribute>());
