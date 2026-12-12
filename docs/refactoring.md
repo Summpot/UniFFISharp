@@ -53,7 +53,11 @@ and CodeGenerator changed 24, 17 and 16 times.
 | Done | Callback registration, handle rollback and argument encoding (`ca7a6d7`, `627a9a2`). Six regression tests first failed. In the 64-setting matrix all diagnostic logs and 112 sources stayed identical. A local script checked the remaining 48 sources against the original with only the expected cleanup edits applied. |
 | Done | Handle reuse and big-endian streams (`3193af6` through `9962318`). Filled and reused the handle table. On net8.0 and net10.0 the local UniFFI and BoltFFI wire probes matched the original 3,725,046 and 576,272 bytes respectively. |
 | Done | Roslyn test isolation and compilation (`42cf346` through `b0194db`). All 403 tests passed with the same discovered IDs after splitting files. Driver tests now compile user and generated code together, including a synthetic dual export through a COFF archive. |
-| Next | Review arbitration, callback ownership and benchmark boundaries. Compare independent changes and repeat integration checks. |
+| Done | Arbitration (`602bfbc`, `d69183d`). A local comparison over 105,001 signatures and three preferences matched the original choices and reason text. The warmed numeric-signature probe reported zero managed bytes for 1, 8 and 32 inputs. This is a narrow allocation check. |
+| Done | Callback dispatch, slots and completion (`a212864` through `54093fc`). Two failed partial-hook cases showed an extra buffer free. Compiled Cdecl fixtures exercise hook fallback, deferred completion and synchronous replies. |
+| Done | Pending callbacks and registration (`fc90ef1` through `af24ac8`). Reproduced drop-time leaks, escaping exceptions and unpublished table leaks. Verified 25 rounds with UniFFI 0.32, with separate controlled managed tests for drop races and injected failures. |
+| Done | UniFFI call ownership (`fa0d32d` through `2c745f4`). The constructor test detected a null Arc release. Eleven pre-transfer cases failed before the fix. Afterward 465 tests passed. In the generation matrix 64 sources and all diagnostic logs matched the base. A local comparison applied the reviewed edits to the other 96 and checked every byte. |
+| Next | Finish BoltFFI argument ownership and callback selection review. Check benchmark boundaries, compare independent changes and repeat integration checks. |
 
 ### Decisions
 
@@ -107,6 +111,29 @@ success conversion across sync and async forms. A callback bridge frees
 a vtable only before publication and removes its managed root when native
 creation fails. Rust owns successful registrations. Cleanup after transfer
 must follow that protocol.
+
+SignatureShape describes overload eligibility for arbitration. CallbackDispatch
+selects direct targets. UniFFI CallbackSlot maps a method to the corresponding
+vtable pointer, callback declaration and result struct. Dispatch lifts each
+input once. The fallback reuses those values if a partial hook declines.
+On deferred completion the winning claim transfers the response. A drop
+before conversion skips the work. A drop during conversion rolls it back.
+
+UniFFI Lowering pairs each conversion with its release operation. CallArguments
+guards the interval from the first conversion to the return of the native
+call. The caller checks status and lifts results outside that guard. Custom
+converters for functions and factories historically required only `Lower`.
+The generator can reclaim their buffers when they implement
+`FfiConverterRustBuffer<T>`. An opaque converter without a release contract
+keeps its existing behavior. Receiver calls retain their original `Free`
+requirement.
+
+Two native lifecycle questions remain. A dropped UniFFI callback still sends
+no reply. The Rust oneshot sender is reconstructed on reply in UniFFI 0.32.
+Verify native ownership with upstream before changing that protocol.
+A clone callback has no error channel for handle exhaustion. The native
+code treats zero as an invalid handle. A new capacity policy would require
+a compatible convention on both sides.
 
 Test fixtures in BoltFfiCodegen, Arbitration and Performance keep the previous
 class names and xUnit collection boundaries. New cases can live alongside
