@@ -27,9 +27,19 @@ internal sealed partial class BoltFfiEmitter
         return null;
     }
 
+    private string DirectElement(BoltFfiType vector) =>
+        vector.InnerType is { Kind: BoltFfiTypeKind.Record or BoltFfiTypeKind.Enum } named
+            ? QualifyType(named) : MapType(vector.InnerType ?? BoltFfiType.Void);
+
+    private static BoltFfiType MapKey(BoltFfiType map) =>
+        map.KeyType ?? BoltFfiType.Primitive(BoltFfiTypeKind.String);
+
     private string WireReadExpr(BoltFfiType ty, string readerVar = "reader")
     {
         if (WireCodec(ty) is { } codec) return $"{readerVar}.Read{codec}()";
+
+        string Read(BoltFfiType? type, string name) =>
+            $"static (ref WireReader {name}) => {WireReadExpr(type ?? BoltFfiType.Void, name)}";
 
         string elemVar = readerVar == "reader" ? "r" : (readerVar.StartsWith("r") ? readerVar + "_" : "r");
         string keyVar = readerVar == "reader" ? "rk" : readerVar + "k";
@@ -39,15 +49,15 @@ internal sealed partial class BoltFfiEmitter
         {
             BoltFfiTypeKind.Enum when IsIntegerTag(ty) => $"({QualifyType(ty)}){readerVar}.ReadI32()",
             BoltFfiTypeKind.Record or BoltFfiTypeKind.Enum => $"{QualifyType(ty)}.Decode(ref {readerVar})",
-            BoltFfiTypeKind.Sequence when ty.IsDirectVec => $"{readerVar}.ReadDirectList<{ty.InnerType?.Kind switch { BoltFfiTypeKind.Record or BoltFfiTypeKind.Enum => QualifyType(ty.InnerType), _ => MapType(ty.InnerType ?? BoltFfiType.Void) }}>()",
+            BoltFfiTypeKind.Sequence when ty.IsDirectVec => $"{readerVar}.ReadDirectList<{DirectElement(ty)}>()",
             BoltFfiTypeKind.Sequence when IsBlittablePrimitive(ty.InnerType) => $"{readerVar}.ReadUnmanagedList<{MapType(ty.InnerType!)}>()",
             BoltFfiTypeKind.Sequence when ty.InnerType?.Kind == BoltFfiTypeKind.String => $"{readerVar}.ReadStringList()",
             BoltFfiTypeKind.Sequence when ty.InnerType?.Kind == BoltFfiTypeKind.Record => $"{QualifyType(ty.InnerType)}.DecodeList(ref {readerVar})",
             BoltFfiTypeKind.Sequence when ty.InnerType?.Kind == BoltFfiTypeKind.Enum && !IsIntegerTag(ty.InnerType) => $"{QualifyType(ty.InnerType)}.DecodeList(ref {readerVar})",
-            BoltFfiTypeKind.Sequence => $"{readerVar}.ReadList(static (ref WireReader {elemVar}) => {WireReadExpr(ty.InnerType ?? BoltFfiType.Void, elemVar)})",
-            BoltFfiTypeKind.Map => $"{readerVar}.ReadMap(static (ref WireReader {keyVar}) => {WireReadExpr(ty.KeyType ?? BoltFfiType.Primitive(BoltFfiTypeKind.String), keyVar)}, static (ref WireReader {valVar}) => {WireReadExpr(ty.ValueType ?? BoltFfiType.Void, valVar)})",
-            BoltFfiTypeKind.Set => $"{readerVar}.ReadSet(static (ref WireReader {elemVar}) => {WireReadExpr(ty.InnerType ?? BoltFfiType.Void, elemVar)})",
-            BoltFfiTypeKind.Option => $"{readerVar}.Read{OptionCodec(ty.InnerType)}(static (ref WireReader {elemVar}) => {WireReadExpr(ty.InnerType ?? BoltFfiType.Void, elemVar)})",
+            BoltFfiTypeKind.Sequence => $"{readerVar}.ReadList({Read(ty.InnerType, elemVar)})",
+            BoltFfiTypeKind.Map => $"{readerVar}.ReadMap({Read(MapKey(ty), keyVar)}, {Read(ty.ValueType, valVar)})",
+            BoltFfiTypeKind.Set => $"{readerVar}.ReadSet({Read(ty.InnerType, elemVar)})",
+            BoltFfiTypeKind.Option => $"{readerVar}.Read{OptionCodec(ty.InnerType)}({Read(ty.InnerType, elemVar)})",
             _ => $"{readerVar}.ReadI32()"
         };
     }
@@ -68,14 +78,14 @@ internal sealed partial class BoltFfiEmitter
         string valVar = "v" + suffix;
         string optVar = "val" + suffix;
 
-        BoltFfiType innerTy = ty.InnerType ?? BoltFfiType.Void;
-        BoltFfiType keyTy = ty.KeyType ?? BoltFfiType.Primitive(BoltFfiTypeKind.String);
-        BoltFfiType valueTy = ty.ValueType ?? BoltFfiType.Void;
-
-        string BuildLambda(BoltFfiType argTy, string argName, string body) =>
-            isValueWriter
-                ? $"static (ref ValueWireWriter {wVar}, {MapType(argTy)} {argName}) => {body}"
-                : $"({wVar}, {argName}) => {body}";
+        string Write(BoltFfiType? type, string name)
+        {
+            type ??= BoltFfiType.Void;
+            string body = WireWriteStatement(type, name, wVar, isValueWriter);
+            return isValueWriter
+                ? $"static (ref ValueWireWriter {wVar}, {MapType(type)} {name}) => {body}"
+                : $"({wVar}, {name}) => {body}";
+        }
 
         return ty.Kind switch
         {
@@ -83,10 +93,10 @@ internal sealed partial class BoltFfiEmitter
             BoltFfiTypeKind.Record or BoltFfiTypeKind.Enum =>
                 isValueWriter ? $"({expr}).Encode(ref {writerVar})" : $"({expr}).Encode({writerVar})",
             BoltFfiTypeKind.Sequence when IsBlittablePrimitive(ty.InnerType) => $"{writerVar}.WriteUnmanagedList({expr})",
-            BoltFfiTypeKind.Sequence => $"{writerVar}.WriteList({expr}, {BuildLambda(innerTy, itemVar, WireWriteStatement(innerTy, itemVar, wVar, isValueWriter))})",
-            BoltFfiTypeKind.Map => $"{writerVar}.WriteMap({expr}, {BuildLambda(keyTy, keyVar, WireWriteStatement(keyTy, keyVar, wVar, isValueWriter))}, {BuildLambda(valueTy, valVar, WireWriteStatement(valueTy, valVar, wVar, isValueWriter))})",
-            BoltFfiTypeKind.Set => $"{writerVar}.WriteSet({expr}, {BuildLambda(innerTy, itemVar, WireWriteStatement(innerTy, itemVar, wVar, isValueWriter))})",
-            BoltFfiTypeKind.Option => $"{writerVar}.Write{OptionCodec(innerTy)}({expr}, {BuildLambda(innerTy, optVar, WireWriteStatement(innerTy, optVar, wVar, isValueWriter))})",
+            BoltFfiTypeKind.Sequence => $"{writerVar}.WriteList({expr}, {Write(ty.InnerType, itemVar)})",
+            BoltFfiTypeKind.Map => $"{writerVar}.WriteMap({expr}, {Write(MapKey(ty), keyVar)}, {Write(ty.ValueType, valVar)})",
+            BoltFfiTypeKind.Set => $"{writerVar}.WriteSet({expr}, {Write(ty.InnerType, itemVar)})",
+            BoltFfiTypeKind.Option => $"{writerVar}.Write{OptionCodec(ty.InnerType)}({expr}, {Write(ty.InnerType, optVar)})",
             _ => $"{writerVar}.WriteI32({expr})"
         };
     }
@@ -103,7 +113,7 @@ internal sealed partial class BoltFfiEmitter
             BoltFfiTypeKind.Callback => !string.IsNullOrEmpty(ty.CustomTypeName) ? $"I{ToPascal(ty.CustomTypeName).TrimStart('@')}" : "object",
             BoltFfiTypeKind.Option => $"{MapType(ty.InnerType ?? BoltFfiType.Void)}?",
             BoltFfiTypeKind.Sequence => $"global::System.Collections.Generic.List<{MapType(ty.InnerType ?? BoltFfiType.Void)}>",
-            BoltFfiTypeKind.Map => $"global::System.Collections.Generic.Dictionary<{MapType(ty.KeyType ?? BoltFfiType.Primitive(BoltFfiTypeKind.String))}, {MapType(ty.ValueType ?? BoltFfiType.Void)}>",
+            BoltFfiTypeKind.Map => $"global::System.Collections.Generic.Dictionary<{MapType(MapKey(ty))}, {MapType(ty.ValueType ?? BoltFfiType.Void)}>",
             BoltFfiTypeKind.Set => $"global::System.Collections.Generic.HashSet<{MapType(ty.InnerType ?? BoltFfiType.Void)}>",
             _ => !string.IsNullOrEmpty(ty.CustomTypeName) ? ToPascal(ty.CustomTypeName) : "object"
         };

@@ -259,11 +259,7 @@ internal sealed partial class BoltFfiEmitter(
             }
             else if (p.Type.IsDirectVec)
             {
-                string elemType = p.Type.InnerType?.Kind switch
-                {
-                    BoltFfiTypeKind.Record or BoltFfiTypeKind.Enum => QualifyType(p.Type.InnerType),
-                    _ => MapType(p.Type.InnerType ?? BoltFfiType.Void)
-                };
+                string elemType = DirectElement(p.Type);
                 preStmts.Add($"int {cleanParam}_count = {pName} != null ? {pName}.Count : 0;");
                 preStmts.Add($"var {cleanParam}_span = {pName} != null ? global::System.Runtime.InteropServices.CollectionsMarshal.AsSpan({pName}) : global::System.ReadOnlySpan<{elemType}>.Empty;");
                 fixedVars.Add((elemType, $"{cleanParam}_ptr", $"{cleanParam}_span"));
