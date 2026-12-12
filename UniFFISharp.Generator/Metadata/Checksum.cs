@@ -12,7 +12,7 @@ public static class Checksum
         const ulong PRIME = 0x100000001b3;
 
         ulong hash = INITIAL_STATE;
-        int end = Math.Min(start + length, bytes.Length);
+        int end = (int)Math.Min((long)start + length, bytes.Length);
         for (int i = start; i < end; i++)
         {
             hash ^= bytes[i];

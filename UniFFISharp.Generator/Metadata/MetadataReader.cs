@@ -21,7 +21,7 @@ public class MetadataReader
     {
         _data = data ?? throw new ArgumentNullException(nameof(data));
         if (offset < 0 || offset > data.Length) throw new ArgumentOutOfRangeException(nameof(offset));
-        if (length < 0 || offset + length > data.Length) throw new ArgumentOutOfRangeException(nameof(length));
+        if (length < 0 || length > data.Length - offset) throw new ArgumentOutOfRangeException(nameof(length));
         _start = offset;
         _pos = offset;
         _end = offset + length;
@@ -29,22 +29,26 @@ public class MetadataReader
 
     public int Position => _pos - _start;
 
+    private void RequireBytes(int count, string error = "End of metadata buffer reached.")
+    {
+        if (count > _end - _pos) throw new InvalidOperationException(error);
+    }
+
     public byte PeekUInt8()
     {
-        if (_pos >= _end) throw new InvalidOperationException("End of metadata buffer reached.");
+        RequireBytes(1);
         return _data[_pos];
     }
 
-
     public byte ReadUInt8()
     {
-        if (_pos >= _end) throw new InvalidOperationException("End of metadata buffer reached.");
+        RequireBytes(1);
         return _data[_pos++];
     }
 
     public ushort ReadUInt16()
     {
-        if (_pos + 2 > _end) throw new InvalidOperationException("End of metadata buffer reached.");
+        RequireBytes(2);
         ushort val = (ushort)(_data[_pos] | (_data[_pos + 1] << 8));
         _pos += 2;
         return val;
@@ -52,7 +56,7 @@ public class MetadataReader
 
     public uint ReadUInt32()
     {
-        if (_pos + 4 > _end) throw new InvalidOperationException("End of metadata buffer reached.");
+        RequireBytes(4);
         uint val = (uint)(_data[_pos] | (_data[_pos + 1] << 8) | (_data[_pos + 2] << 16) | (_data[_pos + 3] << 24));
         _pos += 4;
         return val;
@@ -60,24 +64,18 @@ public class MetadataReader
 
     public bool ReadBool() => ReadUInt8() == 1;
 
-    public string ReadString()
-    {
-        int length = ReadUInt8();
-        if (_pos + length > _end) throw new InvalidOperationException("String length exceeds buffer.");
-        string str = Utf8Strict.GetString(_data, _pos, length);
-        _pos += length;
-        return str;
-    }
+    public string ReadString() => ReadUtf8(ReadUInt8(), "String length exceeds buffer.");
 
     public string? ReadOptionalString()
     {
         return ReadBool() ? ReadString() : null;
     }
 
-    public string ReadLongString()
+    public string ReadLongString() => ReadUtf8(ReadUInt16(), "Long string length exceeds buffer.");
+
+    private string ReadUtf8(int length, string error)
     {
-        int length = ReadUInt16();
-        if (_pos + length > _end) throw new InvalidOperationException("Long string length exceeds buffer.");
+        RequireBytes(length, error);
         string str = Utf8Strict.GetString(_data, _pos, length);
         _pos += length;
         return str;

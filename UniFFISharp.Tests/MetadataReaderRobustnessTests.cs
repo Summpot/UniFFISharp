@@ -1,5 +1,5 @@
 using System;
-using System.IO;
+using System.Text;
 using Xunit;
 using UniFFISharp.Generator.Metadata;
 
@@ -7,6 +7,44 @@ namespace UniFFISharp.Tests;
 
 public class MetadataReaderRobustnessTests
 {
+    [Fact]
+    public void SliceLengthCannotWrapPastTheEndOfTheArray()
+    {
+        var input = new byte[] { 1, 2, 3 };
+        Assert.Throws<ArgumentOutOfRangeException>("length", () => new MetadataReader(input, 1, int.MaxValue));
+        Assert.Throws<ArgumentOutOfRangeException>("offset", () => new MetadataReader(input, 4, 0));
+        var empty = new MetadataReader(input, input.Length, 0);
+        Assert.Null(empty.ReadItem());
+        Assert.Throws<InvalidOperationException>(() => empty.PeekUInt8());
+        Assert.Throws<InvalidOperationException>(() => empty.ReadUInt8());
+        Assert.Equal(0, empty.Position);
+    }
+
+    [Fact]
+    public void ChecksumClampsOversizedLengthsToTheRemainingSlice()
+    {
+        var input = new byte[] { 1, 2, 3 };
+        Assert.Equal(Checksum.Calculate(input, 1, 2), Checksum.Calculate(input, 1, int.MaxValue));
+    }
+
+    [Fact]
+    public void NumericFieldsAndUtf8CannotConsumeTheFollowingSymbol()
+    {
+        byte[] data = [99, 2, 0, 97, 98, 99];
+        var reader = new MetadataReader(data, 1, 3);
+        Assert.Throws<InvalidOperationException>(() => reader.ReadUInt32());
+        Assert.Equal(0, reader.Position);
+        Assert.Throws<InvalidOperationException>(() => reader.ReadLongString());
+        Assert.Equal(2, reader.Position);
+        Assert.Throws<InvalidOperationException>(() => reader.ReadUInt16());
+        Assert.Equal(97, reader.ReadUInt8());
+
+        var text = new MetadataReader(data, 1, 2);
+        Assert.Throws<InvalidOperationException>(() => text.ReadString());
+        Assert.Equal(1, text.Position);
+        Assert.Equal("ab", new MetadataReader(data, 1, 4).ReadLongString());
+    }
+
     [Fact]
     public void TestIterativeNestedTypeParsing()
     {
@@ -82,6 +120,7 @@ public class MetadataReaderRobustnessTests
         byte[] data = new byte[] { 1, 0xFF };
         var reader = new MetadataReader(data);
 
-        Assert.ThrowsAny<Exception>(() => reader.ReadString());
+        Assert.Throws<DecoderFallbackException>(() => reader.ReadString());
+        Assert.Equal(1, reader.Position);
     }
 }
