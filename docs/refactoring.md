@@ -234,6 +234,17 @@ then the full suite. Rebuild the benchmark and compare generated sources for
 emitter changes. Recheck both runtime targets, pack and verify a real consumer
 at integration points. Each local commit is a rollback boundary.
 
+For an API-preserving change, keep a package built from the starting revision
+and compare both **packaged** assemblies. Use the same SDK for both builds.
+The SDK package check covers the runtime targets. A second check compares
+the analyzer. Both include parameter names and attributes. These checks do
+not cover generated consumer code, serialized bytes or native ABI behavior.
+
+```sh
+dotnet pack UniFFISharp -c Release -o obj/current
+dotnet msbuild eng/VerifyApi.proj -p:BaselinePackage=path/to/before.nupkg -p:CurrentPackage=path/to/after.nupkg
+```
+
 Run `pwsh ./eng/VerifyPackage.ps1` to build the Rust fixture and test the
 local package through an app, an unconfigured bridge and a bindings project.
 The default run checks nested tagged unions and scalar calls on .NET 8 and

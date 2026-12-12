@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk" DefaultTargets="VerifyApi">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!-- Compare the shipped assemblies, independent of the build's incremental state. -->
+  <Target Name="VerifyApi" DependsOnTargets="CollectApiCompatInputs">
+    <Error Condition="'$(BaselinePackage)' == '' or '$(CurrentPackage)' == ''"
+           Text="Set BaselinePackage and CurrentPackage to two local UniFFISharp .nupkg files." />
+    <PropertyGroup>
+      <_Before>$([MSBuild]::NormalizePath('$(MSBuildStartupDirectory)', '$(BaselinePackage)'))</_Before>
+      <_After>$([MSBuild]::NormalizePath('$(MSBuildStartupDirectory)', '$(CurrentPackage)'))</_After>
+      <_Work>$(MSBuildThisFileDirectory)../obj/api-check/$([System.Guid]::NewGuid())</_Work>
+      <_Analyzer>$([System.IO.Path]::Combine('analyzers', 'dotnet', 'cs', 'UniFFISharp.Generator.dll'))</_Analyzer>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(_Before)')" Text="Baseline package not found at $(_Before)" />
+    <Error Condition="!Exists('$(_After)')" Text="Current package not found at $(_After)" />
+    <Message Importance="high" Text="Comparing $(_After) with $(_Before)" />
+    <Microsoft.DotNet.ApiCompat.Task.ValidatePackageTask
+        PackageTargetPath="$(_After)" BaselinePackageTargetPath="$(_Before)"
+        RuntimeGraph="$(RuntimeIdentifierGraphPath)" RoslynAssembliesPath="$(RoslynAssembliesPath)"
+        RunApiCompat="true" EnableStrictModeForBaselineValidation="true"
+        EnableRuleAttributesMustMatch="true" EnableRuleCannotChangeParameterName="true" />
+
+    <!-- Package validation checks the runtime assets. The analyzer ships outside lib/. -->
+    <Unzip SourceFiles="$(_Before)" DestinationFolder="$(_Work)/before" Include="$(_Analyzer)" />
+    <Unzip SourceFiles="$(_After)" DestinationFolder="$(_Work)/after" Include="$(_Analyzer)" />
+    <Error Condition="!Exists('$(_Work)/before/$(_Analyzer)') or !Exists('$(_Work)/after/$(_Analyzer)')"
+           Text="Both packages must contain $(_Analyzer)." />
+    <Message Importance="high" Text="Comparing $(_Analyzer)" />
+    <Microsoft.DotNet.ApiCompat.Task.ValidateAssembliesTask
+        LeftAssemblies="$(_Work)/before/$(_Analyzer)" RightAssemblies="$(_Work)/after/$(_Analyzer)"
+        EnableStrictMode="true" RoslynAssembliesPath="$(RoslynAssembliesPath)"
+        EnableRuleAttributesMustMatch="true" EnableRuleCannotChangeParameterName="true" />
+  </Target>
+</Project>
