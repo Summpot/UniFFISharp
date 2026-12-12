@@ -70,7 +70,11 @@ and CodeGenerator changed 24, 17 and 16 times.
 | Done | UniFFI parameters and both callback bridges (`06fc505` through `9636f87`). Named calls reached all seven original positions. Cdecl tests cover an input shadowing the receiver, the partial hook, direct dispatch and the async reply. |
 | Done | BoltFFI call state and parameters (`9964189` through `e2e8209`). Two tests cover 17 parameter names. A temporary dual-engine Rust library first failed C# compilation. 25 rounds then verified named arguments and cancellation parameters on both engines, plus BoltFFI errors. |
 | Done | Constructor reads (`8c0ca5e`). An encoded field named reader failed compilation. Tested a re-ordered external constructor and read/write bytes. 555 tests passed, plus the .NET 11 union and both native fixtures. |
-| Next | Check async partial declarations, review remaining ownership boundaries and rerun the integration suite. |
+| Done | Async partial methods (`b512a80`, `cfce83e`). Five cases exposed missing implementations or incorrect alias handling. Both implementations in a real consumer also produced CS1066. The dual library now runs with warnings as errors, including both cancellation tokens. |
+| Done | BoltFFI vector lengths (`a58697a`). The old callback received zero of three integers. A compiled length expression produced 8 for 4,294,967,304 bytes. Both directions now use the native units. A temporary Rust fixture passed 25 rounds including records, empty lists, direct and mixed callbacks. |
+| Done | Buffer bounds and library resolution (`7d337f3`, `76eca61`). A capacity of three previously permitted a seven-byte view. In a controlled copy, a second registrar returned before installation on net8.0 and net10.0. It now waits. The host resolver remains in control. |
+| Done | BoltFFI callback proxy (`014b25e`). Three tests exposed early release during invocation, cloning and concurrent disposal. Added a nested call case. All 581 tests passed. Five repeated runs of 62 lifetime and concurrency tests passed. |
+| Next | Review native class lifetimes and remaining boundaries. Recheck packaged integration and document untested decisions. |
 
 ### Decisions
 
@@ -122,6 +126,11 @@ fallible class output uses BoltFFI's native u64 carrier. Existing object,
 release and future imports use pointer-sized handles. Any wider change to
 32-bit interop needs a native target and a compatible migration.
 
+A partial implementation cannot supply effective defaults. The defining
+partial method owns its defaults. The generated interface still reflects
+metadata. Look up managed async declarations when considering a bare alias
+only if there is no synchronous candidate for that name.
+
 ParameterNames preserves user names and disambiguates synthetic parameters
 and locals. Only private callback bridges use positional names. MethodSignature
 keeps BoltFFI parameters in declaration order across imports, wrappers and
@@ -131,6 +140,16 @@ success conversion across sync and async forms. A callback bridge frees
 a vtable only before publication and removes its managed root when native
 creation fails. Rust owns successful registrations. Cleanup after transfer
 must follow that protocol.
+
+NativeParameter also owns vector length units. Primitive vectors carry
+element counts. Record vectors carry bytes. FfiBuf carries bytes in either
+case. WireReader enforces any positive capacity and preserves pointer-only
+views with capacity zero. The caller must supply a valid memory range.
+
+CallbackProxy borrows the same vtable for calls and clones. Disposal closes
+the proxy to new work and the last borrower releases the handle. No lock is
+held across user code. UniffiLibraryResolver publishes registrations under
+a per-assembly lock. Its lookup path stays independent of registration.
 
 SignatureShape describes overload eligibility for arbitration. CallbackDispatch
 selects direct targets. UniFFI CallbackSlot maps a method to the corresponding
