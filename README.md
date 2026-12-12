@@ -15,6 +15,11 @@
 
 ## Quickstart
 
+Place `my_rust_lib` and `MyProject` in sibling directories. The example
+uses the package version shown in the project file. For a local checkout,
+run `dotnet pack UniFFISharp -c Release -o obj/feed` from the repository
+root. Use the version from that build and the local feed path when restoring.
+
 ### 1. Rust crate (`Cargo.toml`)
 
 ```toml
@@ -30,7 +35,7 @@ crate-type = ["cdylib", "staticlib"]
 uniffi = { version = "0.32", features = ["tokio"] }
 ```
 
-In `src/lib.rs`:
+Save the Rust entry point in `my_rust_lib/src/lib.rs`.
 
 ```rust
 uniffi::setup_scaffolding!();
@@ -55,23 +60,24 @@ pub fn add(a: u64, b: u64) -> u64 {
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="UniFFISharp" Version="1.0.0" />
+    <PackageReference Include="UniFFISharp" Version="0.3.14" />
   </ItemGroup>
 </Project>
 ```
 
-### 3. Build & Run
-
-```bash
-dotnet run
-```
+### 3. Call Rust from `MyProject/Program.cs`
 
 ```csharp
+using System;
 using MyRustLib;
 
 ulong sum = MyRustLibMethods.Add(40, 2);
 Console.WriteLine($"Result: {sum}"); // Result: 42
 ```
+
+Run `dotnet run` from `MyProject`. For a local package, run
+`dotnet restore --source /path/to/obj/feed` first, then `dotnet run --no-restore`.
+MSBuild invokes Cargo before the generator reads the native library.
 
 ## Multi-Crate Support (`uniffi_reexport_scaffolding!`)
 
