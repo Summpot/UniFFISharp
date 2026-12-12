@@ -57,6 +57,29 @@ Project paths, public namespaces (including `PeParser`, `BoltFfi` and
 for consumers. Workloads, generated vendor sources and package consumers
 retain their own layouts under `benchmarks` and `eng`.
 
+### File names
+
+The directory names the engine. Use the same relative filename for the
+same responsibility, including `Calls/Objects.cs` and `Types/TypeMapping.cs`.
+Keep protocol-specific names such as `BigEndianStream.cs` and `WireReader.cs`
+where the work differs. Outside an engine directory, spell engine names
+`UniFFI` and `BoltFFI`. Public type names keep their existing spelling.
+
+| File within each engine | UniFFI entry point | BoltFFI entry point |
+| --- | --- | --- |
+| Binary / `MetadataExtractor.cs` | [PeMetadataExtractor](../UniFFISharp.Generator/Binary/UniFFI/MetadataExtractor.cs) | [BoltFfiMetadataExtractor](../UniFFISharp.Generator/Binary/BoltFFI/MetadataExtractor.cs) |
+| Metadata / `BuiltinBindings.cs` | [NumericBinding](../UniFFISharp.Generator/Metadata/UniFFI/BuiltinBindings.cs) | [BoltFfiBuiltin](../UniFFISharp.Generator/Metadata/BoltFFI/BuiltinBindings.cs) |
+| Codegen / `CodeGenerator.cs` | [CodeGenerator](../UniFFISharp.Generator/Codegen/UniFFI/CodeGenerator.cs) | [BoltFfiCodeGenerator](../UniFFISharp.Generator/Codegen/BoltFFI/CodeGenerator.cs) |
+| Runtime / `Calls/AsyncCalls.cs` | [_UniFFIAsync](../UniFFISharp/Runtime/UniFFI/Calls/AsyncCalls.cs) | [BoltFfiAsync](../UniFFISharp/Runtime/BoltFFI/Calls/AsyncCalls.cs) |
+| Runtime / `Wire/NativeBuffer.cs` | [RustBuffer](../UniFFISharp/Runtime/UniFFI/Wire/NativeBuffer.cs) | [FfiBuf](../UniFFISharp/Runtime/BoltFFI/Wire/NativeBuffer.cs) |
+
+Test files containing cases end in `Tests.cs`. Fixture and helper files
+use their own names. The test runner still filters on the original class
+and method names. For example, both `Calls/NativeImportTests.cs` files
+are covered by `--filter FullyQualifiedName~NativeImportTests`. To select
+one engine, use `--filter FullyQualifiedName~UniFfiNativeImportTests` or
+`--filter FullyQualifiedName~BoltFfiNativeImportTests`.
+
 ## Review index
 
 In the 40 commits through the baseline, BoltFfiCodeGenerator, UniFFIGenerator,
@@ -104,6 +127,13 @@ Each batch has a local commit. Undo dependent batches newest first.
   expansion. Only focused tests ran for these changes. Strict package API
   comparisons passed on SDK 11.0.100 and all ten runtime, analyzer and
   build asset paths matched.
+* From `dd94c1a` to `3ed3ea5`, 107 C# files changed path. Git blob IDs
+  and modes matched for all 253 C# files in the three projects. A static
+  Roslyn comparison found all 397 test declarations and their bodies
+  unchanged. After removing the engine directory from each relative
+  path, matching filenames rose from 9 to 20 pairs in production and
+  from 1 to 17 pairs in tests. The checks for this batch used focused
+  filters, including the native import filters for both engines.
 * During the shared codec work, two local 64-configuration compilation
   comparisons kept every successful build and added no diagnostics. Each
   removed 16 missing-member errors. Generated sources alone compiled in
