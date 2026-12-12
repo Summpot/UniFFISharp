@@ -23,10 +23,29 @@ public static partial class CodeGenerator
                 }
                 cb.AppendLine();
 
-                // Dispatch can fail before the implementation returns a Task.
+                // Dispatch and pending-handle registration can both fail before
+                // Rust receives the drop callback. Report either failure inline.
                 cb.AppendLine($"{task} callbackTask;");
+                cb.AppendLine("UniffiForeignFutureHandle futureHandle;");
+                cb.AppendLine("ulong foreignHandle;");
                 using (cb.Block("try"))
+                {
                     Dispatch(method, Arguments(method), "callbackTask = ");
+                    cb.AppendLine("if (callbackTask == null) throw new InvalidOperationException(\"Callback returned a null Task.\");");
+                    cb.AppendLine();
+
+                    // Already-completed tasks do not need a foreign future handle.
+                    using (cb.Block("if (callbackTask.IsCompleted)"))
+                    {
+                        DropCallback("pSyncDrop");
+                        TaskResult(slot, deferred: false);
+                        cb.AppendLine("return;");
+                    }
+                    cb.AppendLine();
+
+                    cb.AppendLine("futureHandle = new UniffiForeignFutureHandle();");
+                    cb.AppendLine("foreignHandle = _UniFFIAsync.ForeignFuturesMap.Insert(futureHandle);");
+                }
                 if (method.Throws != null)
                 {
                     using (cb.Block($"catch ({ManagedType(method.Throws)} syncEx)"))
@@ -48,17 +67,6 @@ public static partial class CodeGenerator
                 }
                 cb.AppendLine();
 
-                // Already-completed tasks do not need a foreign future handle.
-                using (cb.Block("if (callbackTask.IsCompleted)"))
-                {
-                    DropCallback("pSyncDrop");
-                    TaskResult(slot, deferred: false);
-                    cb.AppendLine("return;");
-                }
-                cb.AppendLine();
-
-                cb.AppendLine("var futureHandle = new UniffiForeignFutureHandle();");
-                cb.AppendLine("var foreignHandle = _UniFFIAsync.ForeignFuturesMap.Insert(futureHandle);");
                 using (cb.Block("unsafe")) DropCallback("pDropped", "foreignHandle");
                 cb.AppendLine($"CompleteAsyncCallback_{slot.Id}(callbackTask, futureHandle, foreignHandle, uniffiFutureCallback, uniffiCallbackData);");
             }
