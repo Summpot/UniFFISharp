@@ -70,6 +70,7 @@ internal sealed class BoltFfiTypeReferences
                 ResolveParameters(method);
             }
         }
+        ResolveType(decl.Stream?.Owner);
         ResolveType(decl.Stream?.ItemType);
         ResolveType(decl.Constant?.Type);
     }

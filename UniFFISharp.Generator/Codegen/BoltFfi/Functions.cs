@@ -12,7 +12,6 @@ internal sealed partial class BoltFfiEmitter
         Dictionary<string, Arbitration.MethodEmissionConfig>? methodConfigs = null)
     {
         var funcsToEmit = new List<(BoltFfiFunctionDecl func, bool isPartial)>();
-        var streamsToEmit = new List<BoltFfiStreamDecl>();
         var constantsToEmit = new List<BoltFfiConstantDecl>();
 
         foreach (var decl in decls)
@@ -24,17 +23,13 @@ internal sealed partial class BoltFfiEmitter
                 if (config?.EmitMethod != false)
                     funcsToEmit.Add((func, config?.IsPartial == true));
             }
-            else if (decl.Kind == BoltFfiDeclKind.Stream && decl.Stream != null)
-            {
-                streamsToEmit.Add(decl.Stream);
-            }
             else if (decl.Kind == BoltFfiDeclKind.Constant && decl.Constant != null)
             {
                 constantsToEmit.Add(decl.Constant);
             }
         }
 
-        if (funcsToEmit.Count == 0 && streamsToEmit.Count == 0 && constantsToEmit.Count == 0) return;
+        if (funcsToEmit.Count == 0 && !streams.Contains(null) && constantsToEmit.Count == 0) return;
 
         sb.AppendLine($"    public static partial class {BindingNames.MethodsClass(cratePascal)}");
         sb.AppendLine("    {");
@@ -55,7 +50,7 @@ internal sealed partial class BoltFfiEmitter
             EmitMethod(sb, func, CallKind.Function, ManagedName(func), isPartial: isPartial);
         }
 
-        foreach (var stream in streamsToEmit) EmitStream(sb, stream);
+        foreach (var stream in streams[null]) EmitStream(sb, stream);
         sb.AppendLine("    }");
         sb.AppendLine();
     }

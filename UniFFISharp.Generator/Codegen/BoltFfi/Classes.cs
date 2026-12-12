@@ -29,6 +29,8 @@ internal sealed partial class BoltFfiEmitter
             signature.AppendDocumentation(sb, m.IsAsync);
             sb.AppendLine($"        {signature.Declare(ManagedName(m), MapType(m.ReturnType))};");
         }
+        foreach (var stream in streams[className])
+            sb.AppendLine($"        {StreamSignature(stream)};");
         sb.AppendLine("    }");
         sb.AppendLine();
 
@@ -84,6 +86,8 @@ internal sealed partial class BoltFfiEmitter
             var config = ManagedConfig(methodConfigs, m, className);
             EmitMethod(sb, m, CallKind.Method, ManagedName(m), isPartial: config?.IsPartial == true);
         }
+
+        foreach (var stream in streams[className]) EmitStream(sb, stream);
 
         if (nextMethod != null && streamItemType != null)
             EmitEnumerator(sb, nextMethod, streamItemType);

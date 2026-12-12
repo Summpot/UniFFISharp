@@ -157,8 +157,13 @@ public sealed class BoltFfiCallbackDecl
     }
 }
 
+internal enum StreamBatch { Legacy, Direct, Encoded }
+
 public sealed class BoltFfiStreamDecl
 {
+    internal StreamBatch Batch { get; private set; }
+    internal int ItemSize { get; private set; }
+    internal BoltFfiType? Owner { get; private set; }
     public BoltFfiCanonicalName Name { get; set; } = new();
     public BoltFfiType ItemType { get; set; } = new();
     public string SubscribeSymbol { get; set; } = string.Empty;
@@ -175,7 +180,26 @@ public sealed class BoltFfiStreamDecl
         if (node == null) return s;
         s.DocComment = DeclarationText.Documentation(node);
         s.Name = BoltFfiCanonicalName.FromJson(node["name"]);
-        s.ItemType = BoltFfiType.FromJson(node["item"]?["ty"] ?? node["item"]);
+        var item = node["item"];
+        if (item?["ty"] == null && (item?["Direct"] ?? item?["Encoded"]) is JsonObject)
+        {
+            s.ItemType = BoltFfiType.FromParamPlan(item);
+            if (item?["Direct"] is { } direct)
+            {
+                s.Batch = StreamBatch.Direct;
+                long? size = direct["size"]?.AsInt64();
+                s.ItemSize = size is > 0 and <= int.MaxValue ? (int)size.Value : 0;
+            }
+            else s.Batch = StreamBatch.Encoded;
+
+            if (node["owner"] is { } owner and not JsonNull)
+                s.Owner = BoltFfiType.Class(owner.ToString() ?? string.Empty);
+        }
+        else
+        {
+            // The original item and item.ty forms use counted buffers, even for scalars.
+            s.ItemType = BoltFfiType.FromJson(item?["ty"] ?? item);
+        }
         var protocol = node["protocol"];
         string prefix = $"boltffi_stream_{s.Name.ToSnakeCase()}_";
         string Entry(string key) => ProtocolSymbol.Read(protocol, key, prefix + key);
