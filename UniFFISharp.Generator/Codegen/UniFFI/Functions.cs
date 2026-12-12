@@ -40,7 +40,6 @@ public static partial class CodeGenerator
             {
                 AppendCallDocs(cb, fn.Docstring, fn.Inputs);
                 var signature = calls.Signature(fn.Name, fn.Inputs, fn.ReturnType, fn.IsAsync);
-                string arguments = calls.Arguments(fn.Inputs, fn.IsAsync);
                 string entryPoint = new NativeSymbols(crateNorm).Function(fn.Name);
                 string errorHandler = calls.ErrorHandler(fn.Throws);
                 string partialMod = isPartial ? "partial " : "";
@@ -49,17 +48,15 @@ public static partial class CodeGenerator
                 cb.AppendLine("[SkipLocalsInit]");
                 using (cb.Block($"public static {partialMod}{signature.Declaration}"))
                 {
-                    string call = $"_UniFFILib.{entryPoint}({arguments});";
                     if (fn.IsAsync)
                     {
-                        cb.AppendLine($"ulong futureHandle = {call}");
+                        cb.AppendLine("ulong futureHandle;");
+                        calls.Invoke(cb, entryPoint, fn.Inputs, "futureHandle", isAsync: true);
                         EmitFutureCall(cb, fn.ReturnType, crateNorm, namespaceResolver, errorHandler);
                     }
                     else
                     {
-                        cb.AppendLine("var status = new UniffiRustCallStatus();");
-                        cb.AppendLine(fn.ReturnType == null ? call : $"var res = {call}");
-                        calls.EmitResult(cb, fn.ReturnType, errorHandler);
+                        calls.EmitSyncCall(cb, entryPoint, fn.Inputs, fn.ReturnType, errorHandler);
                     }
                 }
                 cb.AppendLine();

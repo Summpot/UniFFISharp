@@ -170,7 +170,6 @@ public static partial class CodeGenerator
             {
                 AppendCallDocs(cb, ctor.Docstring, ctor.Inputs);
                 string parameters = calls.Parameters(ctor.Inputs, cancellation: ctor.IsAsync);
-                string arguments = calls.Arguments(ctor.Inputs, ctor.IsAsync);
                 string constructor = symbols.Constructor(obj.Name, ctor.Name);
                 bool primary = ctor.Name == "new";
                 string ctorName = primary ? objName : TypeHelper.ToPascalCase(ctor.Name);
@@ -181,7 +180,8 @@ public static partial class CodeGenerator
                     cb.AppendLine("[SkipLocalsInit]");
                     using (cb.Block($"public static Task<{objName}> {asyncCtorName}({parameters})"))
                     {
-                        cb.AppendLine($"ulong futureHandle = _UniFFILib.{constructor}({arguments});");
+                        cb.AppendLine("ulong futureHandle;");
+                        calls.Invoke(cb, constructor, ctor.Inputs, "futureHandle", isAsync: true);
                         EmitFutureCall(cb, UniFFIType.Primitive(TypeKind.Interface), crateNorm, namespaceResolver,
                             errorHandler, constructor: true);
                     }
@@ -194,8 +194,8 @@ public static partial class CodeGenerator
                     using (cb.Block($"public {declaration}({parameters})"))
                     {
                         cb.AppendLine("var status = new UniffiRustCallStatus();");
-                        string target = primary ? "_pointer" : "var ptr";
-                        cb.AppendLine($"{target} = _UniFFILib.{constructor}({arguments});");
+                        if (!primary) cb.AppendLine("IntPtr ptr;");
+                        calls.Invoke(cb, constructor, ctor.Inputs, primary ? "_pointer" : "ptr", isAsync: false);
                         calls.EmitResult(cb, null, errorHandler);
                         if (!primary) cb.AppendLine("return CreateInternal(ptr);");
                     }
@@ -236,7 +236,7 @@ public static partial class CodeGenerator
                         cb.AppendLine("ulong futureHandle;");
                         using (cb.Block("try"))
                         {
-                            calls.EmitObjectCall(cb, objName, entryPoint, m);
+                            calls.Invoke(cb, entryPoint, m.Inputs, "futureHandle", isAsync: true, receiver: objName);
                         }
                         using (cb.Block("finally"))
                         {
@@ -256,14 +256,10 @@ public static partial class CodeGenerator
                     cb.AppendLine("[SkipLocalsInit]");
                     using (cb.Block($"public {partialMod}{declaration}"))
                     {
-
                         cb.AppendLine("IncrementCallCounter();");
                         using (cb.Block("try"))
                         {
-                            cb.AppendLine("var status = new UniffiRustCallStatus();");
-                            if (m.ReturnType != null) cb.AppendLine($"{TypeHelper.ToFfiType(m.ReturnType)} res;");
-                            calls.EmitObjectCall(cb, objName, entryPoint, m);
-                            calls.EmitResult(cb, m.ReturnType, errorHandler);
+                            calls.EmitSyncCall(cb, entryPoint, m.Inputs, m.ReturnType, errorHandler, objName);
                         }
                         using (cb.Block("finally"))
                         {

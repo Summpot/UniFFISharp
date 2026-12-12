@@ -31,21 +31,6 @@ public static partial class CodeGenerator
             return (managed, raw, $"{type} {managed}({parameters})");
         }
 
-        // Functions and constructors lower inline. Receiver calls stage resources
-        // separately so a failed lower or clone can release pending handles.
-        internal string Arguments(IReadOnlyList<FnParamMetadata> inputs, bool isAsync)
-        {
-            var arguments = new List<string>();
-            foreach (var p in inputs)
-            {
-                string name = TypeHelper.ToCamelCase(p.Name);
-                arguments.Add(TypeHelper.IsFfiPrimitive(p.Type)
-                    ? name : $"{TypeHelper.ConverterInstance(p.Type, crate, resolve)}.Lower({name})");
-            }
-            if (!isAsync) arguments.Add("ref status");
-            return string.Join(", ", arguments);
-        }
-
         internal string ErrorHandler(UniFFIType? error) => error == null
             ? "NullCallStatusErrorHandler.INSTANCE" : TypeHelper.ConverterInstance(error, crate, resolve);
 

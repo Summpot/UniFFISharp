@@ -102,7 +102,15 @@ public class CodeGeneratorReexportTests
 
         // Function parameter should use MyCompany.Sdk.Security.UserCredential
         Assert.Contains("MyCompany.Sdk.Security.UserCredential cred", code);
-        Assert.Contains("MyCompany.Sdk.Security.FfiConverterTypeUserCredential.INSTANCE.Lower(cred)", code);
+        Assert.Contains("MyCompany.Sdk.Security.FfiConverterTypeUserCredential.INSTANCE.Lower(cred, ref __pendingHandles)", code);
+        Assert.Contains("MyCompany.Sdk.Security.FfiConverterTypeUserCredential.INSTANCE.Free(cred_lowered)", code);
+        var security = new ComponentInterface
+        {
+            CrateName = "sub_security",
+            Namespace = "MyCompany.Sdk.Security",
+            Records = { new RecordMetadata { Name = "user_credential" } }
+        };
+        GeneratedBindings.AssertCompiles(CodeGenerator.Generate(security, "my_umbrella.dll", nsResolver), code);
 
         // Record definition should use List<MyCompany.Sdk.Security.UserCredential>
         Assert.Contains("List<MyCompany.Sdk.Security.UserCredential> Credentials", code);

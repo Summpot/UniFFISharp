@@ -12,6 +12,7 @@ public static partial class CodeGenerator
     {
         private readonly TypeKind kind;
         private readonly string converter;
+        private readonly string? customType;
         internal string NativeType { get; }
         internal bool TracksHandles => kind is TypeKind.Record or TypeKind.Enum or TypeKind.Sequence
             or TypeKind.Map or TypeKind.Set or TypeKind.Option;
@@ -21,6 +22,7 @@ public static partial class CodeGenerator
             kind = type.Kind;
             NativeType = TypeHelper.ToFfiType(type);
             converter = TypeHelper.ConverterClassName(type, crate, resolve);
+            customType = kind == TypeKind.Custom ? TypeHelper.ToCSharpType(type, crate, resolve) : null;
         }
 
         internal string Lower(string value)
@@ -29,13 +31,17 @@ public static partial class CodeGenerator
             return $"{converter}.INSTANCE.Lower({value}{tracking})";
         }
 
-        internal string? Release(string value)
+        internal string? Release(string value, bool requireCustomFree = true)
         {
             string? release = kind switch
             {
                 TypeKind.Interface => $"{converter}.ReleasePointer({value});",
                 TypeKind.CallbackInterface => $"{converter}.handleMap.Remove({value});",
                 TypeKind.String => $"_UniFFILib.Free({value});",
+                // Free functions and constructors have always accepted custom converters
+                // with only Lower. An opaque buffer has no known release operation.
+                TypeKind.Custom when !requireCustomFree =>
+                    $"if ((object){converter}.INSTANCE is FfiConverterRustBuffer<{customType}> __owner_{value}) __owner_{value}.Free({value});",
                 _ when NativeType == "RustBuffer" => $"{converter}.INSTANCE.Free({value});",
                 _ => null
             };
