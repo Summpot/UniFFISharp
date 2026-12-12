@@ -1,10 +1,8 @@
-using System;
+using System.IO;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using UniFFISharp.Generator.Arbitration;
-using UniFFISharp.Generator.Codegen;
 using UniFFISharp.Generator.Metadata;
 using UniFFISharp.Generator.Metadata.BoltFfi;
 using Xunit;
@@ -377,6 +375,19 @@ public class SignatureArbitrationAndPartialMethodTests
         Assert.Equal(GeneratorEngine.BoltFFI, winner);
     }
 
+    private static GeneratorDriverRunResult RunDual(BoltTestLibrary library, string? source = null, bool? warn = null)
+    {
+        var options = new Dictionary<string, string>
+        {
+            ["build_metadata.AdditionalFiles.UniFFI"] = "true",
+            ["build_property.UniFFIEngine"] = "Dual",
+            ["build_property.UniFFIEnginePrefer"] = "Auto"
+        };
+        if (warn.HasValue)
+            options["build_property.UniFFIWarnSuboptimalEngine"] = warn.Value ? "true" : "false";
+        return GeneratedBindings.RunAndCompile(library, options, source);
+    }
+
     [Fact]
     public void IncrementalGenerator_ArbitratesAndSelectsFastestEnginePerSignature()
     {
@@ -430,29 +441,37 @@ public class SignatureArbitrationAndPartialMethodTests
 
         using var library = new BoltTestLibrary(boltJson);
 
-        var options = new Dictionary<string, string>
-        {
-            ["build_metadata.AdditionalFiles.UniFFI"] = "true",
-            ["build_property.UniFFIEngine"] = "Dual",
-            ["build_property.UniFFIEnginePrefer"] = "Auto"
-        };
+        // With only a BoltFFI export both methods must be retained.
+        var single = RunDual(library);
+        string onlyBolt = Assert.Single(single.GeneratedTrees,
+            tree => tree.FilePath.Contains("BoltFFIBindings.sample_crate.g.cs")).ToString();
+        Assert.Contains("public static long Add(long a, long b)", onlyBolt);
+        Assert.Contains("public static long ParsePositive(long val)", onlyBolt);
 
-        var compilation = CSharpCompilation.Create("TestAssembly",
-            references: new[]
-            {
-                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-                MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
-            });
+        // Export the same two functions through a UniFFI sidecar.
+        // FUNC add(i64, i64) -> i64 and parse_positive(i64) -> Result<i64, Fault>.
+        byte[] add = [0, 12, .. "sample_crate"u8, 3, .. "add"u8, 0, 0, 2,
+            1, (byte)'a', 7, 0, 0, 1, (byte)'b', 7, 0, 0, 7, 0, 0];
+        byte[] parse = [0, 12, .. "sample_crate"u8, 14, .. "parse_positive"u8, 0, 0, 1,
+            3, .. "val"u8, 7, 0, 0, 23, 7, 14, 12, .. "sample_crate"u8, 5, .. "Fault"u8, 0, 0];
+        byte[] fault = [3, 12, .. "sample_crate"u8, 5, .. "Fault"u8, 0, 2, 0, 1,
+            7, .. "Invalid"u8, 0, 0, 0, 0, 0, 0];
+        File.WriteAllBytes(Path.ChangeExtension(library.LibraryPath, ".a"), NativeObjectFixture.Archive(
+            ("add.obj", NativeObjectFixture.Coff(add, "UNIFFI_META_ADD")),
+            ("parse.obj", NativeObjectFixture.Coff(parse, "UNIFFI_META_PARSE")),
+            ("fault.obj", NativeObjectFixture.Coff(fault, "UNIFFI_META_FAULT"))));
 
-        var runResult = library.CreateDriver(options).RunGenerators(compilation).GetRunResult();
-        Assert.Null(Assert.Single(runResult.Results).Exception);
+        var runResult = RunDual(library);
 
-        Assert.Contains(runResult.GeneratedTrees, t => t.FilePath.Contains("BoltFFIBindings.sample_crate.g.cs"));
-        var boltTree = runResult.GeneratedTrees.First(t => t.FilePath.Contains("BoltFFIBindings.sample_crate.g.cs"));
-        string boltText = boltTree.GetText().ToString();
-
-        // Add is infallible scalar -> BoltFFI emitted it
-        Assert.Contains("public static long Add(long a, long b)", boltText);
+        string bolt = Assert.Single(runResult.GeneratedTrees,
+            tree => tree.FilePath.Contains("BoltFFIBindings.sample_crate.g.cs")).ToString();
+        string uni = Assert.Single(runResult.GeneratedTrees,
+            tree => tree.FilePath.Contains("UniFFIBindings.sample_crate.g.cs")).ToString();
+        Assert.Contains("public static long Add(long a, long b)", bolt);
+        Assert.DoesNotContain("public static long ParsePositive(", bolt);
+        Assert.Contains("public static long ParsePositive(long val)", uni);
+        Assert.DoesNotContain("public static long Add(", uni);
+        Assert.DoesNotContain(runResult.Diagnostics, d => d.Id == "UFFI0021");
     }
 
     [Fact]
@@ -504,25 +523,7 @@ public class SignatureArbitrationAndPartialMethodTests
             public static partial int Compute(int x);
         }
         ";
-        var userTree = CSharpSyntaxTree.ParseText(userSource);
-
-        var compilation = CSharpCompilation.Create("TestAssembly",
-            syntaxTrees: new[] { userTree },
-            references: new[]
-            {
-                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-                MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
-            });
-
-        var options = new Dictionary<string, string>
-        {
-            ["build_metadata.AdditionalFiles.UniFFI"] = "true",
-            ["build_property.UniFFIEngine"] = "Dual",
-            ["build_property.UniFFIEnginePrefer"] = "Auto"
-        };
-
-        var runResult = library.CreateDriver(options).RunGenerators(compilation).GetRunResult();
-        Assert.Null(Assert.Single(runResult.Results).Exception);
+        var runResult = RunDual(library, userSource);
 
         Assert.Contains(runResult.GeneratedTrees, t => t.FilePath.Contains("BoltFFIBindings.sample_math.g.cs"));
         var boltTree = runResult.GeneratedTrees.First(t => t.FilePath.Contains("BoltFFIBindings.sample_math.g.cs"));
@@ -691,23 +692,7 @@ public class SignatureArbitrationAndPartialMethodTests
         // Crate with a fallible scalar only in BoltFFI (parse_positive)
         using var library = new BoltTestLibrary(FallibleScalar);
 
-        var compilation = CSharpCompilation.Create("TestAssembly",
-            references: new[]
-            {
-                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-                MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
-            });
-
-        var options = new Dictionary<string, string>
-        {
-            ["build_metadata.AdditionalFiles.UniFFI"] = "true",
-            ["build_property.UniFFIEngine"] = "Dual",
-            ["build_property.UniFFIEnginePrefer"] = "Auto",
-            ["build_property.UniFFIWarnSuboptimalEngine"] = "true"
-        };
-
-        var runResult = library.CreateDriver(options).RunGenerators(compilation).GetRunResult();
-        Assert.Null(Assert.Single(runResult.Results).Exception);
+        var runResult = RunDual(library, warn: true);
 
         var diag = Assert.Single(runResult.Diagnostics, d => d.Id == "UFFI0021");
         Assert.Equal(DiagnosticSeverity.Warning, diag.Severity);
@@ -722,23 +707,7 @@ public class SignatureArbitrationAndPartialMethodTests
     {
         using var library = new BoltTestLibrary(FallibleScalar);
 
-        var compilation = CSharpCompilation.Create("TestAssembly",
-            references: new[]
-            {
-                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-                MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
-            });
-
-        var options = new Dictionary<string, string>
-        {
-            ["build_metadata.AdditionalFiles.UniFFI"] = "true",
-            ["build_property.UniFFIEngine"] = "Dual",
-            ["build_property.UniFFIEnginePrefer"] = "Auto",
-            ["build_property.UniFFIWarnSuboptimalEngine"] = "false"
-        };
-
-        var runResult = library.CreateDriver(options).RunGenerators(compilation).GetRunResult();
-        Assert.Null(Assert.Single(runResult.Results).Exception);
+        var runResult = RunDual(library, warn: false);
 
         Assert.DoesNotContain(runResult.Diagnostics, d => d.Id == "UFFI0021");
     }
@@ -760,26 +729,7 @@ public class SignatureArbitrationAndPartialMethodTests
             public static partial long ParsePositive(long val);
         }
         ";
-        var userTree = CSharpSyntaxTree.ParseText(userSource);
-
-        var compilation = CSharpCompilation.Create("TestAssembly",
-            syntaxTrees: new[] { userTree },
-            references: new[]
-            {
-                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-                MetadataReference.CreateFromFile(typeof(PreferBoltFFIAttribute).Assembly.Location)
-            });
-
-        var options = new Dictionary<string, string>
-        {
-            ["build_metadata.AdditionalFiles.UniFFI"] = "true",
-            ["build_property.UniFFIEngine"] = "Dual",
-            ["build_property.UniFFIEnginePrefer"] = "Auto",
-            ["build_property.UniFFIWarnSuboptimalEngine"] = "true"
-        };
-
-        var runResult = library.CreateDriver(options).RunGenerators(compilation).GetRunResult();
-        Assert.Null(Assert.Single(runResult.Results).Exception);
+        var runResult = RunDual(library, userSource, warn: true);
 
         Assert.DoesNotContain(runResult.Diagnostics, d => d.Id == "UFFI0021");
     }

@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 using System.Linq;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
 
 namespace UniFFISharp.Tests;
@@ -44,11 +42,7 @@ public partial class BoltFfiCodegenAndArbitrationTests
             ["build_property.UniFFIEnginePrefer"] = "PreferBoltFFI"
         };
 
-        var compilation = CSharpCompilation.Create("TestAssembly",
-            references: new[] { MetadataReference.CreateFromFile(typeof(object).Assembly.Location) });
-
-        var runResult = library.CreateDriver(options).RunGenerators(compilation).GetRunResult();
-        Assert.Null(Assert.Single(runResult.Results).Exception);
+        var runResult = GeneratedBindings.RunAndCompile(library, options);
 
         Assert.Contains(runResult.GeneratedTrees, t => t.FilePath.Contains("BoltFFIBindings.mock_pkg.g.cs"));
 
@@ -78,11 +72,7 @@ public partial class BoltFfiCodegenAndArbitrationTests
             ["build_property.UniFFIEngine"] = "UniFFI" // Force UniFFI only
         };
 
-        var compilation = CSharpCompilation.Create("TestAssembly",
-            references: new[] { MetadataReference.CreateFromFile(typeof(object).Assembly.Location) });
-
-        var runResult = library.CreateDriver(options).RunGenerators(compilation).GetRunResult();
-        Assert.Null(Assert.Single(runResult.Results).Exception);
+        var runResult = GeneratedBindings.RunAndCompile(library, options);
 
         // When UniFFIEngine is UniFFI, BoltFFI bindings must NOT be emitted
         Assert.DoesNotContain(runResult.GeneratedTrees, t => t.FilePath.Contains("BoltFFIBindings"));

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -27,6 +28,18 @@ internal static class GeneratedBindings
         return Create(sources.Select(source => CSharpSyntaxTree.ParseText(source, parse)).ToArray());
     }
 
+    public static GeneratorDriverRunResult RunAndCompile(BoltTestLibrary library,
+        IReadOnlyDictionary<string, string> options, string? userSource = null)
+    {
+        var input = userSource == null ? Create() : Create(CSharpSyntaxTree.ParseText(userSource));
+        var result = library.CreateDriver(options).RunGeneratorsAndUpdateCompilation(
+            input, out var output, out var diagnostics).GetRunResult();
+        Assert.Null(Assert.Single(result.Results).Exception);
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        Emit(Stream.Null, output);
+        return result;
+    }
+
     public static void AssertCompiles(params string[] sources) => Emit(Stream.Null, sources);
 
     public static Assembly Compile(params string[] sources)
@@ -37,8 +50,10 @@ internal static class GeneratedBindings
     }
 
     private static void Emit(Stream target, string[] sources)
+        => Emit(target, Create(sources.Select(source => CSharpSyntaxTree.ParseText(source)).ToArray()));
+
+    private static void Emit(Stream target, Compilation compilation)
     {
-        var compilation = Create(sources.Select(source => CSharpSyntaxTree.ParseText(source)).ToArray());
         var result = compilation.Emit(target);
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
     }
