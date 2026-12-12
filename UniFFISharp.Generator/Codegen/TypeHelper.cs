@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 using UniFFISharp.Generator.Metadata;
 
@@ -105,179 +104,82 @@ public static class TypeHelper
     public static string ToCSharpType(UniFFIType type, string? currentCrate = null, Func<string, string>? namespaceResolver = null)
     {
         string prefix = GetExternalPrefix(type, currentCrate, namespaceResolver);
+        if (NumericBinding.For(type.Kind) is { } number) return number.Keyword;
         return type.Kind switch
         {
-            TypeKind.UInt8 => "byte",
-            TypeKind.Int8 => "sbyte",
-            TypeKind.UInt16 => "ushort",
-            TypeKind.Int16 => "short",
-            TypeKind.UInt32 => "uint",
-            TypeKind.Int32 => "int",
-            TypeKind.UInt64 => "ulong",
-            TypeKind.Int64 => "long",
-            TypeKind.Float32 => "float",
-            TypeKind.Float64 => "double",
             TypeKind.Boolean => "bool",
             TypeKind.String => "string",
             TypeKind.Bytes => "byte[]",
-            TypeKind.Record => prefix + ToPascalCase(type.Name),
-            TypeKind.Enum => prefix + ToPascalCase(type.Name),
-            TypeKind.Interface => prefix + ToPascalCase(type.Name),
+            TypeKind.Record or TypeKind.Enum or TypeKind.Interface or TypeKind.Custom => prefix + ToPascalCase(type.Name),
             TypeKind.CallbackInterface => prefix + "I" + ToPascalCase(type.Name),
             TypeKind.Option => ToCSharpType(type.InnerType!, currentCrate, namespaceResolver) + "?",
             TypeKind.Sequence => $"List<{ToCSharpType(type.InnerType!, currentCrate, namespaceResolver)}>",
             TypeKind.Map => $"Dictionary<{ToCSharpType(type.KeyType!, currentCrate, namespaceResolver)}, {ToCSharpType(type.ValueType!, currentCrate, namespaceResolver)}>",
             TypeKind.Set => $"HashSet<{ToCSharpType(type.InnerType!, currentCrate, namespaceResolver)}>",
-            TypeKind.Custom => prefix + ToPascalCase(type.Name),
             TypeKind.Timestamp => "DateTimeOffset",
             TypeKind.Duration => "TimeSpan",
             _ => "object"
         };
     }
 
-    public static string ToFfiType(UniFFIType type)
+    public static string ToFfiType(UniFFIType type) => type.Kind switch
     {
-        return type.Kind switch
-        {
-            TypeKind.UInt8 => "byte",
-            TypeKind.Int8 => "sbyte",
-            TypeKind.UInt16 => "ushort",
-            TypeKind.Int16 => "short",
-            TypeKind.UInt32 => "uint",
-            TypeKind.Int32 => "int",
-            TypeKind.UInt64 => "ulong",
-            TypeKind.Int64 => "long",
-            TypeKind.Float32 => "float",
-            TypeKind.Float64 => "double",
-            TypeKind.Boolean => "sbyte",
-            TypeKind.Interface => "IntPtr",
-            TypeKind.CallbackInterface => "ulong",
-            _ => "RustBuffer"
-        };
-    }
+        TypeKind.Boolean => "sbyte",
+        TypeKind.Interface => "IntPtr",
+        TypeKind.CallbackInterface => "ulong",
+        _ => NumericBinding.For(type.Kind)?.Keyword ?? "RustBuffer"
+    };
 
-    public static bool IsFfiPrimitive(UniFFIType type)
-    {
-        return type.Kind switch
-        {
-            TypeKind.UInt8 or TypeKind.Int8 or TypeKind.UInt16 or TypeKind.Int16 or
-            TypeKind.UInt32 or TypeKind.Int32 or TypeKind.UInt64 or TypeKind.Int64 or
-            TypeKind.Float32 or TypeKind.Float64 => true,
-            _ => false
-        };
-    }
+    public static bool IsFfiPrimitive(UniFFIType type) => NumericBinding.For(type.Kind).HasValue;
 
-    public static bool IsStreamPrimitive(UniFFIType type)
-        => IsFfiPrimitive(type) || type.Kind == TypeKind.Boolean;
+    public static bool IsStreamPrimitive(UniFFIType type) => NumericBinding.IsScalar(type.Kind);
 
     public static bool TryGetFixedAllocationSize(UniFFIType type, out int size)
     {
-        switch (type.Kind)
+        size = type.Kind switch
         {
-            case TypeKind.UInt8:
-            case TypeKind.Int8:
-            case TypeKind.Boolean:
-                size = 1;
-                return true;
-            case TypeKind.UInt16:
-            case TypeKind.Int16:
-                size = 2;
-                return true;
-            case TypeKind.UInt32:
-            case TypeKind.Int32:
-            case TypeKind.Float32:
-                size = 4;
-                return true;
-            case TypeKind.UInt64:
-            case TypeKind.Int64:
-            case TypeKind.Float64:
-                size = 8;
-                return true;
-            case TypeKind.Timestamp:
-            case TypeKind.Duration:
-                size = 12;
-                return true;
-            default:
-                size = 0;
-                return false;
-        }
-    }
-
-    public static bool IsCSharpValueType(UniFFIType type, ComponentInterface? ci = null, bool useNativeUnions = false)
-    {
-        return type.Kind switch
-        {
-            TypeKind.UInt8 or TypeKind.Int8 or TypeKind.UInt16 or TypeKind.Int16 or
-            TypeKind.UInt32 or TypeKind.Int32 or TypeKind.UInt64 or TypeKind.Int64 or
-            TypeKind.Float32 or TypeKind.Float64 or TypeKind.Boolean or
-            TypeKind.Timestamp or TypeKind.Duration or TypeKind.Record => true,
-            TypeKind.Enum => ci != null && (ci.IsFlatEnum(type.Name) || useNativeUnions),
-            _ => false
+            TypeKind.Boolean => 1,
+            TypeKind.Timestamp or TypeKind.Duration => 12,
+            _ => NumericBinding.For(type.Kind)?.Width ?? 0
         };
+        return size != 0;
     }
 
-    public static string ToTypeIdentifier(UniFFIType type)
+    public static bool IsCSharpValueType(UniFFIType type, ComponentInterface? ci = null, bool useNativeUnions = false) =>
+        NumericBinding.IsScalar(type.Kind) ||
+        type.Kind is TypeKind.Timestamp or TypeKind.Duration or TypeKind.Record ||
+        type.Kind == TypeKind.Enum && ci != null && (ci.IsFlatEnum(type.Name) || useNativeUnions);
+
+    private static string? BuiltinIdentifier(TypeKind kind)
     {
-        return type.Kind switch
+        if (kind == TypeKind.Bytes) return "ByteArray";
+        if (NumericBinding.IsScalar(kind) || kind is TypeKind.String or TypeKind.Timestamp or TypeKind.Duration)
+            return kind.ToString();
+        return null;
+    }
+
+    private static string? ContainerIdentifier(UniFFIType type) => type.Kind switch
+    {
+        TypeKind.Option => $"Optional{ToTypeIdentifier(type.InnerType!)}",
+        TypeKind.Sequence => $"Sequence{ToTypeIdentifier(type.InnerType!)}",
+        TypeKind.Map => $"Map{ToTypeIdentifier(type.KeyType!)}_{ToTypeIdentifier(type.ValueType!)}",
+        TypeKind.Set => $"Set{ToTypeIdentifier(type.InnerType!)}",
+        _ => null
+    };
+
+    public static string ToTypeIdentifier(UniFFIType type) =>
+        BuiltinIdentifier(type.Kind) ?? ContainerIdentifier(type) ?? (type.Kind switch
         {
-            TypeKind.UInt8 => "UInt8",
-            TypeKind.Int8 => "Int8",
-            TypeKind.UInt16 => "UInt16",
-            TypeKind.Int16 => "Int16",
-            TypeKind.UInt32 => "UInt32",
-            TypeKind.Int32 => "Int32",
-            TypeKind.UInt64 => "UInt64",
-            TypeKind.Int64 => "Int64",
-            TypeKind.Float32 => "Float32",
-            TypeKind.Float64 => "Float64",
-            TypeKind.Boolean => "Boolean",
-            TypeKind.String => "String",
-            TypeKind.Bytes => "ByteArray",
-            TypeKind.Timestamp => "Timestamp",
-            TypeKind.Duration => "Duration",
-            TypeKind.Record => ToPascalCase(type.Name),
-            TypeKind.Enum => ToPascalCase(type.Name),
-            TypeKind.Interface => ToPascalCase(type.Name),
-            TypeKind.CallbackInterface => ToPascalCase(type.Name),
-            TypeKind.Option => $"Optional{ToTypeIdentifier(type.InnerType!)}",
-            TypeKind.Sequence => $"Sequence{ToTypeIdentifier(type.InnerType!)}",
-            TypeKind.Map => $"Map{ToTypeIdentifier(type.KeyType!)}_{ToTypeIdentifier(type.ValueType!)}",
-            TypeKind.Set => $"Set{ToTypeIdentifier(type.InnerType!)}",
-            TypeKind.Custom => ToPascalCase(type.Name),
+            TypeKind.Record or TypeKind.Enum or TypeKind.Interface or TypeKind.CallbackInterface or TypeKind.Custom =>
+                ToPascalCase(type.Name),
             _ => "Object"
-        };
-    }
+        });
 
     public static string ConverterClassName(UniFFIType type, string? currentCrate = null, Func<string, string>? namespaceResolver = null)
     {
         string prefix = GetExternalPrefix(type, currentCrate, namespaceResolver);
-        return type.Kind switch
-        {
-            TypeKind.UInt8 => "FfiConverterUInt8",
-            TypeKind.Int8 => "FfiConverterInt8",
-            TypeKind.UInt16 => "FfiConverterUInt16",
-            TypeKind.Int16 => "FfiConverterInt16",
-            TypeKind.UInt32 => "FfiConverterUInt32",
-            TypeKind.Int32 => "FfiConverterInt32",
-            TypeKind.UInt64 => "FfiConverterUInt64",
-            TypeKind.Int64 => "FfiConverterInt64",
-            TypeKind.Float32 => "FfiConverterFloat32",
-            TypeKind.Float64 => "FfiConverterFloat64",
-            TypeKind.Boolean => "FfiConverterBoolean",
-            TypeKind.String => "FfiConverterString",
-            TypeKind.Bytes => "FfiConverterByteArray",
-            TypeKind.Timestamp => "FfiConverterTimestamp",
-            TypeKind.Duration => "FfiConverterDuration",
-            TypeKind.Record => $"{prefix}FfiConverterType{ToPascalCase(type.Name)}",
-            TypeKind.Enum => $"{prefix}FfiConverterType{ToPascalCase(type.Name)}",
-            TypeKind.Interface => $"{prefix}FfiConverterType{ToPascalCase(type.Name)}",
-            TypeKind.CallbackInterface => $"{prefix}FfiConverterType{ToPascalCase(type.Name)}",
-            TypeKind.Option => $"FfiConverterOptional{ToTypeIdentifier(type.InnerType!)}",
-            TypeKind.Sequence => $"FfiConverterSequence{ToTypeIdentifier(type.InnerType!)}",
-            TypeKind.Map => $"FfiConverterMap{ToTypeIdentifier(type.KeyType!)}_{ToTypeIdentifier(type.ValueType!)}",
-            TypeKind.Set => $"FfiConverterSet{ToTypeIdentifier(type.InnerType!)}",
-            _ => $"{prefix}FfiConverterType{ToPascalCase(type.Name)}"
-        };
+        string? identifier = BuiltinIdentifier(type.Kind) ?? ContainerIdentifier(type);
+        return identifier == null ? $"{prefix}FfiConverterType{ToPascalCase(type.Name)}" : $"FfiConverter{identifier}";
     }
 
     public static string ConverterInstance(UniFFIType type, string? currentCrate = null, Func<string, string>? namespaceResolver = null)
@@ -302,43 +204,15 @@ public static class TypeHelper
     public static string FutureSuffix(UniFFIType? returnType)
     {
         if (returnType == null) return "void";
-        return returnType.Kind switch
-        {
-            TypeKind.UInt8 => "u8",
-            TypeKind.Int8 => "i8",
-            TypeKind.UInt16 => "u16",
-            TypeKind.Int16 => "i16",
-            TypeKind.UInt32 => "u32",
-            TypeKind.Int32 => "i32",
-            TypeKind.UInt64 => "u64",
-            TypeKind.Int64 => "i64",
-            TypeKind.Float32 => "f32",
-            TypeKind.Float64 => "f64",
-            TypeKind.Interface => "u64",
-            TypeKind.CallbackInterface => "u64",
-            _ => "rust_buffer"
-        };
+        if (returnType.Kind is TypeKind.Interface or TypeKind.CallbackInterface) return "u64";
+        return NumericBinding.For(returnType.Kind)?.FutureSuffix ?? "rust_buffer";
     }
 
     public static string FutureCompleteFfiType(UniFFIType? returnType)
     {
         if (returnType == null) return "void";
-        return returnType.Kind switch
-        {
-            TypeKind.UInt8 => "byte",
-            TypeKind.Int8 => "sbyte",
-            TypeKind.UInt16 => "ushort",
-            TypeKind.Int16 => "short",
-            TypeKind.UInt32 => "uint",
-            TypeKind.Int32 => "int",
-            TypeKind.UInt64 => "ulong",
-            TypeKind.Int64 => "long",
-            TypeKind.Float32 => "float",
-            TypeKind.Float64 => "double",
-            TypeKind.Interface => "IntPtr",
-            TypeKind.CallbackInterface => "ulong",
-            _ => "RustBuffer"
-        };
+        // Preserve the existing public helper's buffered boolean future convention.
+        return returnType.Kind == TypeKind.Boolean ? "RustBuffer" : ToFfiType(returnType);
     }
 
     public static bool TryGetFixedAllocationSize(UniFFIType type, ComponentInterface? ci, out int size)

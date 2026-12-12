@@ -350,19 +350,7 @@ public static class InteropArbitrator
         return match?.Type;
     }
 
-    private static bool IsScalarPrimitive(UniFFIType type)
-    {
-        return type.Kind switch
-        {
-            TypeKind.UInt8 or TypeKind.Int8 or
-            TypeKind.UInt16 or TypeKind.Int16 or
-            TypeKind.UInt32 or TypeKind.Int32 or
-            TypeKind.UInt64 or TypeKind.Int64 or
-            TypeKind.Float32 or TypeKind.Float64 or
-            TypeKind.Boolean => true,
-            _ => false
-        };
-    }
+    private static bool IsScalarPrimitive(UniFFIType type) => NumericBinding.IsScalar(type.Kind);
 
     private static bool IsScalarPrimitive(BoltFfiType type)
     {
@@ -392,14 +380,9 @@ public static class InteropArbitrator
     private static bool IsTypeSupportedByBoltFfi(UniFFIType? type, bool allowVoid = false)
     {
         if (type == null) return allowVoid;
+        if (IsScalarPrimitive(type)) return true;
         return type.Kind switch
         {
-            TypeKind.Boolean or
-            TypeKind.Int8 or TypeKind.UInt8 or
-            TypeKind.Int16 or TypeKind.UInt16 or
-            TypeKind.Int32 or TypeKind.UInt32 or
-            TypeKind.Int64 or TypeKind.UInt64 or
-            TypeKind.Float32 or TypeKind.Float64 or
             TypeKind.String or TypeKind.Bytes or
             TypeKind.Duration or TypeKind.Timestamp or
             TypeKind.Record or TypeKind.Enum or

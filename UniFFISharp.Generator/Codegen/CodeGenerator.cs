@@ -376,36 +376,16 @@ public static partial class CodeGenerator
         }
     }
 
-    private static bool IsValueType(UniFFIType ty, ComponentInterface? ci = null, CodeGeneratorOptions? options = null)
-    {
-        if (ty.Kind == TypeKind.Enum && ci != null)
-        {
-            if (ci.IsFlatEnum(ty.Name)) return true;
-            if (options?.EffectiveUseNativeUnions == true) return true;
-        }
-        return ty.Kind switch
-        {
-            TypeKind.UInt8 or TypeKind.Int8 or TypeKind.UInt16 or TypeKind.Int16 or
-            TypeKind.UInt32 or TypeKind.Int32 or TypeKind.UInt64 or TypeKind.Int64 or
-            TypeKind.Float32 or TypeKind.Float64 or TypeKind.Boolean or
-            TypeKind.Timestamp or TypeKind.Duration or TypeKind.Record => true,
-            _ => false
-        };
-    }
-
     private static void GenerateOptionalConverter(CSharpCodeBuilder cb, TypeHelper.FixedSizeResolver sizes, UniFFIType type, string crateNorm, Func<string, string>? namespaceResolver, ComponentInterface ci, CodeGeneratorOptions options)
     {
         var inner = type.InnerType!;
         string innerCsType = TypeHelper.ToCSharpType(inner, crateNorm, namespaceResolver);
         string innerConverter = TypeHelper.ConverterInstance(inner, crateNorm, namespaceResolver);
-        string writeExpr = TypeHelper.ConverterWriteExpr(inner, isValExpr(inner, ci, options), "stream", crateNorm, namespaceResolver);
+        string valExpr = TypeHelper.IsCSharpValueType(inner, ci, options.EffectiveUseNativeUnions) ? "value.Value" : "value!";
+        string writeExpr = TypeHelper.ConverterWriteExpr(inner, valExpr, "stream", crateNorm, namespaceResolver);
         string readExpr = TypeHelper.ConverterReadExpr(inner, "stream", crateNorm, namespaceResolver);
         string convName = TypeHelper.ConverterClassName(type);
-        bool isVal = IsValueType(inner, ci, options);
         bool isFixed = sizes.TryGetSize(inner, out int innerSize);
-
-        static string isValExpr(UniFFIType t, ComponentInterface comp, CodeGeneratorOptions opts) =>
-            IsValueType(t, comp, opts) ? "value.Value" : "value!";
 
         using (cb.Block($"internal sealed partial class {convName} : FfiConverterRustBuffer<{innerCsType}?>"))
         {
@@ -424,7 +404,6 @@ public static partial class CodeGenerator
                 else
                 {
                     cb.AppendLine("if (value == null) return 1;");
-                    string valExpr = isVal ? "value.Value" : "value!";
                     cb.AppendLine($"return 1 + {innerConverter}.AllocationSize({valExpr});");
                 }
             }
