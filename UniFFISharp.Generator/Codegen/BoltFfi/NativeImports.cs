@@ -40,9 +40,9 @@ internal sealed partial class BoltFfiEmitter
         };
 
         internal string Types => directType ?? "nint, nuint";
-        internal string Declaration => IsSlice
+        internal string Declaration(string? value = null) => IsSlice
             ? $"nint {Local}_ptr, nuint {Local}_len"
-            : $"{directType} {Name}";
+            : $"{directType} {value ?? Name}";
     }
 
     // A fallible export returns an encoded error and writes its success value
@@ -111,7 +111,7 @@ internal sealed partial class BoltFfiEmitter
             var parameters = new List<string>();
             if (kind == CallKind.Method) parameters.Add("nint handle");
             foreach (var p in call.Parameters)
-                parameters.Add(new NativeParameter(this, p).Declaration);
+                parameters.Add(new NativeParameter(this, p).Declaration());
 
             var result = new NativeResult(this, call, kind);
             if (!call.IsAsync)

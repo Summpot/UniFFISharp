@@ -198,7 +198,7 @@ internal sealed partial class BoltFfiEmitter
 
         internal void EmitProxy(StringBuilder sb, string proxyName)
         {
-            var args = new List<string> { "handle.handle" };
+            var args = new List<string> { "this.handle.handle" };
             foreach (var p in parameters)
             {
                 if (p.IsSlice) args.Add($"(nint){p.Local}_ptr, (nuint){p.Local}_writer.Length");
@@ -209,7 +209,7 @@ internal sealed partial class BoltFfiEmitter
             sb.AppendLine("        [global::System.Runtime.CompilerServices.SkipLocalsInit]");
             sb.AppendLine($"        public {managedType} {name}({managedParameters})");
             sb.AppendLine("        {");
-            sb.AppendLine($"            if (handle.IsNull) throw new global::System.ObjectDisposedException(nameof({proxyName}));");
+            sb.AppendLine($"            if (this.handle.IsNull) throw new global::System.ObjectDisposedException(nameof({proxyName}));");
             foreach (var p in slices)
             {
                 string writer = p.Local + "_writer";
@@ -229,7 +229,7 @@ internal sealed partial class BoltFfiEmitter
             string prefix = managedType == "void" ? "" : "return ";
             string suffix = method.ReturnType.Kind == BoltFfiTypeKind.Bool ? " != 0" : "";
             string indent = slices.Length > 0 ? "                    " : "            ";
-            sb.AppendLine($"{indent}{prefix}vtable.{Slot}({string.Join(", ", args)}){suffix};");
+            sb.AppendLine($"{indent}{prefix}this.vtable.{Slot}({string.Join(", ", args)}){suffix};");
             if (slices.Length > 0)
             {
                 sb.AppendLine("                }");
@@ -247,18 +247,18 @@ internal sealed partial class BoltFfiEmitter
         {
             var native = new List<string> { "ulong handle" };
             var args = new List<string>();
-            foreach (var p in parameters)
+            for (int i = 0; i < parameters.Length; i++)
             {
-                native.Add(p.Declaration);
-                args.Add(p.Type.Kind == BoltFfiTypeKind.Bool ? $"({p.Name} != 0)" : p.Name);
+                var p = parameters[i];
+                string value = CallbackDispatch.Argument(i);
+                native.Add(p.Declaration(value));
+                args.Add(p.Type.Kind == BoltFfiTypeKind.Bool ? $"({value} != 0)" : value);
             }
 
             bool returns = method.ReturnType.Kind != BoltFfiTypeKind.Void;
-            var hookParams = new List<string> { $"{ifaceName} target" };
-            if (managedParameters.Length > 0) hookParams.Add(managedParameters);
-            if (returns) hookParams.Add($"ref {managedType} result");
-            hookParams.Add("ref bool handled");
-            sb.AppendLine($"        static partial void {hook}({string.Join(", ", hookParams)});");
+            var names = ParameterNames.For(method.Parameters, static p => p.Name);
+            string hookParams = CallbackDispatch.HookParameters(ifaceName, managedParameters, returns ? managedType : null, names);
+            sb.AppendLine($"        static partial void {hook}({hookParams});");
             sb.AppendLine();
             sb.AppendLine("        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]");
             sb.AppendLine("        [global::System.Runtime.CompilerServices.SkipLocalsInit]");
@@ -268,10 +268,12 @@ internal sealed partial class BoltFfiEmitter
             sb.AppendLine("            {");
             sb.AppendLine("                if (Handles.TryGet(handle, out var cb))");
             sb.AppendLine("                {");
-            foreach (var p in slices)
+            for (int i = 0; i < parameters.Length; i++)
             {
+                var p = parameters[i];
+                if (!p.IsSlice) continue;
                 sb.AppendLine($"                    var {p.Local}_reader = new WireReader((byte*){p.Local}_ptr, checked((int){p.Local}_len));");
-                sb.AppendLine($"                    var {p.Name} = {owner.WireReadExpr(p.Type, p.Local + "_reader")};");
+                sb.AppendLine($"                    var {CallbackDispatch.Argument(i)} = {owner.WireReadExpr(p.Type, p.Local + "_reader")};");
             }
             EmitDispatch(sb, implementations, args, returns);
             sb.AppendLine("                }");

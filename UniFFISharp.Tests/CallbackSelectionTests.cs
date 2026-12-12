@@ -26,6 +26,13 @@ public class CallbackSelectionTests
         ["build_property.UniFFIEngine"] = "BoltFFI"
     };
 
+    private static void AssertFallback(string source)
+    {
+        Assert.Contains("int Run(int value);", source);
+        Assert.Contains("private static int RunImpl(ulong handle, int __arg0)", source);
+        Assert.Contains("return cb.Run(__arg0);", source);
+    }
+
     [Theory]
     [InlineData("namespace Jobs; public sealed class Sink : IObserver { public int Run(int x) => x; }", true)]
     [InlineData("using Jobs; namespace App; public sealed class Sink : IObserver { public int Run(int x) => x; }", true)]
@@ -48,7 +55,7 @@ public class CallbackSelectionTests
         string code = result.GeneratedTrees.Single(t => t.FilePath.Contains("BoltFFIBindings")).ToString();
         Assert.Equal(direct, code.Contains(".Sink direct0"));
         Assert.DoesNotContain(".Sink direct1", code);
-        Assert.Contains("cb.Run(value)", code);
+        AssertFallback(code);
     }
 
     [Theory]
@@ -65,8 +72,8 @@ public class CallbackSelectionTests
         var tasks = result.GeneratedTrees.Single(t => t.FilePath.Contains("Bindings.tasks.")).ToString();
         Assert.Equal(qualified, jobs.Contains(".Sink direct0"));
         Assert.DoesNotContain(".Sink direct0", tasks);
-        Assert.Contains("cb.Run(value)", jobs);
-        Assert.Contains("cb.Run(value)", tasks);
+        AssertFallback(jobs);
+        AssertFallback(tasks);
     }
 
     [Fact]
@@ -79,7 +86,7 @@ public class CallbackSelectionTests
         var result = library.CreateDriver(Options).RunAndCompile(input).GetRunResult();
         string code = result.GeneratedTrees.Single(t => t.FilePath.Contains("BoltFFIBindings")).ToString();
         Assert.DoesNotContain(".Sink direct0", code);
-        Assert.Contains("cb.Run(value)", code);
+        AssertFallback(code);
     }
 
     [Fact]
