@@ -125,12 +125,13 @@ namespace UniFFISharp
         context.RegisterSourceOutput(inputs, static (productionContext, pair) =>
         {
             var (((libraryMetadatas, settings), langVersion), userSyntaxSnapshot) = pair;
-            var warnSuboptimal = settings.WarnSuboptimal;
+            var methods = new MethodBindings(settings, userSyntaxSnapshot, (name, decision) =>
+                productionContext.ReportDiagnostic(Diagnostic.Create(
+                    SuboptimalEngineDescriptor, Location.None, name, decision.SelectedEngine,
+                    decision.OptimalEngine, decision.PerformanceReason, decision.MissingMacro)));
             var generatedUniFFICrates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var generatedBoltFFICrates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            var userPartialMethods = userSyntaxSnapshot.PartialMethods;
-            var userTypePreferences = userSyntaxSnapshot.TypePreferences;
             var callbackImplementations = userSyntaxSnapshot.CallbackImplementations;
             var crateCiOptions = new Dictionary<string, CodeGeneratorOptions>(StringComparer.OrdinalIgnoreCase);
 
@@ -297,221 +298,24 @@ namespace UniFFISharp
                                         d.Kind == BoltFfiDeclKind.Enum &&
                                         uniffiCStyleEnums.Contains(d.DeclName));
 
-                                    boltMethodConfigs = new Dictionary<string, MethodEmissionConfig>(StringComparer.OrdinalIgnoreCase);
-                                    uniffiMethodConfigs = new Dictionary<string, MethodEmissionConfig>(StringComparer.OrdinalIgnoreCase);
-                                    string methodsClassName = BindingNames.MethodsClass(BindingNames.ToPascalCase(crateNorm));
-
-                                    var classPref = userTypePreferences.FirstOrDefault(tp =>
-                                        string.Equals(tp.TypeName, methodsClassName, StringComparison.OrdinalIgnoreCase) &&
-                                        (string.IsNullOrEmpty(tp.ContainingNamespace) || string.Equals(tp.ContainingNamespace, matchedCiNs, StringComparison.OrdinalIgnoreCase)));
-
-                                    var uniffiFnLookup = new Dictionary<string, FnMetadata>(StringComparer.OrdinalIgnoreCase);
-                                    var allFnNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-                                    foreach (var fn in matchedCi.Functions)
-                                    {
-                                        string p = BindingNames.ToPascalCase(fn.Name);
-                                        allFnNames.Add(p);
-                                        uniffiFnLookup[p] = fn;
-                                        uniffiFnLookup[fn.Name] = fn;
-                                        string pAsync = BindingNames.WithAsyncSuffix(p, fn.IsAsync);
-                                        if (pAsync != p)
-                                        {
-                                            allFnNames.Add(pAsync);
-                                            uniffiFnLookup[pAsync] = fn;
-                                        }
-                                    }
-
-                                    var boltDeclLookup = new Dictionary<string, BoltFfiDecl>(StringComparer.OrdinalIgnoreCase);
-                                    foreach (var decl in boltDecls)
-                                    {
-                                        if (decl.Kind == BoltFfiDeclKind.Function && decl.Function != null)
-                                        {
-                                            string p = decl.Function.Name.ToPascalCase();
-                                            allFnNames.Add(p);
-                                            boltDeclLookup[p] = decl;
-                                            boltDeclLookup[decl.Function.Name.ToSnakeCase()] = decl;
-                                            string pAsync = BindingNames.WithAsyncSuffix(p, decl.Function.IsAsync);
-                                            if (pAsync != p)
-                                            {
-                                                allFnNames.Add(pAsync);
-                                                boltDeclLookup[pAsync] = decl;
-                                            }
-                                        }
-                                    }
-
-                                    var userMethodLookup = new Dictionary<string, UserPartialMethodInfo>(StringComparer.OrdinalIgnoreCase);
-                                    foreach (var m in userPartialMethods)
-                                    {
-                                        if (string.Equals(m.ContainingTypeName, methodsClassName, StringComparison.OrdinalIgnoreCase) &&
-                                            (string.IsNullOrEmpty(m.ContainingNamespace) || string.Equals(m.ContainingNamespace, matchedCiNs, StringComparison.OrdinalIgnoreCase)))
-                                        {
-                                            userMethodLookup[m.MethodName] = m;
-                                            userMethodLookup[BindingNames.WithAsyncSuffix(m.MethodName)] = m;
-                                        }
-                                    }
-
-                                    foreach (var pascalName in allFnNames)
-                                    {
-                                        uniffiFnLookup.TryGetValue(pascalName, out var uniffiFn);
-                                        boltDeclLookup.TryGetValue(pascalName, out var boltDecl);
-                                        var boltFn = boltDecl?.Function;
-
-                                        userMethodLookup.TryGetValue(pascalName, out var userMethod);
-                                        bool isUserPartial = userMethod != null;
-                                        bool suppressGc = userMethod?.SuppressGCTransition ?? false;
-                                        var overrideEngine = InteropEngine.Auto;
-
-                                        if (userMethod != null && userMethod.HasExplicitOverride && userMethod.Engine != InteropEngine.Auto)
-                                        {
-                                            overrideEngine = userMethod.Engine;
-                                        }
-                                        else if (classPref != null && classPref.Engine != InteropEngine.Auto)
-                                        {
-                                            overrideEngine = classPref.Engine;
-                                        }
-                                        else if (settings.PreferredEngine == InteropEngine.BoltFFI)
-                                        {
-                                            overrideEngine = InteropEngine.BoltFFI;
-                                        }
-                                        else if (settings.PreferredEngine == InteropEngine.UniFFI)
-                                        {
-                                            overrideEngine = InteropEngine.UniFFI;
-                                        }
-
-                                        var decision = InteropArbitrator.Arbitrate(uniffiFn, boltFn, overrideEngine, matchedCi);
-                                        var winningEngine = decision.SelectedEngine;
-
-                                        bool shouldWarnSuboptimal = warnSuboptimal.HasValue ? warnSuboptimal.Value : true;
-                                        if (shouldWarnSuboptimal && decision.IsSuboptimalMissingExport)
-                                        {
-                                            productionContext.ReportDiagnostic(Diagnostic.Create(
-                                                SuboptimalEngineDescriptor,
-                                                Location.None,
-                                                pascalName,
-                                                decision.SelectedEngine,
-                                                decision.OptimalEngine,
-                                                decision.PerformanceReason,
-                                                decision.MissingMacro));
-                                        }
-
-                                        if (winningEngine == InteropEngine.UniFFI)
-                                        {
-                                            uniffiMethodConfigs[pascalName] = new MethodEmissionConfig { EmitMethod = true, IsPartial = isUserPartial, SuppressGCTransition = suppressGc };
-                                            boltMethodConfigs[pascalName] = new MethodEmissionConfig { EmitMethod = false, IsPartial = false, SuppressGCTransition = suppressGc };
-                                        }
-                                        else
-                                        {
-                                            uniffiMethodConfigs[pascalName] = new MethodEmissionConfig { EmitMethod = false, IsPartial = false, SuppressGCTransition = suppressGc };
-                                            boltMethodConfigs[pascalName] = new MethodEmissionConfig { EmitMethod = true, IsPartial = isUserPartial, SuppressGCTransition = suppressGc };
-                                        }
-                                    }
-
-                                    foreach (var userMethod in userPartialMethods)
-                                    {
-                                        if (!string.Equals(userMethod.ContainingTypeName, methodsClassName, StringComparison.OrdinalIgnoreCase))
-                                        {
-                                            string qualified = $"{userMethod.ContainingTypeName}.{userMethod.MethodName}";
-                                            boltMethodConfigs[qualified] = new MethodEmissionConfig { EmitMethod = true, IsPartial = true, SuppressGCTransition = userMethod.SuppressGCTransition };
-                                            uniffiMethodConfigs[qualified] = new MethodEmissionConfig { EmitMethod = true, IsPartial = true, SuppressGCTransition = userMethod.SuppressGCTransition };
-                                        }
-                                    }
+                                    (uniffiMethodConfigs, boltMethodConfigs) = methods.ForSharedNamespace(
+                                        crateNorm, matchedCiNs, matchedCi, boltDecls);
 
                                     suppressTypeDefinitions = new HashSet<string>(
                                         boltDecls.Where(d => !string.IsNullOrEmpty(d.DeclName)).Select(d => d.DeclName),
                                         StringComparer.OrdinalIgnoreCase);
                                     suppressTypeDefinitions.ExceptWith(allUniffiErrorEnums);
 
-                                    var ciOptions = new CodeGeneratorOptions
-                                    {
-                                        LanguageVersion = codeGenOptions.LanguageVersion,
-                                        HasUnionAttributeSupport = codeGenOptions.HasUnionAttributeSupport,
-                                        UseNativeUnions = codeGenOptions.UseNativeUnions,
-                                        SkipChecksums = codeGenOptions.SkipChecksums,
-                                        ResolvedNamespace = matchedCiNs,
-                                        MethodConfigs = uniffiMethodConfigs,
-                                        SuppressTypeDefinitions = suppressTypeDefinitions
-                                    };
+                                    var ciOptions = codeGenOptions.Clone();
+                                    ciOptions.ResolvedNamespace = matchedCiNs;
+                                    ciOptions.MethodConfigs = uniffiMethodConfigs;
+                                    ciOptions.SuppressTypeDefinitions = suppressTypeDefinitions;
                                     crateCiOptions[crateNorm] = ciOptions;
                                 }
                             }
                         }
 
-                        if (boltMethodConfigs == null)
-                        {
-                            string methodsClassName = BindingNames.MethodsClass(BindingNames.ToPascalCase(crateNorm));
-                            foreach (var userMethod in userPartialMethods)
-                            {
-                                if (string.IsNullOrEmpty(userMethod.ContainingNamespace) || string.Equals(userMethod.ContainingNamespace, boltTargetNs, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    if (string.Equals(userMethod.ContainingTypeName, methodsClassName, StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        boltMethodConfigs ??= new Dictionary<string, MethodEmissionConfig>(StringComparer.OrdinalIgnoreCase);
-                                        boltMethodConfigs[userMethod.MethodName] = new MethodEmissionConfig { EmitMethod = true, IsPartial = true, SuppressGCTransition = userMethod.SuppressGCTransition };
-                                    }
-                                    else
-                                    {
-                                        boltMethodConfigs ??= new Dictionary<string, MethodEmissionConfig>(StringComparer.OrdinalIgnoreCase);
-                                        string qualified = $"{userMethod.ContainingTypeName}.{userMethod.MethodName}";
-                                        boltMethodConfigs[qualified] = new MethodEmissionConfig { EmitMethod = true, IsPartial = true, SuppressGCTransition = userMethod.SuppressGCTransition };
-                                    }
-                                }
-                            }
-                        }
-
-                        if (warnSuboptimal == true && matchedCi == null)
-                        {
-                            string methodsClassName = BindingNames.MethodsClass(BindingNames.ToPascalCase(crateNorm));
-                            var classPref = userTypePreferences.FirstOrDefault(tp =>
-                                string.Equals(tp.TypeName, methodsClassName, StringComparison.OrdinalIgnoreCase) &&
-                                (string.IsNullOrEmpty(tp.ContainingNamespace) || string.Equals(tp.ContainingNamespace, boltTargetNs, StringComparison.OrdinalIgnoreCase)));
-
-                            var userMethodLookup = new Dictionary<string, UserPartialMethodInfo>(StringComparer.OrdinalIgnoreCase);
-                            foreach (var m in userPartialMethods)
-                            {
-                                if (string.Equals(m.ContainingTypeName, methodsClassName, StringComparison.OrdinalIgnoreCase) &&
-                                    (string.IsNullOrEmpty(m.ContainingNamespace) || string.Equals(m.ContainingNamespace, boltTargetNs, StringComparison.OrdinalIgnoreCase)))
-                                {
-                                    userMethodLookup[m.MethodName] = m;
-                                    userMethodLookup[BindingNames.WithAsyncSuffix(m.MethodName)] = m;
-                                }
-                            }
-
-                            foreach (var decl in boltDecls)
-                            {
-                                if (decl.Kind == BoltFfiDeclKind.Function && decl.Function != null)
-                                {
-                                    string p = decl.Function.Name.ToPascalCase();
-                                    userMethodLookup.TryGetValue(p, out var userMethod);
-                                    var overrideEngine = InteropEngine.Auto;
-                                    if (userMethod != null && userMethod.HasExplicitOverride && userMethod.Engine != InteropEngine.Auto)
-                                    {
-                                        overrideEngine = userMethod.Engine;
-                                    }
-                                    else if (classPref != null && classPref.Engine != InteropEngine.Auto)
-                                    {
-                                        overrideEngine = classPref.Engine;
-                                    }
-                                    else if (settings.PreferredEngine == InteropEngine.BoltFFI)
-                                    {
-                                        overrideEngine = InteropEngine.BoltFFI;
-                                    }
-
-                                    var decision = InteropArbitrator.Arbitrate(null, decl.Function, overrideEngine);
-                                    if (decision.IsSuboptimalMissingExport)
-                                    {
-                                        productionContext.ReportDiagnostic(Diagnostic.Create(
-                                            SuboptimalEngineDescriptor,
-                                            Location.None,
-                                            p,
-                                            decision.SelectedEngine,
-                                            decision.OptimalEngine,
-                                            decision.PerformanceReason,
-                                            decision.MissingMacro));
-                                    }
-                                }
-                            }
-                        }
+                        boltMethodConfigs ??= methods.ForBoltFFI(crateNorm, boltTargetNs, boltDecls, matchedCi != null);
 
                         // Emit BoltFFI bindings
                         if (generatedBoltFFICrates.Add(crateNorm))
@@ -586,86 +390,7 @@ namespace UniFFISharp
                         optionsToUse.ResolvedNamespace = ciNsResolved;
                     }
 
-                    if (optionsToUse.MethodConfigs == null)
-                    {
-                        string ciNs = BindingNames.ToPascalCase(ciNsResolved);
-                        string methodsClassName = BindingNames.MethodsClass(BindingNames.ToPascalCase(crateNorm));
-                        Dictionary<string, MethodEmissionConfig>? uniffiPartialConfigs = null;
-
-                        foreach (var userMethod in userPartialMethods)
-                        {
-                            if (string.IsNullOrEmpty(userMethod.ContainingNamespace) || string.Equals(userMethod.ContainingNamespace, ciNs, StringComparison.OrdinalIgnoreCase))
-                            {
-                                if (string.Equals(userMethod.ContainingTypeName, methodsClassName, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    uniffiPartialConfigs ??= new Dictionary<string, MethodEmissionConfig>(StringComparer.OrdinalIgnoreCase);
-                                    uniffiPartialConfigs[userMethod.MethodName] = new MethodEmissionConfig { EmitMethod = true, IsPartial = true, SuppressGCTransition = userMethod.SuppressGCTransition };
-                                }
-                                else
-                                {
-                                    uniffiPartialConfigs ??= new Dictionary<string, MethodEmissionConfig>(StringComparer.OrdinalIgnoreCase);
-                                    string qualified = $"{userMethod.ContainingTypeName}.{userMethod.MethodName}";
-                                    uniffiPartialConfigs[qualified] = new MethodEmissionConfig { EmitMethod = true, IsPartial = true, SuppressGCTransition = userMethod.SuppressGCTransition };
-                                }
-                            }
-                        }
-
-                        if (uniffiPartialConfigs != null)
-                        {
-                            optionsToUse = optionsToUse.Clone();
-                            optionsToUse.MethodConfigs = uniffiPartialConfigs;
-                        }
-
-                        if (warnSuboptimal == true)
-                        {
-                            var classPref = userTypePreferences.FirstOrDefault(tp =>
-                                string.Equals(tp.TypeName, methodsClassName, StringComparison.OrdinalIgnoreCase) &&
-                                (string.IsNullOrEmpty(tp.ContainingNamespace) || string.Equals(tp.ContainingNamespace, ciNs, StringComparison.OrdinalIgnoreCase)));
-
-                            var userMethodLookup = new Dictionary<string, UserPartialMethodInfo>(StringComparer.OrdinalIgnoreCase);
-                            foreach (var m in userPartialMethods)
-                            {
-                                if (string.Equals(m.ContainingTypeName, methodsClassName, StringComparison.OrdinalIgnoreCase) &&
-                                    (string.IsNullOrEmpty(m.ContainingNamespace) || string.Equals(m.ContainingNamespace, ciNs, StringComparison.OrdinalIgnoreCase)))
-                                {
-                                    userMethodLookup[m.MethodName] = m;
-                                    userMethodLookup[BindingNames.WithAsyncSuffix(m.MethodName)] = m;
-                                }
-                            }
-
-                            foreach (var fn in ci.Functions)
-                            {
-                                string p = BindingNames.ToPascalCase(fn.Name);
-                                userMethodLookup.TryGetValue(p, out var userMethod);
-                                var overrideEngine = InteropEngine.Auto;
-                                if (userMethod != null && userMethod.HasExplicitOverride && userMethod.Engine != InteropEngine.Auto)
-                                {
-                                    overrideEngine = userMethod.Engine;
-                                }
-                                else if (classPref != null && classPref.Engine != InteropEngine.Auto)
-                                {
-                                    overrideEngine = classPref.Engine;
-                                }
-                                else if (settings.PreferredEngine == InteropEngine.UniFFI)
-                                {
-                                    overrideEngine = InteropEngine.UniFFI;
-                                }
-
-                                var decision = InteropArbitrator.Arbitrate(fn, null, overrideEngine, ci);
-                                if (decision.IsSuboptimalMissingExport)
-                                {
-                                    productionContext.ReportDiagnostic(Diagnostic.Create(
-                                        SuboptimalEngineDescriptor,
-                                        Location.None,
-                                        p,
-                                        decision.SelectedEngine,
-                                        decision.OptimalEngine,
-                                        decision.PerformanceReason,
-                                        decision.MissingMacro));
-                                }
-                            }
-                        }
-                    }
+                    optionsToUse.MethodConfigs ??= methods.ForUniFFI(crateNorm, BindingNames.ToPascalCase(ciNsResolved), ci);
 
                     string source = CodeGenerator.Generate(ci, Path.GetFileName(libPath), nsResolver, optionsToUse, callbackImplementations);
                     productionContext.AddSource(
