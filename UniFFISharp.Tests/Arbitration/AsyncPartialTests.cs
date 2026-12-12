@@ -48,6 +48,31 @@ public class AsyncPartialTests
         VerifyOwner(library, "Dual", method, owner, type);
     }
 
+    [Theory]
+    [InlineData("PreferUniFFI", "UniFFI")]
+    [InlineData("global::UniFFISharp.PreferUniFFIAttribute", "UniFFI")]
+    [InlineData("Pick", "UniFFI")]
+    [InlineData("Other", "BoltFFI")]
+    public void ClassPreferenceWithoutAMethodDeclaration(string marker, string owner)
+    {
+        using var library = CreateJobsLibrary();
+        var options = new Dictionary<string, string>
+        {
+            ["build_metadata.AdditionalFiles.UniFFI"] = "true",
+            ["build_property.UniFFIEngine"] = "Dual"
+        };
+        var run = GeneratedBindings.RunAndCompile(library, options, $$"""
+            using UniFFISharp;
+            using Pick = UniFFISharp.PreferUniFFIAttribute;
+            using Other = System.ObsoleteAttribute;
+            namespace Jobs;
+            [{{marker}}]
+            public static partial class JobsMethods { }
+            """);
+        var tree = Assert.Single(run.GeneratedTrees, t => t.ToString().Contains("Task<long> FetchValueAsync("));
+        Assert.EndsWith(owner + "Bindings.jobs.g.cs", tree.FilePath);
+    }
+
     private static void VerifyOwner(BoltTestLibrary library, string mode, string attribute, string owner, string type = "")
     {
         var options = new Dictionary<string, string>

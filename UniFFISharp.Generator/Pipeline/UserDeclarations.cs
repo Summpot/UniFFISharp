@@ -59,6 +59,10 @@ internal static class UserDeclarations
         {
             if (c.AttributeLists.Count > 0)
             {
+                // A partial methods class can use a marker through an alias,
+                // including a global using in another file. Bind it by symbol.
+                if (c.Modifiers.Any(SyntaxKind.PartialKeyword)) return true;
+
                 foreach (var attrList in c.AttributeLists)
                 {
                     foreach (var attr in attrList.Attributes)
